@@ -1,0 +1,23 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>meysam81/.github"],
+  "packageRules": [
+    {
+      "matchFileNames": ["package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "web non-major dependencies",
+      "groupSlug": "web-non-major-deps"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions",
+      "groupSlug": "github-actions"
+    },
+    {
+      "matchDepNames": ["@playwright/test"],
+      "enabled": false
+    }
+  ],
+  "rebaseWhen": "conflicted",
+  "schedule": ["before 6am on monday"]
+}

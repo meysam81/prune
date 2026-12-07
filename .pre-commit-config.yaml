@@ -1,0 +1,43 @@
+repos:
+  - repo: https://github.com/oxc-project/mirrors-oxlint
+    rev: d42efd5dd14140712244e62976c1c9ed7115c288 # frozen: v1.80.0
+    hooks:
+      - id: oxlint
+        verbose: false
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=1000"]
+      - id: check-json
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        exclude: &verbatim "^LICENSE$"
+      - id: mixed-line-ending
+        exclude: *verbatim
+      - id: trailing-whitespace
+        exclude: *verbatim
+  - repo: https://github.com/alessandrojcm/commitlint-pre-commit-hook
+    rev: 25d0a52aa8bc0fc242613346792dc8d726c13347 # frozen: v9.26.0
+    hooks:
+      - id: commitlint
+        language: node
+        stages: [commit-msg]
+        additional_dependencies: ["@commitlint/config-conventional@21.2.4"]
+  - repo: local
+    hooks:
+      - id: prettier
+        name: prettier
+        entry: bunx prettier --write --ignore-unknown
+        language: system
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca # frozen: v1.7.12
+    hooks:
+      - id: actionlint
