@@ -24,3 +24,16 @@ export async function seedBoard(page, doc) {
   await page.evaluate((json) => localStorage.setItem("prune:board", json), JSON.stringify(doc));
   await page.reload();
 }
+
+/** Every write throws a quota error until `freeStorage`, as a full localStorage does. */
+export const fillStorage = (page) =>
+  page.evaluate(() => {
+    window.realSetItem ??= Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Storage is full.", "QuotaExceededError");
+    };
+  });
+export const freeStorage = (page) =>
+  page.evaluate(() => {
+    Storage.prototype.setItem = window.realSetItem;
+  });

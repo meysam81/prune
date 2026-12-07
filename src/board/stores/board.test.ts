@@ -555,6 +555,7 @@ describe("damaged data", () => {
     s.downloadedDamaged.add(KEYS.board);
     s.deleteDamaged(KEYS.board);
     expect(kv.dump()[KEYS.board]).toBe(before);
-    expect(s.downloadDamaged(KEYS.board).text).toBe("");
+    expect(s.downloadDamaged(KEYS.board)).toBeNull();
+    expect(s.downloadedDamaged.has(KEYS.board)).toBe(true);
   });
 });

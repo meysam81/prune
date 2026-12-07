@@ -29,8 +29,8 @@ const banners = computed<Banner[]>(() => {
 });
 
 function downloadDamaged(key: string): void {
-  const { filename, text } = store.downloadDamaged(key);
-  saveFile(filename, text, "application/json");
+  const file = store.downloadDamaged(key);
+  if (file) saveFile(file.filename, file.text, "application/json");
 }
 
 function downloadReadonly(): void {

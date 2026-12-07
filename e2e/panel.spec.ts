@@ -1,4 +1,4 @@
-import { expect, seedBoard, test } from "./fixtures";
+import { expect, fillStorage, freeStorage, seedBoard, test } from "./fixtures";
 
 const STAMP = "2026-12-01T09:00:00.000Z";
 // Later than every seeded stamp, so the board never sees a timestamp in its future.
@@ -41,18 +41,6 @@ const stored = (page, id = ID) =>
     id,
   );
 
-/** Every write throws a quota error until `freeStorage`, as a full localStorage does. */
-const fillStorage = (page) =>
-  page.evaluate(() => {
-    window.realSetItem ??= Storage.prototype.setItem;
-    Storage.prototype.setItem = () => {
-      throw new DOMException("Storage is full.", "QuotaExceededError");
-    };
-  });
-const freeStorage = (page) =>
-  page.evaluate(() => {
-    Storage.prototype.setItem = window.realSetItem;
-  });
 const FULL =
   "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.";
 

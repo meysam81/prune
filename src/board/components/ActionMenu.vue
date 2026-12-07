@@ -7,7 +7,7 @@ export interface MenuItem {
   disabled?: boolean;
 }
 
-defineProps<{ label: string; items: MenuItem[] }>();
+defineProps<{ label: string; items: MenuItem[]; visibleLabel?: boolean }>();
 
 const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
@@ -54,13 +54,14 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onPointerDown)
     <button
       ref="button"
       type="button"
-      class="trigger"
+      :class="['trigger', { 'trigger--text': visibleLabel }]"
       aria-haspopup="true"
       :aria-expanded="open"
-      :aria-label="label"
+      :aria-label="visibleLabel ? undefined : label"
       @click="toggle"
     >
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <template v-if="visibleLabel">{{ label }}</template>
+      <svg v-else viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
         <circle cx="3" cy="8" r="1.5" fill="currentColor" />
         <circle cx="8" cy="8" r="1.5" fill="currentColor" />
         <circle cx="13" cy="8" r="1.5" fill="currentColor" />
@@ -99,6 +100,16 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onPointerDown)
   background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
+}
+
+.trigger--text {
+  width: auto;
+  padding: 10px 18px;
+  border-radius: var(--radius-control);
+  background: var(--button-secondary-bg);
+  color: var(--color-text);
+  font-size: var(--text-15);
+  font-weight: 600;
 }
 
 .trigger:hover,

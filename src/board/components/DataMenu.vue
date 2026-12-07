@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { saveFile } from "../lib/download";
+import { LIMITS } from "../lib/model";
 import { MSG } from "../lib/messages";
 import { useBoardStore } from "../stores/board";
 import ActionMenu, { type MenuItem } from "./ActionMenu.vue";
@@ -19,8 +20,16 @@ async function onPick(e: Event): Promise<void> {
   // Reset first: the same file can then be picked again.
   input.value = "";
   if (!file) return;
-  const error = store.importData(await file.text(), file.size);
-  if (error) store.notify(error);
+  if (file.size > LIMITS.importBytes) return store.notify(MSG.importTooBig);
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    return store.notify(MSG.importInvalid);
+  }
+  const error = store.importData(text, file.size);
+  // A failed save already showed its own toast.
+  if (error && error !== MSG.saveFailed) store.notify(error);
 }
 
 function purge(): void {
@@ -45,7 +54,7 @@ const items = computed<MenuItem[]>(() => {
 <template>
   <div class="data">
     <p v-if="store.exportReminder" class="pill">{{ store.exportReminder }}</p>
-    <ActionMenu label="Data" :items="items">
+    <ActionMenu label="Data" visible-label :items="items">
       <template #footer>
         <p class="help">{{ MSG.safariHelp }}</p>
       </template>

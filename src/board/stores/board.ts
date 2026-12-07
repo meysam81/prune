@@ -329,9 +329,9 @@ export const useBoardStore = defineStore("board", () => {
     apply((d) => void ops.purgeDeleted(d));
   }
 
-  function downloadDamaged(key: string): { filename: string; text: string } {
+  function downloadDamaged(key: string): { filename: string; text: string } | null {
     // Only a listed damaged copy is ever read or marked; any other key is a caller bug.
-    if (!damaged.value.includes(key)) return { filename: "", text: "" };
+    if (!damaged.value.includes(key)) return null;
     const text = kv.get(key) ?? "";
     downloadedDamaged.value.add(key);
     return { filename: `prune-damaged-${localDate(now())}.json`, text };

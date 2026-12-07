@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "./fixtures";
+import { expect, fillStorage, freeStorage, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
 
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
@@ -9,6 +9,19 @@ async function addTask(page, title) {
   await page.getByLabel("New task").fill(title);
   await page.getByLabel("New task").press("Enter");
   await expect(page.getByRole("button", { name: title })).toBeVisible();
+}
+
+const board = (page) => page.evaluate(() => localStorage.getItem("prune:board"));
+const fileInput = (page) => page.locator("input[type=file]");
+
+/** Opens the Data menu and picks `files` through the Import item and the browser's file chooser. */
+async function importFiles(page, files) {
+  await openData(page);
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    btn(page, "Import").click(),
+  ]);
+  await chooser.setFiles(files);
 }
 
 async function exportFile(page) {
@@ -34,8 +47,8 @@ test("export, wipe, import brings both tasks back, and Undo takes them out again
   await page.reload();
   await expect(page.getByRole("button", { name: "first task" })).toHaveCount(0);
 
-  await openData(page);
-  await page.locator("input[type=file]").setInputFiles(path);
+  await importFiles(page, path);
+  await expect(fileInput(page)).toHaveValue("");
   await expect(page.getByText("Imported: 2 added, 0 updated.")).toBeVisible();
   await expect(page.getByRole("button", { name: "first task" })).toBeVisible();
   await expect(page.getByRole("button", { name: "second task" })).toBeVisible();
@@ -45,17 +58,20 @@ test("export, wipe, import brings both tasks back, and Undo takes them out again
   await expect(page.getByRole("button", { name: "second task" })).toHaveCount(0);
 });
 
-test("a file that is not an export shows an error toast, and the same file can be picked again", async ({
+test("a file that is not an export shows an error toast, leaves the board alone, and can be picked again", async ({
   page,
 }) => {
   await page.goto("/app/");
+  await addTask(page, "survivor");
+  const before = await board(page);
   const bad = { name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{nope") };
   for (let i = 0; i < 2; i++) {
-    await openData(page);
-    await page.locator("input[type=file]").setInputFiles(bad);
+    await importFiles(page, bad);
     await expect(page.getByText(MSG.importInvalid)).toBeVisible();
+    await expect(fileInput(page)).toHaveValue("");
     await page.getByText(MSG.importInvalid).waitFor({ state: "hidden" });
   }
+  expect(await board(page)).toBe(before);
 });
 
 test("a damaged board is kept aside and deleted only after it was downloaded", async ({ page }) => {
@@ -95,11 +111,13 @@ test("a board from a newer version is read-only, and Export hands back the store
 
   await openData(page);
   await expect(btn(page, "Import")).toBeDisabled();
+  await expect(btn(page, "Remove deleted tasks permanently…")).toBeDisabled();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     btn(page, "Export").click(),
   ]);
   expect(await readFile(await download.path(), "utf8")).toBe(seeded);
+  expect(await board(page)).toBe(seeded);
 });
 
 test("the newer-version banner offers a download of the stored data", async ({ page }) => {
@@ -112,6 +130,7 @@ test("the newer-version banner offers a download of the stored data", async ({ p
     btn(page, "Download your data").click(),
   ]);
   expect(await readFile(await download.path(), "utf8")).toBe(seeded);
+  expect(await board(page)).toBe(seeded);
 });
 
 test("removing deleted tasks permanently asks first and drops them from the export", async ({
@@ -140,6 +159,30 @@ test("removing deleted tasks permanently asks first and drops them from the expo
   const after = await readFile(await (await exportFile(page)).path(), "utf8");
   expect(after).not.toContain("doomed task");
   expect(after).toContain("kept task");
+});
+
+test("cancelling the purge confirm keeps the deleted task", async ({ page }) => {
+  await page.goto("/app/");
+  await addTask(page, "still here");
+  await page.getByRole("button", { name: "Task actions" }).first().click();
+  await btn(page, "Delete").click();
+  await page.getByText(MSG.taskDeleted).waitFor({ state: "hidden" });
+  await openData(page);
+  page.once("dialog", (d) => void d.dismiss());
+  await btn(page, "Remove deleted tasks permanently…").click();
+  const out = await readFile(await (await exportFile(page)).path(), "utf8");
+  expect(out).toContain("still here");
+});
+
+test("a full storage shows the alert, and the next saved change clears it", async ({ page }) => {
+  await page.goto("/app/");
+  await fillStorage(page);
+  await page.getByLabel("New task").fill("too big");
+  await page.getByLabel("New task").press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: MSG.storageFull })).toBeVisible();
+  await freeStorage(page);
+  await addTask(page, "fits now");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("purge is disabled while nothing is deleted", async ({ page }) => {
