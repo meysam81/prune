@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, reactive, ref } from "vue";
+import { reactive, ref } from "vue";
 import { MSG } from "../lib/messages";
 import { useBoardStore } from "../stores/board";
 
@@ -84,10 +84,8 @@ function remove(id: string, name: string): void {
   for (const t of store.board.tasks.values()) if (t.projectId === id && t.deletedAt === null) n++;
   if (!window.confirm(MSG.confirmDeleteProject(n, name))) return;
   store.deleteProject(id);
-  drafts.delete(id);
-  errors.delete(id);
-  // The focused Delete button is gone: keep keyboard users inside the dialog.
-  void nextTick(() => newInput.value?.focus());
+  // The Undo toast sits behind a modal: close so it can be reached. A failed save keeps it open.
+  if (!store.liveProjects.some((p) => p.id === id)) requestClose();
 }
 
 defineExpose({ open });

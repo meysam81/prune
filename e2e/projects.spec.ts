@@ -68,8 +68,9 @@ test("deleting a project moves its tasks to Inbox, and Undo restores it", async 
   }
   await expect(page.getByText("first task")).toBeVisible();
 
+  let confirmText = "";
   page.once("dialog", (d) => {
-    expect(d.message()).toBe("Move 2 tasks to Inbox and delete Job?");
+    confirmText = d.message();
     void d.accept();
   });
   await openDialog(page);
@@ -77,7 +78,9 @@ test("deleting a project moves its tasks to Inbox, and Undo restores it", async 
     .locator("li", { has: page.getByLabel("Rename Job") })
     .getByRole("button", { name: "Delete" })
     .click();
-  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(dialog(page)).toBeHidden();
+  expect(confirmText).toBe("Move 2 tasks to Inbox and delete Job?");
+  await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeFocused();
 
   await expect(page.getByText("Project deleted. Its tasks moved to Inbox.")).toBeVisible();
   await expect(picker(page).locator("option", { hasText: "Job" })).toHaveCount(0);
