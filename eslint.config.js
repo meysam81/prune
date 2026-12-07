@@ -17,6 +17,7 @@ export default [
       "vue/html-closing-bracket-newline": "off",
       "vue/attributes-order": "off",
       "vue/no-v-html": "error",
+      "vue/multi-word-component-names": ["error", { ignores: ["Logo"] }],
     },
   },
   ...oxlint.configs["flat/recommended"],

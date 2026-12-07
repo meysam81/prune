@@ -66,6 +66,8 @@ jobs:
       - run: bun run build
         env:
           SITE_URL: ${{ vars.SITE_URL || 'http://localhost:4321' }}
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test:e2e
 
   ci-gate:
     if: always()

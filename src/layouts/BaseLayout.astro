@@ -1,0 +1,44 @@
+---
+import { Font } from "astro:assets";
+import tokensCss from "../../shared/design-tokens.css?raw";
+import { parseTokens } from "../../shared/tokens";
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+  noindex?: boolean;
+}
+
+const { title, description, noindex = false } = Astro.props;
+const { light, dark } = parseTokens(tokensCss);
+const canonical = new URL(Astro.url.pathname, Astro.site);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta
+      name="theme-color"
+      content={light.get("--color-bg")}
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content={dark.get("--color-bg")}
+      media="(prefers-color-scheme: dark)"
+    />
+    {noindex && <meta name="robots" content="noindex" />}
+    <Font cssVariable="--font-figtree" preload />
+    <Font cssVariable="--font-dm-mono" />
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

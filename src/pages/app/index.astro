@@ -1,0 +1,11 @@
+---
+import BoardApp from "../../board/BoardApp.vue";
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { SITE } from "../../../shared/site";
+---
+
+<BaseLayout title={`Board · ${SITE.name}`} description={SITE.tagline} noindex>
+  <BoardApp client:only="vue">
+    <p slot="fallback">Loading your board…</p>
+  </BoardApp>
+</BaseLayout>
