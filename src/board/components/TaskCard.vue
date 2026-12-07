@@ -1,11 +1,46 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick } from "vue";
 import { relativeDay } from "../lib/time";
-import type { Task } from "../lib/model";
+import type { Status, Task } from "../lib/model";
+import { useBoardStore } from "../stores/board";
+import ActionMenu from "./ActionMenu.vue";
 import PriorityChip from "./PriorityChip.vue";
 
 const props = defineProps<{ task: Task; projectName?: string }>();
 const emit = defineEmits<{ open: [id: string] }>();
+
+const store = useBoardStore();
+const NAMES = { todo: "Todo", doing: "Doing", done: "Done" } as const;
+const STATUSES: Status[] = ["todo", "doing", "done"];
+
+async function moveTo(to: Status): Promise<void> {
+  const id = props.task.id;
+  store.moveTask(id, to);
+  await nextTick();
+  document
+    .querySelector<HTMLElement>(`[data-task-id="${id}"] [aria-label="Task actions"]`)
+    ?.focus();
+}
+
+const items = computed(() => [
+  ...STATUSES.filter((s) => s !== props.task.status).map((s) => ({
+    label: `Move to ${NAMES[s]}`,
+    onSelect: () => void moveTo(s),
+    disabled: !store.canEdit,
+  })),
+  { label: "Open", onSelect: () => emit("open", props.task.id) },
+  {
+    label: "Delete",
+    onSelect: () => store.deleteTask(props.task.id),
+    disabled: !store.canEdit,
+  },
+]);
+
+function onDragStart(e: DragEvent): void {
+  if (!e.dataTransfer) return;
+  e.dataTransfer.setData("text/plain", props.task.id);
+  e.dataTransfer.effectAllowed = "move";
+}
 
 const when = computed(() => {
   const t = props.task;
@@ -17,8 +52,16 @@ const when = computed(() => {
 </script>
 
 <template>
-  <article :class="['card', { 'card--done': task.status === 'done' }]">
-    <button type="button" class="title" @click="emit('open', task.id)">{{ task.title }}</button>
+  <article
+    :class="['card', { 'card--done': task.status === 'done' }]"
+    :data-task-id="task.id"
+    :draggable="store.canEdit ? 'true' : undefined"
+    @dragstart="onDragStart"
+  >
+    <div class="head">
+      <button type="button" class="title" @click="emit('open', task.id)">{{ task.title }}</button>
+      <ActionMenu label="Task actions" :items="items" />
+    </div>
     <div class="meta">
       <PriorityChip :priority="task.priority" />
       <span>{{ when }}</span>
@@ -48,7 +91,17 @@ const when = computed(() => {
   background: var(--color-card-done);
 }
 
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  margin-right: -8px;
+}
+
 .title {
+  flex: 1;
+  min-width: 0;
   min-height: var(--touch);
   margin-block: -8px;
   padding: 8px 0;

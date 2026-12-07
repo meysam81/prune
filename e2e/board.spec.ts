@@ -130,7 +130,7 @@ test("markup in a title renders as text and runs nothing", async ({ page }) => {
   await page.goto("/app/");
   await page.getByLabel("New task").fill(evil);
   await page.getByLabel("New task").press("Enter");
-  const title = column(page, "Todo").getByRole("article").getByRole("button");
+  const title = column(page, "Todo").getByRole("article").getByRole("button", { name: evil });
   await expect(title).toHaveText(evil);
   await expect(page.locator("img[src=x]")).toHaveCount(0);
 });

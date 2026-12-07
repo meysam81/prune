@@ -1,0 +1,163 @@
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+
+export interface MenuItem {
+  label: string;
+  onSelect: () => void;
+  disabled?: boolean;
+}
+
+defineProps<{ label: string; items: MenuItem[] }>();
+
+const root = ref<HTMLElement | null>(null);
+const button = ref<HTMLButtonElement | null>(null);
+const open = ref(false);
+
+function close(refocus = false): void {
+  open.value = false;
+  if (refocus) button.value?.focus();
+}
+
+function toggle(): void {
+  open.value = !open.value;
+}
+
+function select(item: MenuItem): void {
+  close();
+  item.onSelect();
+}
+
+function onFocusOut(e: FocusEvent): void {
+  const next = e.relatedTarget;
+  if (next instanceof Node && !root.value?.contains(next)) close();
+}
+
+function onPointerDown(e: PointerEvent): void {
+  if (e.target instanceof Node && !root.value?.contains(e.target)) close();
+}
+
+watch(open, async (isOpen) => {
+  if (isOpen) {
+    document.addEventListener("pointerdown", onPointerDown);
+    await nextTick();
+    root.value?.querySelector<HTMLButtonElement>("[data-menu-item]:not(:disabled)")?.focus();
+  } else {
+    document.removeEventListener("pointerdown", onPointerDown);
+  }
+});
+
+onBeforeUnmount(() => document.removeEventListener("pointerdown", onPointerDown));
+</script>
+
+<template>
+  <div ref="root" class="menu" @focusout="onFocusOut" @keydown.esc.stop="close(true)">
+    <button
+      ref="button"
+      type="button"
+      class="trigger"
+      aria-haspopup="true"
+      :aria-expanded="open"
+      :aria-label="label"
+      @click="toggle"
+    >
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+        <circle cx="3" cy="8" r="1.5" fill="currentColor" />
+        <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+        <circle cx="13" cy="8" r="1.5" fill="currentColor" />
+      </svg>
+    </button>
+    <div v-if="open" class="list">
+      <button
+        v-for="item in items"
+        :key="item.label"
+        type="button"
+        class="item"
+        data-menu-item
+        :disabled="item.disabled"
+        @click="select(item)"
+      >
+        {{ item.label }}
+      </button>
+      <slot name="footer" :close="close" />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.menu {
+  position: relative;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch);
+  height: var(--touch);
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.trigger:hover,
+.trigger[aria-expanded="true"] {
+  color: var(--color-text);
+}
+
+.list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 6px;
+  border-radius: var(--radius-card);
+  background: var(--menu-bg);
+  color: var(--menu-text);
+  animation: fade-in var(--motion) ease-out;
+}
+
+.item {
+  min-height: var(--touch);
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-15);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.item:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--focus-on-inverse);
+  outline-offset: -4px;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list {
+    animation: none;
+  }
+}
+</style>
