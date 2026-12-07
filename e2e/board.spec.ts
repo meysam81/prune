@@ -28,6 +28,8 @@ function doc(tasks) {
 }
 
 const column = (page, name) => page.getByRole("region", { name: new RegExp(`^${name}`) });
+// Later than STAMP, so the board never sees a timestamp in its future.
+const CLOCK = Date.parse("2026-12-02T09:00:00.000Z");
 
 test("an empty board shows the three empty states", async ({ page }) => {
   await page.goto("/app/");
@@ -133,4 +135,30 @@ test("markup in a title renders as text and runs nothing", async ({ page }) => {
   const title = column(page, "Todo").getByRole("article").getByRole("button", { name: evil });
   await expect(title).toHaveText(evil);
   await expect(page.locator("img[src=x]")).toHaveCount(0);
+});
+
+test("a delete by mouse keeps the scroll, and quick-add stays unfocused when the toast runs out", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install({ time: CLOCK });
+  await page.clock.pauseAt(CLOCK + 1000);
+  await seedBoard(
+    page,
+    doc(Array.from({ length: 12 }, (_, i) => task({ title: `Task ${i + 1}` }))),
+  );
+  const card = column(page, "Todo").getByRole("article").last();
+  const title = await card.getByRole("button").first().textContent();
+  await card.getByRole("button", { name: "Task actions" }).click();
+  await card.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("button", { name: title, exact: true })).toHaveCount(0);
+  const undo = page.locator("[aria-live=polite]").getByRole("button", { name: "Undo" });
+  await expect(undo).toBeFocused();
+
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(0);
+  await page.clock.runFor(5000);
+  await expect(undo).toHaveCount(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(page.getByLabel("New task")).not.toBeFocused();
 });

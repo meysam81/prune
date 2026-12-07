@@ -12,7 +12,7 @@ import {
   type Task,
 } from "../lib/model";
 import { DAY, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
-import { exportDoc } from "../lib/transfer";
+import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
 
 type Fail = (op: "get" | "set" | "remove", key: string) => Error | null;
@@ -335,6 +335,41 @@ describe("read-only", () => {
 
   test("readonlyDownload is null when not read-only", () => {
     expect(tab(storage().kv).readonlyDownload()).toBeNull();
+  });
+
+  /** A stored board whose safety copy can't be written: one task is kept, one is dropped. */
+  const salvaged = boardText([makeTask({ id: X, title: "kept" }), makeTask({ id: Y, title: "" })]);
+  function copyFailed(raw: string) {
+    const { kv, failWith } = storage({ [KEYS.board]: raw });
+    failWith(failSet(damagedKey(T0), quota));
+    const s = tab(kv);
+    expect(s.readonly?.reason).toBe("copy-failed");
+    return { kv, s };
+  }
+
+  test("after a failed safety copy, Export saves the recovered tasks as an export and writes nothing", () => {
+    const { kv, s } = copyFailed(salvaged);
+    const set = vi.spyOn(kv, "set");
+    const out = s.exportData();
+    expect(out.filename).toBe("prune-2026-12-01.json");
+    const imported = parseImport(out.json, out.json.length, T0);
+    expect(imported.ok).toBe(true);
+    expect(imported.ok && imported.doc.tasks.map((t) => t.id)).toEqual([X]);
+    expect(set).not.toHaveBeenCalled();
+    expect(s.prefs.lastExportAt).toBeNull();
+  });
+
+  test("after a failed safety copy of unreadable text, Export saves that text as it is", () => {
+    const { s } = copyFailed("{oops");
+    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: "{oops" });
+  });
+
+  test("after a failed safety copy, Download your data still saves the stored text", () => {
+    const { s } = copyFailed(salvaged);
+    expect(s.readonlyDownload()).toEqual({
+      filename: "prune-stored-2026-12-01.json",
+      text: salvaged,
+    });
   });
 });
 

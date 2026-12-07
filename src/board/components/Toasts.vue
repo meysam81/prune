@@ -11,10 +11,12 @@ const store = useBoardStore();
 const region = ref<HTMLElement | null>(null);
 
 // A pre-flush watcher still sees the old toasts in the DOM, so it can tell whether one held focus.
+// Only keyboard focus is handed on (:focus-visible): a mouse or touch user is left where they are.
 watch(
   () => store.toasts.map((t) => t.id),
   async (_, before) => {
-    const held = region.value?.contains(document.activeElement) ?? false;
+    const el = document.activeElement;
+    const held = !!el && !!region.value?.contains(el) && el.matches(":focus-visible");
     await nextTick();
     const fresh = store.toasts.find((t) => t.focus && !before.includes(t.id));
     if (fresh) {

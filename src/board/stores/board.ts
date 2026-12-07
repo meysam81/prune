@@ -84,6 +84,11 @@ function hasLiveTask(b: Board): boolean {
   return false;
 }
 
+/** Any task, or any project besides Inbox, deleted ones included: something worth exporting. */
+function hasRecords(b: Board): boolean {
+  return b.tasks.size > 0 || [...b.projects.keys()].some((id) => id !== INBOX_ID);
+}
+
 export const useBoardStore = defineStore("board", () => {
   let kv: KV = blockedKV;
   let now: () => number = Date.now;
@@ -304,12 +309,18 @@ export const useBoardStore = defineStore("board", () => {
       : { filename: `prune-stored-${localDate(now())}.json`, text: download };
   }
 
-  /** A read-only board that isn't the stored one exports the stored text, so it never saves an empty backup. */
+  /**
+   * After a failed safety copy, a recovered board that holds anything exports as a normal file
+   * Import takes. Otherwise a read-only board that isn't the stored one (newer version, nothing
+   * recovered) exports the stored text, never an empty backup. Neither path resets the reminder.
+   */
   function exportData(): { filename: string; json: string } {
+    const at = now();
+    const b = toRaw(board.value);
+    if (readonly.value?.reason === "copy-failed" && hasRecords(b)) return exportDoc(b, at);
     const stored = readonlyDownload();
     if (stored) return { filename: stored.filename, json: stored.text };
-    const at = now();
-    const out = exportDoc(toRaw(board.value), at);
+    const out = exportDoc(b, at);
     patchPrefs({ lastExportAt: iso(at) });
     return out;
   }
