@@ -111,6 +111,8 @@ watch(
       return;
     }
     if (id !== draftsFor) {
+      // One more try for a draft whose save failed, before another task's drafts take over.
+      if (draftsFor !== null) commitPending(draftsFor);
       drafts.clear();
       pending.clear();
       draftsFor = id;
@@ -233,6 +235,7 @@ function onProject(e: Event): void {
           </svg>
         </button>
       </div>
+      <p v-if="store.storageFull" class="notice" role="alert">{{ MSG.storageFull }}</p>
       <p v-if="gone" class="notice" role="alert">{{ MSG.deletedElsewhere }}</p>
       <div class="field">
         <label for="panel-title">Title</label>
@@ -369,6 +372,7 @@ h2 {
 }
 
 .notice {
+  background: var(--color-notice-bg);
   color: var(--color-notice-text);
   line-height: 1.5;
 }

@@ -4,36 +4,57 @@ const STAMP = "2026-12-01T09:00:00.000Z";
 // Later than every seeded stamp, so the board never sees a timestamp in its future.
 const CLOCK = Date.parse("2026-12-02T09:00:00.000Z");
 const ID = "6f1c1b7e-4d0a-4f43-9a51-2a4f0e8d7c11";
+const DENTIST = "9d2e4c1a-3b5f-4e6d-8a7c-1f0b2e3d4c55";
 
-function doc({ projects = [], ...over } = {}) {
+function task(over = {}) {
+  return {
+    id: ID,
+    projectId: "inbox",
+    title: "renew passport",
+    body: "",
+    priority: null,
+    status: "todo",
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    startedAt: null,
+    completedAt: null,
+    deletedAt: null,
+    ...over,
+  };
+}
+
+function doc({ projects = [], tasks = [], ...over } = {}) {
   return {
     schemaVersion: 1,
     projects: [
       { id: "inbox", name: "Inbox", createdAt: STAMP, updatedAt: STAMP, deletedAt: null },
       ...projects,
     ],
-    tasks: [
-      {
-        id: ID,
-        projectId: "inbox",
-        title: "renew passport",
-        body: "",
-        priority: null,
-        status: "todo",
-        createdAt: STAMP,
-        updatedAt: STAMP,
-        startedAt: null,
-        completedAt: null,
-        deletedAt: null,
-        ...over,
-      },
-    ],
+    tasks: [task(over), ...tasks],
   };
 }
 
 const column = (page, name) => page.getByRole("region", { name: new RegExp(`^${name}`) });
-const stored = (page) =>
-  page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")).tasks[0]);
+const stored = (page, id = ID) =>
+  page.evaluate(
+    (id) => JSON.parse(localStorage.getItem("prune:board")).tasks.find((t) => t.id === id),
+    id,
+  );
+
+/** Every write throws a quota error until `freeStorage`, as a full localStorage does. */
+const fillStorage = (page) =>
+  page.evaluate(() => {
+    window.realSetItem ??= Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Storage is full.", "QuotaExceededError");
+    };
+  });
+const freeStorage = (page) =>
+  page.evaluate(() => {
+    Storage.prototype.setItem = window.realSetItem;
+  });
+const FULL =
+  "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.";
 
 /**
  * Reads the stored title as the dialog's close event starts, before the panel's own handler
@@ -48,6 +69,17 @@ async function titleAtClose(page) {
     ),
   );
   return () => page.evaluate(() => window.atClose);
+}
+
+/** True once the dialog's close event has run the panel's handler (registered after it). */
+async function closeHandled(page) {
+  await page.evaluate(() => {
+    window.closeHandled = false;
+    document
+      .querySelector("dialog")
+      .addEventListener("close", () => (window.closeHandled = true), { once: true });
+  });
+  return () => page.evaluate(() => window.closeHandled);
 }
 
 /** Fake timers for the whole context, held still: a timer fires only on `runFor`. */
@@ -127,6 +159,53 @@ test.describe("in a British locale", () => {
   });
 });
 
+test("reduced motion stops the panel and backdrop fades", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const names = await panel.evaluate((d) => [
+    getComputedStyle(d).animationName,
+    getComputedStyle(d, "::backdrop").animationName,
+  ]);
+  expect(names).toEqual(["none", "none"]);
+});
+
+test("switching tasks gives an unsaved draft one more try and never moves it", async ({ page }) => {
+  await holdClock(page);
+  await seedBoard(page, doc({ tasks: [task({ id: DENTIST, title: "book the dentist" })] }));
+  const panel = await openPanel(page);
+  const title = panel.getByLabel("Title");
+  const dentist = page.getByRole("button", { name: "book the dentist" });
+
+  // Storage has room again when the next task opens: the draft is saved then.
+  await fillStorage(page);
+  await title.fill("renew passport today");
+  let closed = await closeHandled(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(closed).toBe(true);
+  await freeStorage(page);
+  await dentist.click();
+  await expect(title).toHaveValue("book the dentist");
+  expect((await stored(page)).title).toBe("renew passport today");
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+
+  // Still full when the next task opens: the draft is dropped, never carried over.
+  await openPanel(page);
+  await fillStorage(page);
+  await title.fill("renew passport tomorrow");
+  closed = await closeHandled(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(closed).toBe(true);
+  await dentist.click();
+  await expect(title).toHaveValue("book the dentist");
+  await freeStorage(page);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  expect((await stored(page, DENTIST)).title).toBe("book the dentist");
+  expect((await stored(page)).title).toBe("renew passport today");
+});
+
 test("an empty title shows the error and closing restores the saved title", async ({ page }) => {
   await seedBoard(page, doc());
   const panel = await openPanel(page);
@@ -177,27 +256,25 @@ test("a save that fails keeps the typing in the field until it can be saved", as
   await holdClock(page);
   await seedBoard(page, doc());
   const panel = await openPanel(page);
-  await page.evaluate(() => {
-    window.realSetItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = () => {
-      throw new DOMException("Storage is full.", "QuotaExceededError");
-    };
-  });
+  await fillStorage(page);
   await panel.getByLabel("Title").fill("renew passport today");
   await page.clock.runFor(300);
+  // The page's banner sits behind the modal, so the panel says it too.
+  await expect(panel.getByRole("alert")).toHaveText(FULL);
   await panel.getByLabel("Priority").selectOption({ label: "P1" });
   await expect(panel.getByLabel("Priority")).toHaveValue("");
   await expect(panel.getByLabel("Title")).toHaveValue("renew passport today");
   expect(await stored(page)).toMatchObject({ title: "renew passport", priority: null });
 
-  // Closing doesn't trap the user; the unsaved typing waits for the panel to reopen.
+  // Closing doesn't trap the user; the card keeps the saved title, the typing waits for a reopen.
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+  await expect(
+    column(page, "Todo").getByRole("button", { name: "renew passport", exact: true }),
+  ).toBeVisible();
   await expect((await openPanel(page)).getByLabel("Title")).toHaveValue("renew passport today");
 
-  await page.evaluate(() => {
-    Storage.prototype.setItem = window.realSetItem;
-  });
+  await freeStorage(page);
   const atClose = await titleAtClose(page);
   await panel.getByRole("button", { name: "Close" }).click();
   await expect.poll(atClose).toBe("renew passport today");
