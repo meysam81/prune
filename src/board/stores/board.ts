@@ -1,0 +1,378 @@
+import { defineStore } from "pinia";
+import { computed, ref, shallowRef, toRaw } from "vue";
+import { KEYS, browserKV, listDamaged, type KV } from "../lib/kv";
+import { merge, undoMerge, type MergeResult } from "../lib/merge";
+import { MSG } from "../lib/messages";
+import {
+  DEFAULT_PREFS,
+  INBOX_ID,
+  LIMITS,
+  iso,
+  type Board,
+  type Prefs,
+  type Priority,
+  type Status,
+  type Task,
+} from "../lib/model";
+import * as ops from "../lib/ops";
+import { parseQuickAdd } from "../lib/quickadd";
+import {
+  commit,
+  loadBoard,
+  loadPrefs,
+  savePrefs,
+  type Change,
+  type ReadonlyReason,
+} from "../lib/storage";
+import { doneThisWeek, localDate } from "../lib/time";
+import { exportDoc, parseImport } from "../lib/transfer";
+import { columnTasks, completedInView, liveProjects as listLiveProjects } from "../lib/view";
+
+export interface Toast {
+  id: number;
+  text: string;
+  undo?: () => void;
+}
+
+export interface StoreDeps {
+  kv?: KV;
+  now?: () => number;
+  uuid?: () => string;
+  persist?: () => Promise<boolean>;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const UNDO_MS = 5000;
+const IMPORT_UNDO_MS = 10_000;
+const NOTICE_MS = 5000;
+const REMINDER_AFTER_MS = 7 * DAY_MS;
+
+const unavailable = (): never => {
+  throw new DOMException("Storage is unavailable.", "SecurityError");
+};
+
+/** Every call throws, so `loadBoard` reports "blocked". */
+const blockedKV: KV = {
+  get: unavailable,
+  set: unavailable,
+  remove: unavailable,
+  keys: unavailable,
+};
+
+/** Reading `window.localStorage` itself throws when site data is blocked. */
+function defaultKV(): KV {
+  try {
+    return browserKV(window.localStorage);
+  } catch {
+    return blockedKV;
+  }
+}
+
+const defaultPersist = (): Promise<boolean> =>
+  navigator.storage?.persist?.() ?? Promise.resolve(false);
+
+function titleValid(title: string): boolean {
+  const n = title.trim().length;
+  return n >= 1 && n <= LIMITS.title;
+}
+
+/** "all" and Inbox are always valid; a project id only while that project is live. */
+function viewIsLive(b: Board, view: string): boolean {
+  if (view === "all" || view === INBOX_ID) return true;
+  const p = b.projects.get(view);
+  return p !== undefined && p.deletedAt === null;
+}
+
+function hasLiveTask(b: Board): boolean {
+  for (const t of b.tasks.values()) if (t.deletedAt === null) return true;
+  return false;
+}
+
+export const useBoardStore = defineStore("board", () => {
+  let kv: KV = blockedKV;
+  let now: () => number = Date.now;
+  let uuid: () => string = () => crypto.randomUUID();
+  let persist: () => Promise<boolean> = defaultPersist;
+  /** The text this tab last loaded or wrote: `commit` reuses `board` while storage still holds it. */
+  let raw: string | null = null;
+  let persistAsked = false;
+  let toastSeq = 0;
+
+  // Never deep-reactive: `commit` structuredClones the board, which throws on a Vue proxy.
+  const board = shallowRef<Board>({ projects: new Map(), tasks: new Map() });
+  const prefs = ref<Prefs>({ ...DEFAULT_PREFS });
+  const readonly = ref<{ reason: ReadonlyReason; download: string | null } | null>(null);
+  const storageFull = ref(false);
+  const damaged = ref<string[]>([]);
+  const downloadedDamaged = ref(new Set<string>());
+  const toasts = ref<Toast[]>([]);
+
+  const canEdit = computed(() => readonly.value === null);
+  const liveProjects = computed(() => listLiveProjects(board.value));
+  const viewLabel = computed(() => {
+    const view = prefs.value.view;
+    if (view === "all") return MSG.allProjects;
+    if (view === INBOX_ID) return MSG.inbox;
+    return board.value.projects.get(view)?.name ?? MSG.allProjects;
+  });
+  const columns = computed<Record<Status, Task[]>>(() => {
+    const view = prefs.value.view;
+    return {
+      todo: columnTasks(board.value, view, "todo"),
+      doing: columnTasks(board.value, view, "doing"),
+      done: columnTasks(board.value, view, "done"),
+    };
+  });
+  const openCount = computed(() => columns.value.todo.length + columns.value.doing.length);
+  // ponytail: getters that read now() refresh on a board or prefs change, not when the clock alone
+  // crosses a week or the 7-day mark; an interval tick would keep a long-open tab current.
+  const doneThisWeekCount = computed(() =>
+    doneThisWeek(completedInView(board.value, prefs.value.view), now()),
+  );
+  const exportReminder = computed(() => {
+    if (!hasLiveTask(board.value)) return null;
+    const last = prefs.value.lastExportAt;
+    if (last === null) return MSG.exportReminder(null);
+    const elapsed = now() - Date.parse(last);
+    return elapsed > REMINDER_AFTER_MS ? MSG.exportReminder(Math.floor(elapsed / DAY_MS)) : null;
+  });
+  const pendingPurge = computed(() => ops.deletedCounts(board.value));
+
+  /** The view fallback lives in memory only; only explicit view changes are saved. */
+  function fallBack(): void {
+    if (!viewIsLive(board.value, prefs.value.view)) prefs.value = { ...prefs.value, view: "all" };
+  }
+
+  function setBoard(next: Board, nextRaw: string | null): void {
+    board.value = next;
+    raw = nextRaw;
+    fallBack();
+  }
+
+  /** Storage gets a read-modify-write of the patched keys; memory keeps this tab's other fields. */
+  function patchPrefs(patch: Partial<Prefs>): void {
+    savePrefs(kv, patch);
+    prefs.value = { ...prefs.value, ...patch };
+    fallBack();
+  }
+
+  function listDamagedSafe(): string[] {
+    try {
+      return listDamaged(kv);
+    } catch {
+      return [];
+    }
+  }
+
+  function load(): void {
+    const r = loadBoard(kv, now());
+    if (r.kind === "ok") {
+      readonly.value = null;
+      setBoard(r.board, r.raw);
+    } else {
+      readonly.value = { reason: r.reason, download: r.download };
+      setBoard(r.board, null);
+    }
+    damaged.value = listDamagedSafe();
+  }
+
+  function init(deps: StoreDeps = {}): void {
+    kv = deps.kv ?? defaultKV();
+    now = deps.now ?? Date.now;
+    uuid = deps.uuid ?? (() => crypto.randomUUID());
+    persist = deps.persist ?? defaultPersist;
+    prefs.value = loadPrefs(kv);
+    load();
+  }
+
+  function toast(text: string, ms: number, undoChange?: Change): void {
+    const id = ++toastSeq;
+    let pending = undoChange ?? null;
+    const dismiss = () => {
+      pending = null;
+      toasts.value = toasts.value.filter((t) => t.id !== id);
+    };
+    if (undoChange) {
+      // Clears itself on first use: a second press, or one after expiry, writes nothing.
+      const undo = () => {
+        const change = pending;
+        dismiss();
+        if (change) apply(change);
+      };
+      toasts.value.push({ id, text, undo });
+    } else {
+      toasts.value.push({ id, text });
+    }
+    setTimeout(dismiss, ms);
+  }
+
+  /** The only way a change reaches storage; an Undo is a change too, never a snapshot write. */
+  function apply(change: Change): boolean {
+    if (readonly.value !== null) return false;
+    const r = commit(kv, { board: toRaw(board.value), raw }, change, now());
+    if (r.ok) {
+      storageFull.value = false;
+      setBoard(r.board, r.raw);
+      return true;
+    }
+    if (r.reason === "full") storageFull.value = true;
+    else if (r.reason === "blocked") readonly.value = { reason: "blocked", download: null };
+    else if (r.reason === "invalid") toast(MSG.saveFailed, NOTICE_MS);
+    else onStorage({ key: KEYS.board });
+    return false;
+  }
+
+  function onStorage(e: { key: string | null }): void {
+    // Every load writes prune:probe, so other tabs hear probe events: only the board matters.
+    if (e.key !== KEYS.board && e.key !== null) return;
+    load();
+  }
+
+  /** Asked once, on the first task ever; the answer is stored even when the browser declines. */
+  function askPersist(): void {
+    if (prefs.value.persisted !== null || persistAsked) return;
+    persistAsked = true;
+    persist()
+      .catch(() => false)
+      .then((ok) => patchPrefs({ persisted: ok }));
+  }
+
+  function addTask(input: string, picked: Priority | null): boolean {
+    const q = parseQuickAdd(input, picked);
+    if (!q || !canEdit.value) return false;
+    const view = prefs.value.view;
+    const projectId = view === "all" ? INBOX_ID : view;
+    const t = { id: uuid(), projectId, title: q.title, priority: q.priority };
+    if (!apply((d, at) => ops.addTask(d, t, at))) return false;
+    askPersist();
+    return true;
+  }
+
+  function moveTask(id: string, to: Status): void {
+    apply((d, at) => ops.moveTask(d, id, to, at));
+  }
+
+  function editTask(id: string, patch: ops.TaskPatch): boolean {
+    if (patch.title !== undefined && !titleValid(patch.title)) return false;
+    return apply((d, at) => ops.editTask(d, id, patch, at));
+  }
+
+  function deleteTask(id: string): void {
+    if (!apply((d, at) => ops.deleteTask(d, id, at))) return;
+    toast(MSG.taskDeleted, UNDO_MS, (d, at) => ops.restoreTask(d, id, at));
+  }
+
+  function addProject(name: string): string | null {
+    const error = ops.projectNameError(board.value, name);
+    if (error) return error;
+    const id = uuid();
+    if (!apply((d, at) => ops.addProject(d, { id, name }, at))) return MSG.saveFailed;
+    setView(id);
+    return null;
+  }
+
+  function renameProject(id: string, name: string): string | null {
+    const error = ops.projectNameError(board.value, name, id);
+    if (error) return error;
+    return apply((d, at) => ops.renameProject(d, id, name, at)) ? null : MSG.saveFailed;
+  }
+
+  function deleteProject(id: string): void {
+    const viewing = prefs.value.view === id;
+    let moved: string[] = [];
+    if (!apply((d, at) => void (moved = ops.deleteProject(d, id, at)))) return;
+    if (viewing) setView("all");
+    toast(MSG.projectDeleted, UNDO_MS, (d, at) => ops.restoreProject(d, id, moved, at));
+  }
+
+  function setView(view: string): void {
+    patchPrefs({ view });
+  }
+
+  function setHideDone(v: boolean): void {
+    patchPrefs({ hideDone: v });
+  }
+
+  function readonlyDownload(): { filename: string; text: string } | null {
+    const download = readonly.value?.download ?? null;
+    return download === null
+      ? null
+      : { filename: `prune-${localDate(now())}.json`, text: download };
+  }
+
+  /** A read-only board that isn't the stored one exports the stored text, so it never saves an empty backup. */
+  function exportData(): { filename: string; json: string } {
+    const stored = readonlyDownload();
+    if (stored) return { filename: stored.filename, json: stored.text };
+    const at = now();
+    const out = exportDoc(toRaw(board.value), at);
+    patchPrefs({ lastExportAt: iso(at) });
+    return out;
+  }
+
+  /** `bytes` is the file's size (`File.size`). The merge is one commit; its Undo is another. */
+  function importData(text: string, bytes: number): string | null {
+    const parsed = parseImport(text, bytes, now());
+    if (!parsed.ok) return parsed.error;
+    let result: MergeResult = { added: 0, updated: 0, undo: [] };
+    if (!apply((d) => void (result = merge(d, parsed.doc)))) return MSG.saveFailed;
+    const { undo } = result;
+    toast(MSG.imported(result.added, result.updated), IMPORT_UNDO_MS, (d) => undoMerge(d, undo));
+    return null;
+  }
+
+  function purgeDeleted(): void {
+    apply((d) => void ops.purgeDeleted(d));
+  }
+
+  function downloadDamaged(key: string): { filename: string; text: string } {
+    const text = kv.get(key) ?? "";
+    downloadedDamaged.value.add(key);
+    return { filename: `prune-damaged-${localDate(now())}.json`, text };
+  }
+
+  function deleteDamaged(key: string): void {
+    if (!downloadedDamaged.value.has(key)) return;
+    try {
+      kv.remove(key);
+    } catch {
+      return;
+    }
+    damaged.value = listDamagedSafe();
+  }
+
+  return {
+    board,
+    prefs,
+    readonly,
+    storageFull,
+    damaged,
+    downloadedDamaged,
+    toasts,
+    canEdit,
+    liveProjects,
+    viewLabel,
+    columns,
+    openCount,
+    doneThisWeekCount,
+    exportReminder,
+    pendingPurge,
+    init,
+    addTask,
+    moveTask,
+    editTask,
+    deleteTask,
+    addProject,
+    renameProject,
+    deleteProject,
+    setView,
+    setHideDone,
+    exportData,
+    importData,
+    purgeDeleted,
+    onStorage,
+    downloadDamaged,
+    deleteDamaged,
+    readonlyDownload,
+  };
+});

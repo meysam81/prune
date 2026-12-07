@@ -19,7 +19,7 @@ function buildEnv(): AstroIntegration {
 export default defineConfig({
   output: "static",
   trailingSlash: "always",
-  integrations: [vue(), buildEnv()],
+  integrations: [vue({ appEntrypoint: "/src/board/app" }), buildEnv()],
   fonts: [
     {
       provider: fontProviders.local(),

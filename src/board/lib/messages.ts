@@ -1,4 +1,6 @@
 export const MSG = {
+  allProjects: "All projects",
+  inbox: "Inbox",
   titleInvalid: "Enter a title (up to 200 characters).",
   nameEmpty: "Enter a name.",
   nameTooLong: "Use 60 characters or fewer.",
