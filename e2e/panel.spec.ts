@@ -1,0 +1,227 @@
+import { expect, seedBoard, test } from "./fixtures";
+
+const STAMP = "2026-12-01T09:00:00.000Z";
+// Later than every seeded stamp, so the board never sees a timestamp in its future.
+const CLOCK = Date.parse("2026-12-02T09:00:00.000Z");
+const ID = "6f1c1b7e-4d0a-4f43-9a51-2a4f0e8d7c11";
+
+function doc({ projects = [], ...over } = {}) {
+  return {
+    schemaVersion: 1,
+    projects: [
+      { id: "inbox", name: "Inbox", createdAt: STAMP, updatedAt: STAMP, deletedAt: null },
+      ...projects,
+    ],
+    tasks: [
+      {
+        id: ID,
+        projectId: "inbox",
+        title: "renew passport",
+        body: "",
+        priority: null,
+        status: "todo",
+        createdAt: STAMP,
+        updatedAt: STAMP,
+        startedAt: null,
+        completedAt: null,
+        deletedAt: null,
+        ...over,
+      },
+    ],
+  };
+}
+
+const column = (page, name) => page.getByRole("region", { name: new RegExp(`^${name}`) });
+const stored = (page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")).tasks[0]);
+
+/** Fake timers for the whole context, held still: a timer fires only on `runFor`. */
+async function holdClock(page) {
+  await page.clock.install({ time: CLOCK });
+  await page.clock.pauseAt(CLOCK + 1000);
+}
+
+async function openPanel(page) {
+  await page.getByRole("button", { name: "renew passport" }).click();
+  const panel = page.getByRole("dialog", { name: "Task" });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+test("the body saves 300 ms after the last keystroke and survives a reload", async ({ page }) => {
+  await holdClock(page);
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  await expect(panel.getByLabel("Title")).toBeFocused();
+  // --color-scrim, light: the UA backdrop would be rgba(0, 0, 0, 0.1).
+  const scrim = await panel.evaluate((d) => getComputedStyle(d, "::backdrop").backgroundColor);
+  expect(scrim).toBe("rgba(31, 42, 34, 0.32)");
+
+  await panel.getByLabel("Notes").fill("Old one expires 14 Feb.");
+  await page.clock.runFor(299);
+  expect((await stored(page)).body).toBe("");
+  await page.clock.runFor(1);
+  expect((await stored(page)).body).toBe("Old one expires 14 Feb.");
+
+  await page.reload();
+  await expect((await openPanel(page)).getByLabel("Notes")).toHaveValue("Old one expires 14 Feb.");
+});
+
+test("an empty title shows the error and closing restores the saved title", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const title = panel.getByLabel("Title");
+  await title.fill("");
+  await expect(panel.getByText("Enter a title (up to 200 characters).")).toBeVisible();
+  await expect(title).toHaveAttribute("aria-invalid", "true");
+  await expect(title).toHaveAccessibleDescription("Enter a title (up to 200 characters).");
+
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(panel).toBeHidden();
+  const card = column(page, "Todo").getByRole("button", { name: "renew passport" });
+  await expect(card).toBeVisible();
+  await expect(card).toBeFocused();
+  await expect((await openPanel(page)).getByLabel("Title")).toHaveValue("renew passport");
+  await expect(panel.getByText("Enter a title (up to 200 characters).")).toHaveCount(0);
+  expect((await stored(page)).title).toBe("renew passport");
+});
+
+test("typing goes on after a pause and closing saves the rest at once", async ({ page }) => {
+  await holdClock(page);
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const title = panel.getByLabel("Title");
+  await title.fill("renew passport ");
+  await page.clock.runFor(300);
+  expect((await stored(page)).title).toBe("renew passport");
+  // The saved title is trimmed; the field keeps the space the user typed.
+  await title.pressSequentially("and visa");
+  await expect(title).toHaveValue("renew passport and visa");
+  await page.keyboard.press("Escape");
+  // The clock is held, so only the close can have saved it, and it did so on the key press.
+  expect((await stored(page)).title).toBe("renew passport and visa");
+  await expect(panel).toBeHidden();
+  await expect(
+    column(page, "Todo").getByRole("button", { name: "renew passport and visa" }),
+  ).toBeVisible();
+
+  // A back gesture closes with no key press: the close event saves, a frame later.
+  await (await openPanel(page)).getByLabel("Notes").fill("Bring two photos.");
+  await panel.evaluate((d) => d.requestClose());
+  await expect(panel).toBeHidden();
+  await expect.poll(async () => (await stored(page)).body).toBe("Bring two photos.");
+});
+
+test("a save that fails keeps the typing in the field until it can be saved", async ({ page }) => {
+  await holdClock(page);
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  await page.evaluate(() => {
+    window.realSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Storage is full.", "QuotaExceededError");
+    };
+  });
+  await panel.getByLabel("Title").fill("renew passport today");
+  await page.clock.runFor(300);
+  await panel.getByLabel("Priority").selectOption({ label: "P1" });
+  await expect(panel.getByLabel("Priority")).toHaveValue("");
+  await expect(panel.getByLabel("Title")).toHaveValue("renew passport today");
+  expect(await stored(page)).toMatchObject({ title: "renew passport", priority: null });
+
+  // Closing doesn't trap the user; the unsaved typing waits for the panel to reopen.
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect((await openPanel(page)).getByLabel("Title")).toHaveValue("renew passport today");
+
+  await page.evaluate(() => {
+    Storage.prototype.setItem = window.realSetItem;
+  });
+  await panel.getByRole("button", { name: "Close" }).click();
+  expect((await stored(page)).title).toBe("renew passport today");
+});
+
+test("the selects save on change and Delete closes the panel with a toast", async ({ page }) => {
+  const errands = {
+    id: "0b0e2f5c-8a4e-4c1d-b0a2-6c3e9d7f1a22",
+    name: "Errands",
+    createdAt: STAMP,
+    updatedAt: STAMP,
+    deletedAt: null,
+  };
+  await seedBoard(page, doc({ projects: [errands] }));
+  await page.getByRole("button", { name: "Task actions" }).click();
+  await page.getByRole("button", { name: "Open" }).click();
+  let panel = page.getByRole("dialog", { name: "Task" });
+  await expect(panel.getByLabel("Title")).toBeFocused();
+  await panel.getByLabel("Priority").selectOption({ label: "P1" });
+  await panel.getByLabel("Status").selectOption({ label: "Doing" });
+  await panel.getByLabel("Project").selectOption({ label: "Errands" });
+  await panel.getByRole("button", { name: "Close" }).click();
+  const card = column(page, "Doing").getByRole("article");
+  // The menu's Open item is gone, so focus returns to the card's title.
+  await expect(card.getByRole("button", { name: "renew passport" })).toBeFocused();
+  await expect(card.getByText("P1", { exact: true })).toBeVisible();
+  await expect(card.getByText("Errands")).toBeVisible();
+
+  panel = await openPanel(page);
+  await expect(panel.getByText(/^Added .* · Started today · Done —$/)).toBeVisible();
+  await panel.getByRole("button", { name: "Delete task" }).click();
+  await expect(panel).toBeHidden();
+  await expect(page.getByText("Task deleted.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "renew passport" })).toHaveCount(0);
+});
+
+test("a draft survives another tab's change to the same task and both persist", async ({
+  context,
+}) => {
+  const a = await context.newPage();
+  const b = await context.newPage();
+  // page.clock is the context's clock: B is held too, and B's flow needs no timer.
+  await holdClock(a);
+  await seedBoard(a, doc());
+  await b.goto("/app/");
+
+  const panelA = await openPanel(a);
+  await panelA.getByLabel("Notes").fill("Photos from the shop on Elm Street.");
+
+  const panelB = await openPanel(b);
+  await panelB.getByLabel("Priority").selectOption({ label: "P2" });
+  await expect(panelA.getByLabel("Priority")).toHaveValue("2");
+  await expect(panelA.getByLabel("Notes")).toHaveValue("Photos from the shop on Elm Street.");
+  expect(await stored(a)).toMatchObject({ priority: 2, body: "" });
+
+  await a.clock.runFor(400);
+  expect(await stored(a)).toMatchObject({
+    priority: 2,
+    body: "Photos from the shop on Elm Street.",
+  });
+  for (const p of [a, b]) {
+    await p.reload();
+    await expect(column(p, "Todo").getByText("P2", { exact: true })).toBeVisible();
+    await expect((await openPanel(p)).getByLabel("Notes")).toHaveValue(
+      "Photos from the shop on Elm Street.",
+    );
+  }
+});
+
+test("a task deleted in another tab disables the panel until it comes back", async ({
+  context,
+}) => {
+  const a = await context.newPage();
+  const b = await context.newPage();
+  await seedBoard(a, doc());
+  await b.goto("/app/");
+  const panelA = await openPanel(a);
+
+  await b.getByRole("button", { name: "Task actions" }).click();
+  await b.getByRole("button", { name: "Delete" }).click();
+  await expect(panelA.getByText("This task was deleted in another tab.")).toBeVisible();
+  await expect(panelA.getByLabel("Title")).toBeDisabled();
+  await expect(panelA.getByLabel("Notes")).toBeDisabled();
+  await expect(panelA.getByRole("button", { name: "Delete task" })).toBeDisabled();
+
+  await b.getByRole("button", { name: "Undo" }).click();
+  await expect(panelA.getByText("This task was deleted in another tab.")).toHaveCount(0);
+  await expect(panelA.getByLabel("Title")).toBeEnabled();
+});

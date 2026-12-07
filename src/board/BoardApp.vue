@@ -4,6 +4,7 @@ import Logo from "../components/Logo.vue";
 import BoardColumn from "./components/BoardColumn.vue";
 import ProjectPicker from "./components/ProjectPicker.vue";
 import QuickAdd from "./components/QuickAdd.vue";
+import TaskPanel from "./components/TaskPanel.vue";
 import Toasts from "./components/Toasts.vue";
 import { STATUSES } from "./lib/model";
 import { useBoardStore } from "./stores/board";
@@ -65,6 +66,7 @@ onBeforeUnmount(() => {
         />
       </template>
     </div>
+    <TaskPanel :task-id="openTaskId" @close="openTaskId = null" />
     <Toasts />
   </main>
 </template>
