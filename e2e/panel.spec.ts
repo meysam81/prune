@@ -35,6 +35,21 @@ const column = (page, name) => page.getByRole("region", { name: new RegExp(`^${n
 const stored = (page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")).tasks[0]);
 
+/**
+ * Reads the stored title as the dialog's close event starts, before the panel's own handler
+ * (a capture listener on window runs first), so it shows what the close request itself saved.
+ */
+async function titleAtClose(page) {
+  await page.evaluate(() =>
+    window.addEventListener(
+      "close",
+      () => (window.atClose = JSON.parse(localStorage.getItem("prune:board")).tasks[0].title),
+      { capture: true, once: true },
+    ),
+  );
+  return () => page.evaluate(() => window.atClose);
+}
+
 /** Fake timers for the whole context, held still: a timer fires only on `runFor`. */
 async function holdClock(page) {
   await page.clock.install({ time: CLOCK });
@@ -67,6 +82,51 @@ test("the body saves 300 ms after the last keystroke and survives a reload", asy
   await expect((await openPanel(page)).getByLabel("Notes")).toHaveValue("Old one expires 14 Feb.");
 });
 
+test("typing survives a reload or a hidden page inside the 300 ms window", async ({ page }) => {
+  await holdClock(page);
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  await panel.getByLabel("Notes").fill("Old one expires 14 Feb.");
+  await page.reload();
+  await expect((await openPanel(page)).getByLabel("Notes")).toHaveValue("Old one expires 14 Feb.");
+
+  // A phone switching apps hides the page without unloading it.
+  await panel.getByLabel("Notes").fill("Bring two photos.");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect((await stored(page)).body).toBe("Bring two photos.");
+
+  // Chrome hides the page before a reload anyway; pagehide covers the browsers that don't.
+  await panel.getByLabel("Notes").fill("Bring two photos and the old passport.");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  expect((await stored(page)).body).toBe("Bring two photos and the old passport.");
+});
+
+test.describe("in a British locale", () => {
+  test.use({ locale: "en-GB", timezoneId: "Europe/Tallinn" });
+
+  test("the dates match the artboard, with the year only when it isn't this one", async ({
+    page,
+  }) => {
+    await holdClock(page);
+    const done = "2026-12-02T08:00:00.000Z";
+    await seedBoard(
+      page,
+      doc({
+        status: "done",
+        createdAt: "2025-12-04T09:00:00.000Z",
+        startedAt: STAMP,
+        completedAt: done,
+        updatedAt: done,
+      }),
+    );
+    const panel = await openPanel(page);
+    await expect(panel.getByText("Added 4 Dec 2025 · Started 1 Dec · Done 2 Dec")).toBeVisible();
+  });
+});
+
 test("an empty title shows the error and closing restores the saved title", async ({ page }) => {
   await seedBoard(page, doc());
   const panel = await openPanel(page);
@@ -97,10 +157,11 @@ test("typing goes on after a pause and closing saves the rest at once", async ({
   // The saved title is trimmed; the field keeps the space the user typed.
   await title.pressSequentially("and visa");
   await expect(title).toHaveValue("renew passport and visa");
+  const atClose = await titleAtClose(page);
   await page.keyboard.press("Escape");
-  // The clock is held, so only the close can have saved it, and it did so on the key press.
-  expect((await stored(page)).title).toBe("renew passport and visa");
   await expect(panel).toBeHidden();
+  // The clock is held, so only the close can have saved it, and the key press already had.
+  await expect.poll(atClose).toBe("renew passport and visa");
   await expect(
     column(page, "Todo").getByRole("button", { name: "renew passport and visa" }),
   ).toBeVisible();
@@ -137,8 +198,9 @@ test("a save that fails keeps the typing in the field until it can be saved", as
   await page.evaluate(() => {
     Storage.prototype.setItem = window.realSetItem;
   });
+  const atClose = await titleAtClose(page);
   await panel.getByRole("button", { name: "Close" }).click();
-  expect((await stored(page)).title).toBe("renew passport today");
+  await expect.poll(atClose).toBe("renew passport today");
 });
 
 test("the selects save on change and Delete closes the panel with a toast", async ({ page }) => {
@@ -165,7 +227,7 @@ test("the selects save on change and Delete closes the panel with a toast", asyn
   await expect(card.getByText("Errands")).toBeVisible();
 
   panel = await openPanel(page);
-  await expect(panel.getByText(/^Added .* · Started today · Done —$/)).toBeVisible();
+  await expect(panel.getByText(/^Added .+ · Started [^—]+ · Done —$/)).toBeVisible();
   await panel.getByRole("button", { name: "Delete task" }).click();
   await expect(panel).toBeHidden();
   await expect(page.getByText("Task deleted.")).toBeVisible();

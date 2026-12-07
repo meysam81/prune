@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { MSG } from "../lib/messages";
 import { INBOX_ID, LIMITS, type Priority, type Status, type Task } from "../lib/model";
-import { relativeDay } from "../lib/time";
 import { effectiveProjectId } from "../lib/view";
 import { useBoardStore } from "../stores/board";
 
@@ -45,8 +44,18 @@ function shown(f: TextField): string {
   return drafts.get(f) ?? task.value?.[f] ?? "";
 }
 
+const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const DAY_YEAR = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+/** "4 Dec" in the board's locale; the year only when it isn't this year. */
 function day(at: string | null): string {
-  return at === null ? "—" : relativeDay(at, Date.now());
+  if (at === null) return "—";
+  const d = new Date(at);
+  return (d.getFullYear() === new Date().getFullYear() ? DAY : DAY_YEAR).format(d);
 }
 
 const dates = computed(() => {
@@ -112,15 +121,35 @@ watch(
   },
 );
 
+/** Saves what can be saved now; an invalid title is skipped, as on close. */
+function flush(): void {
+  if (draftsFor !== null) commitPending(draftsFor);
+}
+
 /** Saves as the close is asked for: the dialog's `close` event comes a frame later. */
 function requestClose(): void {
-  if (draftsFor !== null) commitPending(draftsFor);
+  flush();
   dialog.value?.close();
 }
 
 function onEscape(e: KeyboardEvent): void {
-  if (!e.isComposing && draftsFor !== null) commitPending(draftsFor);
+  if (!e.isComposing) flush();
 }
+
+// A reload, a closed tab or a phone switching apps can land inside the 300 ms debounce.
+function onVisibility(): void {
+  if (document.visibilityState === "hidden") flush();
+}
+
+onMounted(() => {
+  window.addEventListener("pagehide", flush);
+  document.addEventListener("visibilitychange", onVisibility);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("pagehide", flush);
+  document.removeEventListener("visibilitychange", onVisibility);
+});
 
 /** Every close ends here, a back gesture included; Esc, Close and Delete have saved already. */
 function onClose(): void {
