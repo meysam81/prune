@@ -52,7 +52,7 @@ export const LIMITS = {
   title: 200,
   body: 10_000,
   projectName: 60,
-  importBytes: 4 * 1024 * 1024,
+  importBytes: 32 * 1024 * 1024,
 } as const;
 
 export const DEFAULT_PREFS: Prefs = {

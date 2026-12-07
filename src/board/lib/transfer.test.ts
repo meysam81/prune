@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { MSG } from "./messages";
-import { LIMITS, iso, toDoc, type Project, type Task } from "./model";
+import { iso, toDoc, type Project, type Task } from "./model";
 import { exportDoc, parseImport } from "./transfer";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
 
@@ -75,13 +75,13 @@ describe("exportDoc", () => {
 });
 
 describe("parseImport", () => {
-  test("rejects a file over 4 MB before reading it", () => {
+  test("rejects a file over 32 MB before reading it; exactly 32 MiB is accepted", () => {
     const { json } = exportDoc(board(), NOW);
-    expect(parseImport(json, 4 * 1024 * 1024 + 1, NOW)).toEqual({
+    expect(parseImport(json, 32 * 1024 * 1024 + 1, NOW)).toEqual({
       ok: false,
-      error: MSG.importTooBig,
+      error: "This file is over 32 MB, so it isn't a prune export.",
     });
-    expect(parseImport(json, LIMITS.importBytes, NOW).ok).toBe(true);
+    expect(parseImport(json, 32 * 1024 * 1024, NOW).ok).toBe(true);
   });
 
   test.each([

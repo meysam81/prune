@@ -13,7 +13,7 @@ export const MSG = {
   damaged:
     "Part of your saved board couldn't be read. prune kept everything it could and set the unreadable part aside. Download it before you delete it.",
   importInvalid: "This file isn't a valid prune export.",
-  importTooBig: "This file is over 4 MB, so it isn't a prune export.",
+  importTooBig: "This file is over 32 MB, so it isn't a prune export.",
   imported: (added: number, updated: number) => `Imported: ${added} added, ${updated} updated.`,
   taskDeleted: "Task deleted.",
   projectDeleted: "Project deleted. Its tasks moved to Inbox.",
