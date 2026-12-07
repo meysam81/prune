@@ -1,0 +1,32 @@
+---
+import Logo from "../components/Logo.vue";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { SITE } from "../../shared/site";
+---
+
+<BaseLayout title={`Page not found · ${SITE.name}`} description={SITE.tagline} noindex>
+  <main class="page-container page-container--sm missing">
+    <Logo />
+    <p>This page doesn't exist.</p>
+    <a class="back" href="/">
+      Back to prune
+    </a>
+  </main>
+</BaseLayout>
+
+<style>
+  .missing {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+  }
+
+  .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--color-text);
+    font-weight: 600;
+  }
+</style>

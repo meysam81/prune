@@ -1,0 +1,162 @@
+/*
+ * Grove design tokens.
+ * L1 primitives hold every hex once. L2 (roles) and L3 (components) only use var().
+ * Light lives in :root; the dark block overrides L2 only.
+ */
+
+:root {
+  /* L1 primitives */
+  --prim-sage-1: #e6ebe0;
+  --prim-sage-2: #dce3d4;
+  --prim-sage-3: #edf1e7;
+  --prim-sage-4: #c3cbbe;
+  --prim-sage-5: #56655a;
+  --prim-sage-6: #1f2a22;
+  --prim-sage-7: #141a16;
+  --prim-sage-8: #1a211c;
+  --prim-sage-9: #2a352d;
+  --prim-sage-10: #3a453c;
+  --prim-sage-11: #9aa89c;
+  --prim-sage-12: #e8ede4;
+  --prim-sage-13: #27312a;
+  --prim-sage-14: #222b25;
+  --prim-sage-15: #2e3830;
+  --prim-sage-16: #b4c0b6;
+  --prim-cream-1: #fbf9f3;
+  --prim-cream-2: #ffffff;
+  --prim-cream-3: #e9e5da;
+  --prim-clay-1: #b5552f;
+  --prim-clay-2: #9e4927;
+  --prim-clay-3: #8a3b1e;
+  --prim-clay-4: #e07a52;
+  --prim-clay-5: #e88d69;
+  --prim-clay-6: #f2b79c;
+  --prim-clay-7: #f1d9c9;
+  --prim-clay-8: #3e2a20;
+  --prim-olive-1: #5f6b33;
+  --prim-olive-2: #a3b565;
+  --prim-olive-3: #3f4a1f;
+  --prim-olive-4: #dce3c8;
+  --prim-olive-5: #2c3522;
+  --prim-olive-6: #cfdab0;
+  --prim-honey-1: #c9932e;
+  --prim-honey-2: #d9a441;
+
+  /* L2 roles, light */
+  --color-bg: var(--prim-sage-1);
+  --color-well: var(--prim-sage-2);
+  --color-well-drop: var(--prim-sage-3);
+  --color-card: var(--prim-cream-1);
+  --color-card-hover: var(--prim-cream-2);
+  --color-card-done: var(--prim-sage-1);
+  --color-field: var(--prim-sage-1);
+  --color-text: var(--prim-sage-6);
+  --color-text-muted: var(--prim-sage-5);
+  --color-outline-subtle: var(--prim-sage-4);
+  --color-accent: var(--prim-clay-1);
+  --color-accent-hover: var(--prim-clay-2);
+  --color-on-accent: var(--prim-cream-2);
+  --color-secondary: var(--prim-olive-1);
+  --color-notice-bg: var(--prim-cream-1);
+  --color-notice-text: var(--prim-clay-3);
+  --color-inverse-bg: var(--prim-sage-6);
+  --color-inverse-text: var(--prim-cream-1);
+  --color-scrim: rgb(31 42 34 / 0.32);
+  --color-focus: var(--prim-clay-1);
+  --opacity-disabled: 0.5;
+
+  /* L2 priority chips, light */
+  --chip-p0-bg: var(--prim-clay-1);
+  --chip-p0-text: var(--prim-cream-2);
+  --chip-p1-bg: var(--prim-honey-1);
+  --chip-p1-text: var(--prim-sage-6);
+  --chip-p2-bg: var(--prim-clay-7);
+  --chip-p2-text: var(--prim-clay-3);
+  --chip-p3-bg: var(--prim-olive-4);
+  --chip-p3-text: var(--prim-olive-3);
+  --chip-p4-bg: var(--prim-cream-3);
+  --chip-p4-text: var(--prim-sage-5);
+  --chip-p5-text: var(--color-text-muted);
+  --chip-none-text: var(--color-text-muted);
+  --chip-none-outline: var(--color-outline-subtle);
+
+  /* Type, shape, space, motion */
+  --font-sans: var(--font-figtree), system-ui, sans-serif;
+  --font-mono: var(--font-dm-mono), ui-monospace, monospace;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-15: 15px;
+  --text-17: 17px;
+  --text-19: 19px;
+  --text-28: 28px;
+  --text-36: 36px;
+  --radius-chip: 999px;
+  --radius-control: 12px;
+  --radius-card: 14px;
+  --radius-group: 20px;
+  --radius-well: 22px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --touch: 44px;
+  --motion: 120ms;
+
+  /* L3 components */
+  --button-primary-bg: var(--color-accent);
+  --button-primary-bg-hover: var(--color-accent-hover);
+  --button-primary-text: var(--color-on-accent);
+  --button-secondary-bg: var(--color-card);
+  --column-bg: var(--color-well);
+  --card-bg: var(--color-card);
+  --input-bg: var(--color-card);
+  --nav-bg: var(--color-well);
+  --nav-active-bg: var(--color-card);
+  --toast-bg: var(--color-inverse-bg);
+
+  /* section 18 */
+  --menu-bg: var(--color-inverse-bg);
+  --menu-text: var(--color-inverse-text);
+  --focus-on-inverse: var(--color-inverse-text);
+  --button-on-card-bg: var(--color-field);
+  --button-danger-text: var(--color-notice-text);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: var(--prim-sage-7);
+    --color-well: var(--prim-sage-8);
+    /* section 18: dark well-drop is #2A352D */
+    --color-well-drop: var(--prim-sage-9);
+    --color-card: var(--prim-sage-14);
+    --color-card-hover: var(--prim-sage-13);
+    --color-card-done: var(--prim-sage-7);
+    --color-field: var(--prim-sage-8);
+    --color-text: var(--prim-sage-12);
+    --color-text-muted: var(--prim-sage-11);
+    --color-outline-subtle: var(--prim-sage-10);
+    --color-accent: var(--prim-clay-4);
+    --color-accent-hover: var(--prim-clay-5);
+    --color-on-accent: var(--prim-sage-7);
+    --color-secondary: var(--prim-olive-2);
+    --color-notice-bg: var(--prim-sage-14);
+    --color-notice-text: var(--prim-clay-6);
+    --color-inverse-bg: var(--prim-sage-12);
+    --color-inverse-text: var(--prim-sage-7);
+    --color-scrim: rgb(0 0 0 / 0.5);
+    --color-focus: var(--prim-clay-4);
+
+    --chip-p0-bg: var(--prim-clay-4);
+    --chip-p0-text: var(--prim-sage-7);
+    --chip-p1-bg: var(--prim-honey-2);
+    --chip-p1-text: var(--prim-sage-7);
+    --chip-p2-bg: var(--prim-clay-8);
+    --chip-p2-text: var(--prim-clay-6);
+    --chip-p3-bg: var(--prim-olive-5);
+    --chip-p3-text: var(--prim-olive-6);
+    --chip-p4-bg: var(--prim-sage-15);
+    --chip-p4-text: var(--prim-sage-16);
+  }
+}

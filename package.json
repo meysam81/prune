@@ -1,0 +1,42 @@
+{
+  "name": "prune",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "astro check && vue-tsc --noEmit",
+    "lint": "oxlint && eslint src",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check:tokens": "bun scripts/check-tokens.ts"
+  },
+  "dependencies": {
+    "pinia": "^4.1",
+    "vue": "^3.5",
+    "zod": "^4.6"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "@astrojs/vue": "^7.1.6",
+    "@playwright/test": "1.64.1",
+    "astro": "^7.4.14",
+    "eslint": "^10.16",
+    "eslint-plugin-oxlint": "^1.96",
+    "eslint-plugin-vue": "^10.13",
+    "oxlint": "^1.96",
+    "prettier": "^3.10.2",
+    "prettier-plugin-astro": "^1.1.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74",
+    "vitest": "^5.1.2",
+    "vue-tsc": "3.3.14"
+  },
+  "trustedDependencies": [
+    "none-see-bunfig-toml"
+  ]
+}

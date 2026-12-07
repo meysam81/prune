@@ -1,0 +1,155 @@
+import { describe, expect, test } from "vitest";
+import { MSG } from "./messages";
+import { iso, toDoc, type Project, type Task } from "./model";
+import { exportDoc, parseImport } from "./transfer";
+import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
+
+const NOW = T0 + DAY;
+const P = "11111111-1111-4111-8111-111111111111";
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+/** A live task in a project, and a deleted task in Inbox. */
+const board = () =>
+  boardOf(
+    [
+      makeTask({ id: A, projectId: P, title: "Live" }),
+      makeTask({ id: B, title: "Gone", updatedAt: iso(T0 + HOUR), deletedAt: iso(T0 + HOUR) }),
+    ],
+    [makeProject({ id: P, name: "Work" })],
+  );
+
+interface ExportFile {
+  app?: string;
+  schemaVersion: number;
+  exportedAt: string;
+  projects: Project[];
+  tasks: Task[];
+}
+
+/** The exported file as an object, so each case changes one thing. */
+const file = (): ExportFile => JSON.parse(exportDoc(board(), NOW).json) as ExportFile;
+
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+
+function importText(text: string, now = NOW) {
+  return parseImport(text, bytes(text), now);
+}
+
+const importFile = (v: unknown, now = NOW) => importText(JSON.stringify(v), now);
+
+describe("exportDoc", () => {
+  test("names the file by the local date", () => {
+    // 22:30 UTC on the 6th is 00:30 on the 7th in Tallinn.
+    const now = Date.parse("2026-12-06T22:30:00.000Z");
+    expect(exportDoc(board(), now).filename).toBe("prune-2026-12-07.json");
+  });
+
+  test("writes the envelope with 2-space indent, deleted records included", () => {
+    const b = board();
+    const { json } = exportDoc(b, NOW);
+    const parsed = JSON.parse(json) as ExportFile;
+    expect(Object.keys(parsed)).toEqual([
+      "app",
+      "schemaVersion",
+      "exportedAt",
+      "projects",
+      "tasks",
+    ]);
+    expect(parsed).toEqual({
+      app: "prune",
+      schemaVersion: 1,
+      exportedAt: iso(NOW),
+      projects: [...b.projects.values()],
+      tasks: [...b.tasks.values()],
+    });
+    expect(parsed.tasks.find((t) => t.id === B)?.deletedAt).toBe(iso(T0 + HOUR));
+    expect(json).toBe(JSON.stringify(parsed, null, 2));
+  });
+
+  test("its JSON imports as the board's own document, without the envelope keys", () => {
+    const b = board();
+    const { json } = exportDoc(b, NOW);
+    expect(parseImport(json, bytes(json), NOW)).toEqual({ ok: true, doc: toDoc(b) });
+  });
+});
+
+describe("parseImport", () => {
+  test("rejects a file over 32 MB before reading it; exactly 32 MiB is accepted", () => {
+    const { json } = exportDoc(board(), NOW);
+    expect(parseImport(json, 32 * 1024 * 1024 + 1, NOW)).toEqual({
+      ok: false,
+      error: "This file is over 32 MB, so it isn't a prune export.",
+    });
+    expect(parseImport(json, 32 * 1024 * 1024, NOW).ok).toBe(true);
+  });
+
+  test.each([
+    ["not JSON", "{"],
+    ["null", "null"],
+    ["an array", "[]"],
+  ])("rejects %s", (_, text) => {
+    expect(importText(text)).toEqual({ ok: false, error: MSG.importInvalid });
+  });
+
+  test("rejects a file without app, or from another app", () => {
+    const f = file();
+    delete f.app;
+    expect(importFile(f)).toEqual({ ok: false, error: MSG.importInvalid });
+    expect(importFile({ ...file(), app: "other" })).toEqual({
+      ok: false,
+      error: MSG.importInvalid,
+    });
+  });
+
+  test("a newer schemaVersion gets the newer-version message, whatever its shape", () => {
+    expect(importFile({ ...file(), schemaVersion: 2 })).toEqual({ ok: false, error: MSG.newer });
+    expect(importFile({ app: "prune", schemaVersion: 2 })).toEqual({
+      ok: false,
+      error: MSG.newer,
+    });
+    // Not a prune file at all, so not a newer prune file either.
+    expect(importFile({ schemaVersion: 2 })).toEqual({ ok: false, error: MSG.importInvalid });
+  });
+
+  test.each<[string, (f: ExportFile) => void]>([
+    ["duplicate task ids", (f) => void f.tasks.push({ ...f.tasks[0]! })],
+    ["completedAt set while todo", (f) => void (f.tasks[0]!.completedAt = iso(T0 + HOUR))],
+    ["task id __proto__", (f) => void (f.tasks[0]!.id = "__proto__")],
+    ["a missing tasks array", (f) => void delete (f as Partial<ExportFile>).tasks],
+  ])("rejects %s", (_, change) => {
+    const f = file();
+    change(f);
+    expect(importFile(f)).toEqual({ ok: false, error: MSG.importInvalid });
+  });
+
+  // Each case moves one timestamp and keeps the section 4 invariants.
+  test.each<[string, (f: ExportFile, at: string) => void]>([
+    ["task updatedAt", (f, at) => void (f.tasks[0]!.updatedAt = at)],
+    [
+      "task startedAt",
+      (f, at) => void Object.assign(f.tasks[0]!, { status: "doing", startedAt: at }),
+    ],
+    [
+      "task completedAt",
+      (f, at) => void Object.assign(f.tasks[0]!, { status: "done", completedAt: at }),
+    ],
+    ["task deletedAt", (f, at) => void (f.tasks[0]!.deletedAt = at)],
+    ["project updatedAt", (f, at) => void (f.projects[1]!.updatedAt = at)],
+    ["project deletedAt", (f, at) => void (f.projects[1]!.deletedAt = at)],
+  ])("%s: now + 25 h is rejected, now + 23 h is accepted", (_, change) => {
+    const late = file();
+    change(late, iso(NOW + 25 * HOUR));
+    expect(importFile(late)).toEqual({ ok: false, error: MSG.importInvalid });
+
+    const fine = file();
+    change(fine, iso(NOW + 23 * HOUR));
+    expect(importFile(fine).ok).toBe(true);
+  });
+
+  test("a timestamp exactly now + 24 h is accepted", () => {
+    const f = file();
+    f.tasks[0]!.updatedAt = iso(NOW + DAY);
+    expect(importFile(f).ok).toBe(true);
+  });
+});

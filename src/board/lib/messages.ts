@@ -1,0 +1,36 @@
+export const MSG = {
+  allProjects: "All projects",
+  inbox: "Inbox",
+  titleInvalid: "Enter a title (up to 200 characters).",
+  nameEmpty: "Enter a name.",
+  nameTooLong: "Use 60 characters or fewer.",
+  nameTaken: "You already have a project with this name.",
+  saveFailed: "That change couldn't be saved.",
+  storageFull:
+    "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.",
+  blocked: "This browser isn't letting prune save. Allow site data for this site, then reload.",
+  newer: "This board was saved by a newer version of prune. Reload the page to update.",
+  copyFailed:
+    "prune couldn't keep a safety copy of your board, so editing is off. Download your data before you clear anything.",
+  damaged:
+    "Part of your saved board couldn't be read. prune kept everything it could and set the unreadable part aside. Download it before you delete it.",
+  importInvalid: "This file isn't a valid prune export.",
+  importTooBig: "This file is over 32 MB, so it isn't a prune export.",
+  imported: (added: number, updated: number) => `Imported: ${added} added, ${updated} updated.`,
+  taskDeleted: "Task deleted.",
+  projectDeleted: "Project deleted. Its tasks moved to Inbox.",
+  deletedElsewhere: "This task was deleted in another tab.",
+  confirmDeleteProject: (n: number, name: string) =>
+    `Move ${n} ${n === 1 ? "task" : "tasks"} to Inbox and delete ${name}?`,
+  confirmPurge: (tasks: number, projects: number) =>
+    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them.`,
+  safariHelp:
+    "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
+  exportReminder: (days: number | null) =>
+    days === null ? "Not exported yet" : `Last export ${days} ${days === 1 ? "day" : "days"} ago`,
+  empty: {
+    todo: "Nothing here. Add a task above.",
+    doing: "Drag a task here when you start it.",
+    done: "Finished tasks land here.",
+  },
+} as const;

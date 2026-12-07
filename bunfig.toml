@@ -1,0 +1,15 @@
+# Supply chain: resolve only npm versions published at least 3 days ago, so a
+# hijacked release is usually pulled from the registry before it can land
+# here. Renovate already waits 14 days per update; this also covers its weekly
+# lock-file refresh and a manual `bun add`. A frozen install (CI, Docker) never
+# resolves, so it is unaffected. An urgent fix younger than that: list the
+# package under minimumReleaseAgeExcludes in the same PR.
+#
+# Install scripts: every package.json sets trustedDependencies explicitly.
+# Without it bun runs the scripts of a built-in list of popular packages
+# (esbuild, sharp, workerd, ...), none of which our builds need. Add a
+# package only when its install needs its script. A list holding only
+# "none-see-bunfig-toml" means no scripts at all: bun ignores an empty list
+# when a bun.lock exists.
+[install]
+minimumReleaseAge = 259200 # 3 days, in seconds

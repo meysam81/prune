@@ -1,0 +1,32 @@
+export type BuildCommand = "dev" | "build" | "preview" | "sync";
+
+const DEV_SITE_URL = "http://localhost:4321";
+const ERR_REQUIRED = "SITE_URL is required for a build.";
+const ERR_SHAPE =
+  "SITE_URL must be https://<host>, or http://localhost or http://127.0.0.1 with any port.";
+
+function parseOrigin(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
+  if (url.protocol !== "https:" && !local) return null;
+  if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) return null;
+  return url.origin;
+}
+
+export function readSiteUrl(
+  raw: string | undefined,
+  command: BuildCommand,
+): { siteUrl: string; errors: string[] } {
+  if (!raw) {
+    return command === "build"
+      ? { siteUrl: DEV_SITE_URL, errors: [ERR_REQUIRED] }
+      : { siteUrl: DEV_SITE_URL, errors: [] };
+  }
+  const origin = parseOrigin(raw);
+  return origin ? { siteUrl: origin, errors: [] } : { siteUrl: DEV_SITE_URL, errors: [ERR_SHAPE] };
+}

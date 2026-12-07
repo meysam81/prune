@@ -1,0 +1,620 @@
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { KEYS, damagedKey, type KV } from "../lib/kv";
+import { MSG } from "../lib/messages";
+import {
+  INBOX_ID,
+  iso,
+  toDoc,
+  type BoardDoc,
+  type Prefs,
+  type Project,
+  type Task,
+} from "../lib/model";
+import { DAY, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
+import { exportDoc, parseImport } from "../lib/transfer";
+import { useBoardStore } from "./board";
+
+type Fail = (op: "get" | "set" | "remove", key: string) => Error | null;
+type TestKV = ReturnType<typeof memoryKV>;
+
+const P = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const X = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const Y = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+let ids = 0;
+/** Valid v4 UUIDs, distinct across every store in a test. */
+const uuid = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
+
+const quota = () => new DOMException("The quota has been exceeded.", "QuotaExceededError");
+const failSet =
+  (key: string, err: () => Error): Fail =>
+  (op, k) =>
+    op === "set" && k === key ? err() : null;
+
+/** A seeded memoryKV whose failures are switched on later with `failWith`. */
+function storage(seed: Record<string, string> = {}) {
+  let fail: Fail = () => null;
+  const kv = memoryKV((op, key) => fail(op, key));
+  for (const [k, v] of Object.entries(seed)) kv.set(k, v);
+  return { kv, failWith: (f: Fail) => void (fail = f) };
+}
+
+const boardText = (tasks: Task[], projects: Project[] = []) =>
+  JSON.stringify(toDoc(boardOf(tasks, projects)));
+
+const prefsText = (p: Partial<Prefs>) => JSON.stringify(p);
+
+/** One tab: its own pinia on a shared KV, the clock fixed at `clock`. */
+let clock = T0;
+function tab(kv: KV, persist: () => Promise<boolean> = async () => false) {
+  setActivePinia(createPinia());
+  const store = useBoardStore();
+  store.init({ kv, now: () => clock, uuid, persist });
+  return store;
+}
+
+const stored = (kv: TestKV): BoardDoc => JSON.parse(kv.dump()[KEYS.board] ?? "null");
+const storedPrefs = (kv: TestKV): Partial<Prefs> => JSON.parse(kv.dump()[KEYS.prefs] ?? "{}");
+const titles = (tasks: Task[]) => tasks.map((t) => t.title).sort();
+const boardWrites = (set: { mock: { calls: unknown[][] } }) =>
+  set.mock.calls.filter(([k]) => k === KEYS.board).length;
+
+/** Lets the `persist()` promise chain settle. */
+async function settle() {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+}
+
+beforeEach(() => {
+  clock = T0;
+  vi.useFakeTimers();
+  // Far from the injected clock: a stray Date.now() would write 1970 timestamps.
+  vi.setSystemTime(0);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("two tabs", () => {
+  test("a tab that heard no storage event still commits onto the newest board", () => {
+    const { kv } = storage();
+    const a = tab(kv);
+    const b = tab(kv);
+    expect(a.addTask("a", null)).toBe(true);
+    expect(b.addTask("b", null)).toBe(true);
+    expect(titles(stored(kv).tasks)).toEqual(["a", "b"]);
+    expect(titles([...b.board.tasks.values()])).toEqual(["a", "b"]);
+  });
+
+  test("a prune:board storage event reloads the other tab", () => {
+    const { kv } = storage();
+    const a = tab(kv);
+    const b = tab(kv);
+    a.addTask("a", null);
+    b.onStorage({ key: KEYS.board });
+    expect(titles(b.columns.todo)).toEqual(["a"]);
+  });
+
+  test("probe and prefs events are ignored; a null key (storage cleared) reloads", () => {
+    const { kv } = storage();
+    const a = tab(kv);
+    const b = tab(kv);
+    a.addTask("a", null);
+    b.onStorage({ key: KEYS.probe });
+    b.onStorage({ key: KEYS.prefs });
+    expect(b.columns.todo).toEqual([]);
+    b.onStorage({ key: null });
+    expect(titles(b.columns.todo)).toEqual(["a"]);
+  });
+
+  test("Review Focus 5: the viewed project deleted in another tab falls back to all, in memory only", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([], [makeProject({ id: P, name: "Work" })]) });
+    const a = tab(kv);
+    const b = tab(kv);
+    b.setView(P);
+    a.deleteProject(P);
+    b.onStorage({ key: KEYS.board });
+    expect(b.prefs.view).toBe("all");
+    expect(b.viewLabel).toBe("All projects");
+    expect(storedPrefs(kv).view).toBe(P);
+  });
+
+  test("a commit that finds the viewed project deleted elsewhere falls back to all", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([], [makeProject({ id: P, name: "Work" })]) });
+    const a = tab(kv);
+    const b = tab(kv);
+    b.setView(P);
+    a.deleteProject(P);
+    expect(b.addTask("x", null)).toBe(true);
+    expect(b.prefs.view).toBe("all");
+    expect(stored(kv).tasks[0]!.projectId).toBe(INBOX_ID);
+  });
+
+  test("Inbox stays a valid view across a reload", () => {
+    const { kv } = storage();
+    tab(kv).setView(INBOX_ID);
+    const again = tab(kv);
+    expect(again.prefs.view).toBe(INBOX_ID);
+    expect(again.viewLabel).toBe("Inbox");
+  });
+
+  test("a pref write saves only its key and keeps this tab's view", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([], [makeProject({ id: P, name: "Work" })]) });
+    const a = tab(kv);
+    const b = tab(kv);
+    b.setView(P);
+    a.setHideDone(true);
+    expect(a.prefs.view).toBe("all");
+    expect(a.prefs.hideDone).toBe(true);
+    expect(storedPrefs(kv)).toMatchObject({ view: P, hideDone: true });
+  });
+});
+
+describe("undo", () => {
+  const seeded = () => storage({ [KEYS.board]: boardText([makeTask({ id: X, title: "x" })]) });
+
+  test("delete then Undo restores the task; a second Undo writes nothing", () => {
+    const { kv } = seeded();
+    const s = tab(kv);
+    s.deleteTask(X);
+    expect(stored(kv).tasks[0]!.deletedAt).not.toBeNull();
+    const undo = s.toasts[0]!.undo!;
+    expect(s.toasts[0]).toMatchObject({ text: MSG.taskDeleted, focus: true });
+    const set = vi.spyOn(kv, "set");
+    undo();
+    expect(stored(kv).tasks[0]!.deletedAt).toBeNull();
+    expect(s.toasts).toEqual([]);
+    expect(boardWrites(set)).toBe(1);
+    undo();
+    expect(boardWrites(set)).toBe(1);
+  });
+
+  test("Review Focus 4: the toast is gone after 5000 ms, and its Undo then does nothing", () => {
+    const { kv } = seeded();
+    const s = tab(kv);
+    s.deleteTask(X);
+    const undo = s.toasts[0]!.undo!;
+    vi.advanceTimersByTime(4999);
+    expect(s.toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(s.toasts).toEqual([]);
+    const set = vi.spyOn(kv, "set");
+    undo();
+    expect(set).not.toHaveBeenCalled();
+    expect(stored(kv).tasks[0]!.deletedAt).not.toBeNull();
+  });
+
+  test("Undo is a change on the stored board, so another tab's newer task survives it", () => {
+    const { kv } = seeded();
+    const a = tab(kv);
+    const b = tab(kv);
+    a.deleteTask(X);
+    b.addTask("b", null);
+    a.toasts[0]!.undo!();
+    const tasks = stored(kv).tasks;
+    expect(titles(tasks)).toEqual(["b", "x"]);
+    expect(tasks.every((t) => t.deletedAt === null)).toBe(true);
+  });
+
+  test("project delete moves its tasks to Inbox, leaves the view, and Undo restores both", () => {
+    const work = makeProject({ id: P, name: "Work" });
+    const tasks = [makeTask({ id: X, projectId: P }), makeTask({ id: Y, projectId: P })];
+    const { kv } = storage({ [KEYS.board]: boardText(tasks, [work]) });
+    const s = tab(kv);
+    s.setView(P);
+    s.deleteProject(P);
+    expect(s.prefs.view).toBe("all");
+    expect(storedPrefs(kv).view).toBe("all");
+    expect(stored(kv).tasks.map((t) => t.projectId)).toEqual([INBOX_ID, INBOX_ID]);
+    expect(s.toasts[0]!.text).toBe(MSG.projectDeleted);
+    s.toasts[0]!.undo!();
+    const doc = stored(kv);
+    expect(doc.projects.find((p) => p.id === P)!.deletedAt).toBeNull();
+    expect(doc.tasks.map((t) => t.projectId)).toEqual([P, P]);
+  });
+
+  test("toasts stack, each on its own timer", () => {
+    const { kv } = storage({
+      [KEYS.board]: boardText([makeTask({ id: X }), makeTask({ id: Y })]),
+    });
+    const s = tab(kv);
+    s.deleteTask(X);
+    vi.advanceTimersByTime(3000);
+    s.deleteTask(Y);
+    expect(s.toasts).toHaveLength(2);
+    vi.advanceTimersByTime(2000);
+    expect(s.toasts).toHaveLength(1);
+    vi.advanceTimersByTime(3000);
+    expect(s.toasts).toEqual([]);
+  });
+});
+
+describe("storage failures", () => {
+  test("a full store sets storageFull and leaves the board; the next good commit clears it", () => {
+    const { kv, failWith } = storage();
+    const s = tab(kv);
+    s.addTask("kept", null);
+    const before = kv.dump()[KEYS.board];
+    failWith(failSet(KEYS.board, quota));
+    expect(s.addTask("lost", null)).toBe(false);
+    expect(s.storageFull).toBe(true);
+    expect(titles([...s.board.tasks.values()])).toEqual(["kept"]);
+    expect(kv.dump()[KEYS.board]).toBe(before);
+    failWith(() => null);
+    expect(s.addTask("saved", null)).toBe(true);
+    expect(s.storageFull).toBe(false);
+  });
+
+  test("a probe hitting the quota is not blocked: the first commit reports full", () => {
+    const { kv, failWith } = storage();
+    failWith((op) => (op === "set" ? quota() : null));
+    const s = tab(kv);
+    expect(s.readonly).toBeNull();
+    expect(s.addTask("a", null)).toBe(false);
+    expect(s.storageFull).toBe(true);
+  });
+
+  test("a write refused for another reason turns the board read-only (blocked)", () => {
+    const { kv, failWith } = storage();
+    const s = tab(kv);
+    failWith(failSet(KEYS.board, () => new DOMException("denied", "SecurityError")));
+    expect(s.addTask("a", null)).toBe(false);
+    expect(s.readonly).toEqual({ reason: "blocked", download: null });
+    expect(s.canEdit).toBe(false);
+  });
+
+  test("localStorage that throws on access gives a blocked, read-only board", () => {
+    vi.stubGlobal("window", {
+      get localStorage(): Storage {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+    setActivePinia(createPinia());
+    const s = useBoardStore();
+    s.init({ now: () => clock, uuid, persist: async () => false });
+    expect(s.readonly).toEqual({ reason: "blocked", download: null });
+    expect(s.damaged).toEqual([]);
+    expect(s.addTask("a", null)).toBe(false);
+  });
+
+  test("a blocked board without an Inbox record keeps the Inbox view and label", () => {
+    const work = makeProject({ id: P, name: "Work" });
+    const noInbox = JSON.stringify({ schemaVersion: 1, projects: [work], tasks: [] });
+    const { kv, failWith } = storage({
+      [KEYS.board]: noInbox,
+      [KEYS.prefs]: prefsText({ view: INBOX_ID }),
+    });
+    failWith(failSet(KEYS.probe, () => new DOMException("denied", "SecurityError")));
+    const s = tab(kv);
+    expect(s.readonly?.reason).toBe("blocked");
+    expect(s.board.projects.has(INBOX_ID)).toBe(false);
+    expect(s.prefs.view).toBe(INBOX_ID);
+    expect(s.viewLabel).toBe("Inbox");
+  });
+
+  test("an invalid change toasts saveFailed for 5000 ms without Undo", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    expect(s.renameProject(INBOX_ID, "Home")).toBe(MSG.saveFailed);
+    expect(s.toasts).toEqual([{ id: expect.any(Number), text: MSG.saveFailed }]);
+    vi.advanceTimersByTime(5000);
+    expect(s.toasts).toEqual([]);
+  });
+
+  test("an unreadable stored board met by a commit reloads through the load path", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    s.addTask("a", null);
+    kv.set(KEYS.board, "{oops");
+    expect(s.addTask("b", null)).toBe(false);
+    expect(s.damaged).toHaveLength(1);
+    expect(kv.dump()[s.damaged[0]!]).toBe("{oops");
+    expect(s.board.tasks.size).toBe(0);
+  });
+});
+
+describe("read-only", () => {
+  const V2 = JSON.stringify({ schemaVersion: 2, projects: [], tasks: [], marker: "v2" });
+
+  test("a newer stored board: no edits, Export returns the stored text and keeps the reminder", () => {
+    const { kv } = storage({ [KEYS.board]: V2 });
+    const s = tab(kv);
+    expect(s.readonly?.reason).toBe("newer");
+    expect(s.canEdit).toBe(false);
+    const set = vi.spyOn(kv, "set");
+    expect(s.addTask("a", null)).toBe(false);
+    // Named apart from an export: Import refuses the stored text, so it must not look like one.
+    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: V2 });
+    expect(s.readonlyDownload()).toEqual({ filename: "prune-stored-2026-12-01.json", text: V2 });
+    expect(set).not.toHaveBeenCalled();
+    expect(s.prefs.lastExportAt).toBeNull();
+    expect(kv.dump()[KEYS.board]).toBe(V2);
+  });
+
+  test("readonlyDownload is null when not read-only", () => {
+    expect(tab(storage().kv).readonlyDownload()).toBeNull();
+  });
+
+  /** A stored board whose safety copy can't be written: one task is kept, one is dropped. */
+  const salvaged = boardText([makeTask({ id: X, title: "kept" }), makeTask({ id: Y, title: "" })]);
+  function copyFailed(raw: string) {
+    const { kv, failWith } = storage({ [KEYS.board]: raw });
+    failWith(failSet(damagedKey(T0), quota));
+    const s = tab(kv);
+    expect(s.readonly?.reason).toBe("copy-failed");
+    return { kv, s };
+  }
+
+  test("after a failed safety copy, Export saves the recovered tasks as an export and writes nothing", () => {
+    const { kv, s } = copyFailed(salvaged);
+    const set = vi.spyOn(kv, "set");
+    const out = s.exportData();
+    expect(out.filename).toBe("prune-2026-12-01.json");
+    const imported = parseImport(out.json, out.json.length, T0);
+    expect(imported.ok).toBe(true);
+    expect(imported.ok && imported.doc.tasks.map((t) => t.id)).toEqual([X]);
+    expect(set).not.toHaveBeenCalled();
+    expect(s.prefs.lastExportAt).toBeNull();
+  });
+
+  test("after a failed safety copy of unreadable text, Export saves that text as it is", () => {
+    const { s } = copyFailed("{oops");
+    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: "{oops" });
+  });
+
+  test("after a failed safety copy, Download your data still saves the stored text", () => {
+    const { s } = copyFailed(salvaged);
+    expect(s.readonlyDownload()).toEqual({
+      filename: "prune-stored-2026-12-01.json",
+      text: salvaged,
+    });
+  });
+});
+
+describe("export reminder", () => {
+  const live = boardText([makeTask()]);
+
+  test.each([
+    ["no live task", boardText([makeTask({ deletedAt: iso(T0) })]), null, null],
+    ["never exported", live, null, "Not exported yet"],
+    ["exported 8 days ago", live, iso(T0 - 8 * DAY), "Last export 8 days ago"],
+    ["exported 1 day ago", live, iso(T0 - DAY), null],
+    ["exported exactly 7 x 24 h ago", live, iso(T0 - 7 * DAY), null],
+  ])("%s", (_, board, lastExportAt, want) => {
+    const { kv } = storage({ [KEYS.board]: board, [KEYS.prefs]: prefsText({ lastExportAt }) });
+    expect(tab(kv).exportReminder).toBe(want);
+  });
+
+  test("Export returns the board's export, records lastExportAt and clears the reminder", () => {
+    const { kv } = storage({ [KEYS.board]: live });
+    const s = tab(kv);
+    expect(s.exportData()).toEqual(exportDoc(s.board, T0));
+    expect(storedPrefs(kv).lastExportAt).toBe(iso(T0));
+    expect(s.exportReminder).toBeNull();
+  });
+});
+
+describe("tasks", () => {
+  test("addTask goes to Todo of Inbox in the all view, else of the viewed project", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([], [makeProject({ id: P, name: "Work" })]) });
+    const s = tab(kv);
+    expect(s.addTask("p1 call the bank", 3)).toBe(true);
+    s.setView(P);
+    expect(s.addTask("plan", 2)).toBe(true);
+    const [first, second] = stored(kv).tasks;
+    expect(first).toMatchObject({ title: "call the bank", priority: 1, projectId: INBOX_ID });
+    expect(first).toMatchObject({ status: "todo", createdAt: iso(T0) });
+    expect(second).toMatchObject({ title: "plan", priority: 2, projectId: P, status: "todo" });
+  });
+
+  test("addTask returns false and writes nothing for an empty title", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    const set = vi.spyOn(kv, "set");
+    expect(s.addTask("p1   ", null)).toBe(true); // "p1" alone is a title, not a prefix
+    expect(s.addTask("   ", null)).toBe(false);
+    expect(s.addTask("p1 ", 2)).toBe(true);
+    expect(boardWrites(set)).toBe(2);
+  });
+
+  test("persist is called once across two addTask calls, and its answer is stored", async () => {
+    const { kv } = storage();
+    const persist = vi.fn(async () => true);
+    const s = tab(kv, persist);
+    s.addTask("a", null);
+    s.addTask("b", null);
+    await settle();
+    s.addTask("c", null);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(s.prefs.persisted).toBe(true);
+    expect(storedPrefs(kv).persisted).toBe(true);
+  });
+
+  test("a rejected persist() is stored as false", async () => {
+    const { kv } = storage();
+    const s = tab(kv, () => Promise.reject(new Error("no")));
+    s.addTask("a", null);
+    await settle();
+    expect(s.prefs.persisted).toBe(false);
+    expect(storedPrefs(kv).persisted).toBe(false);
+  });
+
+  test("editTask refuses an invalid title without writing, and saves a valid one", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([makeTask({ id: X, title: "old" })]) });
+    const s = tab(kv);
+    const set = vi.spyOn(kv, "set");
+    expect(s.editTask(X, { title: "  " })).toBe(false);
+    expect(s.editTask(X, { title: "y".repeat(201) })).toBe(false);
+    expect(set).not.toHaveBeenCalled();
+    expect(s.toasts).toEqual([]);
+    expect(s.editTask(X, { title: " new ", body: "notes" })).toBe(true);
+    expect(stored(kv).tasks[0]).toMatchObject({ title: "new", body: "notes" });
+  });
+
+  test("moveTask, the columns and the toolbar counts", () => {
+    const tasks = [makeTask({ id: X, title: "x" }), makeTask({ id: Y, title: "y" })];
+    const { kv } = storage({ [KEYS.board]: boardText(tasks) });
+    const s = tab(kv);
+    s.moveTask(X, "doing");
+    s.moveTask(Y, "done");
+    expect(titles(s.columns.doing)).toEqual(["x"]);
+    expect(titles(s.columns.done)).toEqual(["y"]);
+    expect(s.columns.todo).toEqual([]);
+    expect(s.openCount).toBe(1);
+    expect(s.doneThisWeekCount).toBe(1);
+    expect(stored(kv).tasks.find((t) => t.id === Y)!.completedAt).toBe(iso(T0));
+  });
+
+  test("purgeDeleted removes deleted records, and pendingPurge counts them", () => {
+    const { kv } = storage({
+      [KEYS.board]: boardText(
+        [makeTask({ id: X, deletedAt: iso(T0) }), makeTask({ id: Y })],
+        [makeProject({ id: P, deletedAt: iso(T0) })],
+      ),
+    });
+    const s = tab(kv);
+    expect(s.pendingPurge).toEqual({ tasks: 1, projects: 1 });
+    s.purgeDeleted();
+    expect(s.pendingPurge).toEqual({ tasks: 0, projects: 0 });
+    expect(stored(kv).tasks.map((t) => t.id)).toEqual([Y]);
+    expect(stored(kv).projects.map((p) => p.id)).toEqual([INBOX_ID]);
+  });
+});
+
+describe("projects", () => {
+  test("addProject validates, then creates the project and switches the view to it", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    expect(s.addProject(" ")).toBe(MSG.nameEmpty);
+    expect(s.addProject("Work")).toBeNull();
+    const id = s.liveProjects[0]!.id;
+    expect(s.liveProjects.map((p) => p.name)).toEqual(["Work"]);
+    expect(s.prefs.view).toBe(id);
+    expect(storedPrefs(kv).view).toBe(id);
+    expect(s.viewLabel).toBe("Work");
+    expect(s.addProject("work")).toBe(MSG.nameTaken);
+  });
+
+  test("addProject on a full store returns saveFailed and keeps the view", () => {
+    const { kv, failWith } = storage();
+    const s = tab(kv);
+    failWith(failSet(KEYS.board, quota));
+    expect(s.addProject("Work")).toBe(MSG.saveFailed);
+    expect(s.prefs.view).toBe("all");
+    expect(s.liveProjects).toEqual([]);
+  });
+
+  test("renameProject validates, then renames", () => {
+    const { kv } = storage({
+      [KEYS.board]: boardText(
+        [],
+        [makeProject({ id: P, name: "Work" }), makeProject({ id: X, name: "Home" })],
+      ),
+    });
+    const s = tab(kv);
+    expect(s.renameProject(P, "home")).toBe(MSG.nameTaken);
+    expect(s.renameProject(P, "Job")).toBeNull();
+    expect(stored(kv).projects.find((p) => p.id === P)!.name).toBe("Job");
+  });
+});
+
+describe("import", () => {
+  const file = exportDoc(boardOf([makeTask({ id: X, title: "from file" })]), T0).json;
+
+  test("an invalid file returns importInvalid and changes nothing", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    const set = vi.spyOn(kv, "set");
+    expect(s.importData("nope", 4)).toBe(MSG.importInvalid);
+    expect(set).not.toHaveBeenCalled();
+    expect(s.board.tasks.size).toBe(0);
+  });
+
+  test("a valid import writes once, toasts the counts, and its Undo removes the task", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    const set = vi.spyOn(kv, "set");
+    expect(s.importData(file, file.length)).toBeNull();
+    expect(boardWrites(set)).toBe(1);
+    expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
+    expect(s.board.tasks.has(X)).toBe(true);
+    s.toasts[0]!.undo!();
+    expect(s.board.tasks.has(X)).toBe(false);
+    expect(stored(kv).tasks).toEqual([]);
+  });
+
+  test("the import toast lasts 10000 ms", () => {
+    const s = tab(storage().kv);
+    s.importData(file, file.length);
+    vi.advanceTimersByTime(9999);
+    expect(s.toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(s.toasts).toEqual([]);
+  });
+
+  test("an import that can't be saved returns saveFailed and shows no import toast", () => {
+    const { kv, failWith } = storage();
+    const s = tab(kv);
+    failWith(failSet(KEYS.board, quota));
+    expect(s.importData(file, file.length)).toBe(MSG.saveFailed);
+    expect(s.toasts).toEqual([]);
+    expect(s.storageFull).toBe(true);
+  });
+});
+
+describe("damaged data", () => {
+  test("listed on load; deleted only after a download in this session", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const s = tab(kv);
+    const key = damagedKey(T0);
+    expect(s.damaged).toEqual([key]);
+    s.deleteDamaged(key);
+    expect(kv.dump()[key]).toBe("{oops");
+    expect(s.downloadDamaged(key)).toEqual({
+      filename: "prune-damaged-2026-12-01.json",
+      text: "{oops",
+    });
+    expect(s.downloadedDamaged.has(key)).toBe(true);
+    s.deleteDamaged(key);
+    expect(kv.dump()[key]).toBeUndefined();
+    expect(s.damaged).toEqual([]);
+  });
+
+  test("a key that is not a damaged copy is never touched", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const s = tab(kv);
+    s.addTask("keep me", null);
+    const before = kv.dump()[KEYS.board];
+    expect(before).toContain("keep me");
+    s.downloadedDamaged.add(KEYS.board);
+    s.deleteDamaged(KEYS.board);
+    expect(kv.dump()[KEYS.board]).toBe(before);
+    expect(s.downloadDamaged(KEYS.board)).toBeNull();
+    expect(s.downloadedDamaged.has(KEYS.board)).toBe(true);
+  });
+
+  test("a copy that vanished without this tab hearing of it downloads nothing", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const s = tab(kv);
+    const key = damagedKey(T0);
+    kv.remove(key);
+    expect(s.downloadDamaged(key)).toBeNull();
+    expect(s.downloadedDamaged.has(key)).toBe(false);
+  });
+
+  test("a copy deleted in another tab leaves this tab's list on the storage event", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const a = tab(kv);
+    const b = tab(kv);
+    const key = damagedKey(T0);
+    expect(b.damaged).toEqual([key]);
+    b.downloadDamaged(key);
+    a.downloadDamaged(key);
+    a.deleteDamaged(key);
+    b.onStorage({ key });
+    expect(b.damaged).toEqual([]);
+    expect(b.downloadedDamaged.has(key)).toBe(false);
+  });
+});
