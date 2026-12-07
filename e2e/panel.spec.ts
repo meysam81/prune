@@ -76,7 +76,7 @@ async function closeHandled(page) {
   await page.evaluate(() => {
     window.closeHandled = false;
     document
-      .querySelector("dialog")
+      .querySelector("dialog.panel")
       .addEventListener("close", () => (window.closeHandled = true), { once: true });
   });
   return () => page.evaluate(() => window.closeHandled);
