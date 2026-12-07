@@ -8,6 +8,6 @@ export function saveFile(filename: string, text: string, type = "text/plain"): v
   document.body.append(a);
   a.click();
   a.remove();
-  // After the click, so the download has started before the URL goes away.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // ponytail: WebKit and Gecko can abort a blob download revoked too soon; a minute is ample.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

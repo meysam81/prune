@@ -9,7 +9,7 @@ export interface KV {
 
 export const KEYS = { board: "prune:board", prefs: "prune:prefs", probe: "prune:probe" } as const;
 
-const DAMAGED_PREFIX = `${KEYS.board}:damaged:`;
+export const DAMAGED_PREFIX = `${KEYS.board}:damaged:`;
 
 export function damagedKey(now: number): string {
   return DAMAGED_PREFIX + iso(now);

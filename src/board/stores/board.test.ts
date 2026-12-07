@@ -161,7 +161,7 @@ describe("undo", () => {
     s.deleteTask(X);
     expect(stored(kv).tasks[0]!.deletedAt).not.toBeNull();
     const undo = s.toasts[0]!.undo!;
-    expect(s.toasts[0]!.text).toBe(MSG.taskDeleted);
+    expect(s.toasts[0]).toMatchObject({ text: MSG.taskDeleted, focus: true });
     const set = vi.spyOn(kv, "set");
     undo();
     expect(stored(kv).tasks[0]!.deletedAt).toBeNull();
@@ -325,8 +325,9 @@ describe("read-only", () => {
     expect(s.canEdit).toBe(false);
     const set = vi.spyOn(kv, "set");
     expect(s.addTask("a", null)).toBe(false);
-    expect(s.exportData()).toEqual({ filename: "prune-2026-12-01.json", json: V2 });
-    expect(s.readonlyDownload()).toEqual({ filename: "prune-2026-12-01.json", text: V2 });
+    // Named apart from an export: Import refuses the stored text, so it must not look like one.
+    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: V2 });
+    expect(s.readonlyDownload()).toEqual({ filename: "prune-stored-2026-12-01.json", text: V2 });
     expect(set).not.toHaveBeenCalled();
     expect(s.prefs.lastExportAt).toBeNull();
     expect(kv.dump()[KEYS.board]).toBe(V2);
@@ -557,5 +558,28 @@ describe("damaged data", () => {
     expect(kv.dump()[KEYS.board]).toBe(before);
     expect(s.downloadDamaged(KEYS.board)).toBeNull();
     expect(s.downloadedDamaged.has(KEYS.board)).toBe(true);
+  });
+
+  test("a copy that vanished without this tab hearing of it downloads nothing", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const s = tab(kv);
+    const key = damagedKey(T0);
+    kv.remove(key);
+    expect(s.downloadDamaged(key)).toBeNull();
+    expect(s.downloadedDamaged.has(key)).toBe(false);
+  });
+
+  test("a copy deleted in another tab leaves this tab's list on the storage event", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const a = tab(kv);
+    const b = tab(kv);
+    const key = damagedKey(T0);
+    expect(b.damaged).toEqual([key]);
+    b.downloadDamaged(key);
+    a.downloadDamaged(key);
+    a.deleteDamaged(key);
+    b.onStorage({ key });
+    expect(b.damaged).toEqual([]);
+    expect(b.downloadedDamaged.has(key)).toBe(false);
   });
 });

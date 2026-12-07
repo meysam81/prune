@@ -73,7 +73,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <TaskPanel :task-id="openTaskId" @close="openTaskId = null" />
-    <Toasts />
+    <Toasts @release="quickAdd?.focus()" />
   </main>
 </template>
 

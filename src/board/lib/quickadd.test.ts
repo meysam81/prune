@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseQuickAdd } from "./quickadd";
+import { parseQuickAdd, titleValid } from "./quickadd";
 
 test("a prefix sets priority and strips itself", () => {
   expect(parseQuickAdd("p1 call the bank", null)).toEqual({
@@ -38,4 +38,11 @@ test("length is checked after the prefix is removed", () => {
 test("the title is trimmed", () => {
   expect(parseQuickAdd("  p2 hi  ", null)).toEqual({ title: "hi", priority: 2, viaPrefix: true });
   expect(parseQuickAdd("  hi  ", 5)).toEqual({ title: "hi", priority: 5, viaPrefix: false });
+});
+
+test("titleValid: 1 to 200 characters once trimmed", () => {
+  expect(titleValid(" a ")).toBe(true);
+  expect(titleValid(` ${"a".repeat(200)} `)).toBe(true);
+  expect(titleValid("   ")).toBe(false);
+  expect(titleValid("a".repeat(201))).toBe(false);
 });

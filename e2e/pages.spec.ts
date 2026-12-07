@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-const PAGES = ["/", "/app/"];
+const PAGES = ["/", "/app/", "/404.html"];
 
 test("home links to the board", async ({ page }) => {
   await page.goto("/");

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { MSG } from "../lib/messages";
 import { INBOX_ID, LIMITS, type Priority, type Status, type Task } from "../lib/model";
+import { titleValid } from "../lib/quickadd";
 import { effectiveProjectId } from "../lib/view";
 import { useBoardStore } from "../stores/board";
 
@@ -29,11 +30,6 @@ const task = computed<Task | undefined>(() =>
 );
 const gone = computed(() => props.taskId !== null && task.value?.deletedAt !== null);
 const locked = computed(() => gone.value || !store.canEdit);
-
-function titleValid(text: string): boolean {
-  const n = text.trim().length;
-  return n >= 1 && n <= LIMITS.title;
-}
 
 const titleError = computed(() => {
   const d = drafts.get("title");

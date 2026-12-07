@@ -1,12 +1,11 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, toRaw } from "vue";
-import { KEYS, browserKV, listDamaged, type KV } from "../lib/kv";
+import { DAMAGED_PREFIX, KEYS, browserKV, listDamaged, type KV } from "../lib/kv";
 import { merge, undoMerge, type MergeResult } from "../lib/merge";
 import { MSG } from "../lib/messages";
 import {
   DEFAULT_PREFS,
   INBOX_ID,
-  LIMITS,
   iso,
   type Board,
   type Prefs,
@@ -15,7 +14,7 @@ import {
   type Task,
 } from "../lib/model";
 import * as ops from "../lib/ops";
-import { parseQuickAdd } from "../lib/quickadd";
+import { parseQuickAdd, titleValid } from "../lib/quickadd";
 import {
   commit,
   loadBoard,
@@ -32,6 +31,8 @@ export interface Toast {
   id: number;
   text: string;
   undo?: () => void;
+  /** Set on a task delete: the toast region moves keyboard focus to this toast's Undo. */
+  focus?: boolean;
 }
 
 export interface StoreDeps {
@@ -70,11 +71,6 @@ function defaultKV(): KV {
 
 const defaultPersist = (): Promise<boolean> =>
   navigator.storage?.persist?.() ?? Promise.resolve(false);
-
-function titleValid(title: string): boolean {
-  const n = title.trim().length;
-  return n >= 1 && n <= LIMITS.title;
-}
 
 /** "all" and Inbox are always valid; a project id only while that project is live. */
 function viewIsLive(b: Board, view: string): boolean {
@@ -185,7 +181,7 @@ export const useBoardStore = defineStore("board", () => {
     load();
   }
 
-  function toast(text: string, ms: number, undoChange?: Change): void {
+  function toast(text: string, ms: number, undoChange?: Change, focus = false): void {
     const id = ++toastSeq;
     let pending = undoChange ?? null;
     const dismiss = () => {
@@ -199,7 +195,7 @@ export const useBoardStore = defineStore("board", () => {
         dismiss();
         if (change) apply(change);
       };
-      toasts.value.push({ id, text, undo });
+      toasts.value.push(focus ? { id, text, undo, focus } : { id, text, undo });
     } else {
       toasts.value.push({ id, text });
     }
@@ -223,6 +219,13 @@ export const useBoardStore = defineStore("board", () => {
   }
 
   function onStorage(e: { key: string | null }): void {
+    // Another tab set aside or deleted a damaged copy: list again, and forget a vanished download.
+    if (e.key?.startsWith(DAMAGED_PREFIX)) {
+      damaged.value = listDamagedSafe();
+      for (const k of downloadedDamaged.value)
+        if (!damaged.value.includes(k)) downloadedDamaged.value.delete(k);
+      return;
+    }
     // Every load writes prune:probe, so other tabs hear probe events: only the board matters.
     if (e.key !== KEYS.board && e.key !== null) return;
     load();
@@ -259,7 +262,7 @@ export const useBoardStore = defineStore("board", () => {
 
   function deleteTask(id: string): void {
     if (!apply((d, at) => ops.deleteTask(d, id, at))) return;
-    toast(MSG.taskDeleted, UNDO_MS, (d, at) => ops.restoreTask(d, id, at));
+    toast(MSG.taskDeleted, UNDO_MS, (d, at) => ops.restoreTask(d, id, at), true);
   }
 
   function addProject(name: string): string | null {
@@ -293,11 +296,12 @@ export const useBoardStore = defineStore("board", () => {
     patchPrefs({ hideDone: v });
   }
 
+  /** The stored text as it is, named apart from an export because Import refuses it. */
   function readonlyDownload(): { filename: string; text: string } | null {
     const download = readonly.value?.download ?? null;
     return download === null
       ? null
-      : { filename: `prune-${localDate(now())}.json`, text: download };
+      : { filename: `prune-stored-${localDate(now())}.json`, text: download };
   }
 
   /** A read-only board that isn't the stored one exports the stored text, so it never saves an empty backup. */
@@ -332,7 +336,9 @@ export const useBoardStore = defineStore("board", () => {
   function downloadDamaged(key: string): { filename: string; text: string } | null {
     // Only a listed damaged copy is ever read or marked; any other key is a caller bug.
     if (!damaged.value.includes(key)) return null;
-    const text = kv.get(key) ?? "";
+    const text = kv.get(key);
+    // Deleted in another tab since it was listed: there is nothing to save, so nothing to mark.
+    if (text === null) return null;
     downloadedDamaged.value.add(key);
     return { filename: `prune-damaged-${localDate(now())}.json`, text };
   }

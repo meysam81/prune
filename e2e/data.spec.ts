@@ -116,6 +116,8 @@ test("a board from a newer version is read-only, and Export hands back the store
     page.waitForEvent("download"),
     btn(page, "Export").click(),
   ]);
+  // Not named like an export: Import refuses the stored text.
+  expect(download.suggestedFilename()).toMatch(/^prune-stored-\d{4}-\d{2}-\d{2}\.json$/);
   expect(await readFile(await download.path(), "utf8")).toBe(seeded);
   expect(await board(page)).toBe(seeded);
 });
@@ -129,6 +131,7 @@ test("the newer-version banner offers a download of the stored data", async ({ p
     page.waitForEvent("download"),
     btn(page, "Download your data").click(),
   ]);
+  expect(download.suggestedFilename()).toMatch(/^prune-stored-\d{4}-\d{2}-\d{2}\.json$/);
   expect(await readFile(await download.path(), "utf8")).toBe(seeded);
   expect(await board(page)).toBe(seeded);
 });

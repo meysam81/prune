@@ -299,6 +299,21 @@ test("the selects save on change and Delete closes the panel with a toast", asyn
   await expect(page.getByRole("button", { name: "renew passport" })).toHaveCount(0);
 });
 
+test("Delete in the panel focuses Undo, and quick-add gets focus when the toast runs out", async ({
+  page,
+}) => {
+  await holdClock(page);
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  await panel.getByRole("button", { name: "Delete task" }).press("Enter");
+  await expect(panel).toBeHidden();
+  const undo = page.locator("[aria-live=polite]").getByRole("button", { name: "Undo" });
+  await expect(undo).toBeFocused();
+  await page.clock.runFor(5000);
+  await expect(undo).toHaveCount(0);
+  await expect(page.getByLabel("New task")).toBeFocused();
+});
+
 test("a draft survives another tab's change to the same task and both persist", async ({
   context,
 }) => {

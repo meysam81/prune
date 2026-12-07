@@ -23,7 +23,7 @@ export const MSG = {
   confirmDeleteProject: (n: number, name: string) =>
     `Move ${n} ${n === 1 ? "task" : "tasks"} to Inbox and delete ${name}?`,
   confirmPurge: (tasks: number, projects: number) =>
-    `This removes ${tasks} deleted tasks and ${projects} deleted projects for good. Export first if you might want them.`,
+    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them.`,
   safariHelp:
     "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
   exportReminder: (days: number | null) =>

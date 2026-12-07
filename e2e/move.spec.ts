@@ -1,6 +1,9 @@
 import { expect, test } from "./fixtures";
 
 const column = (page, name) => page.getByRole("region", { name: new RegExp(`^${name}`) });
+const undoButton = (page) =>
+  page.locator("[aria-live=polite]").getByRole("button", { name: "Undo" });
+const CLOCK = Date.parse("2026-12-02T09:00:00.000Z");
 
 async function addTask(page, title) {
   await page.goto("/app/");
@@ -63,4 +66,27 @@ test("deleting from the menu shows a toast, Undo restores the card, and a reload
   await expect(column(page, "Todo").getByRole("button", { name: "renew passport" })).toBeVisible();
   await page.reload();
   await expect(column(page, "Todo").getByRole("button", { name: "renew passport" })).toBeVisible();
+});
+
+test("a keyboard delete from the menu focuses Undo, and Undo hands focus to quick-add", async ({
+  page,
+}) => {
+  // Held still, so the 5 s toast can't run out while the keys are pressed.
+  await page.clock.install({ time: CLOCK });
+  await page.clock.pauseAt(CLOCK + 1000);
+  await addTask(page, "renew passport");
+  const card = column(page, "Todo").getByRole("article");
+  await card.getByRole("button", { name: "Task actions" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(card.getByRole("button", { name: "Move to Doing" })).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  await expect(card.getByRole("button", { name: "Delete" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(column(page, "Todo").getByRole("article")).toHaveCount(0);
+  await expect(undoButton(page)).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await expect(column(page, "Todo").getByRole("button", { name: "renew passport" })).toBeVisible();
+  await expect(undoButton(page)).toHaveCount(0);
+  await expect(page.getByLabel("New task")).toBeFocused();
 });
