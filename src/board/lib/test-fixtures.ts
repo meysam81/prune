@@ -1,4 +1,5 @@
 // Test-only helpers: never import from app code.
+import type { KV } from "./kv";
 import { INBOX_ID, iso, type Board, type Project, type Task } from "./model";
 
 export const T0 = Date.parse("2026-12-01T09:00:00.000Z");
@@ -39,5 +40,32 @@ export function boardOf(tasks: Task[], projects: Project[] = []): Board {
   return {
     projects: new Map(all.map((x) => [x.id, x])),
     tasks: new Map(tasks.map((x) => [x.id, x])),
+  };
+}
+
+/** In-memory KV. `fail(op, key)` returning an Error makes that call throw it. */
+export function memoryKV(
+  fail?: (op: "get" | "set" | "remove", key: string) => Error | null,
+): KV & { dump(): Record<string, string> } {
+  const data = new Map<string, string>();
+  const check = (op: "get" | "set" | "remove", key: string) => {
+    const err = fail?.(op, key);
+    if (err) throw err;
+  };
+  return {
+    get(k) {
+      check("get", k);
+      return data.get(k) ?? null;
+    },
+    set(k, v) {
+      check("set", k);
+      data.set(k, v);
+    },
+    remove(k) {
+      check("remove", k);
+      data.delete(k);
+    },
+    keys: () => [...data.keys()],
+    dump: () => Object.fromEntries(data),
   };
 }
