@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import Logo from "../components/Logo.vue";
+import Banners from "./components/Banners.vue";
 import BoardColumn from "./components/BoardColumn.vue";
+import DataMenu from "./components/DataMenu.vue";
 import ProjectPicker from "./components/ProjectPicker.vue";
 import QuickAdd from "./components/QuickAdd.vue";
 import TaskPanel from "./components/TaskPanel.vue";
@@ -45,16 +47,20 @@ onBeforeUnmount(() => {
       <Logo />
       <ProjectPicker />
     </header>
+    <Banners />
     <QuickAdd ref="quickAdd" />
     <div class="toolbar">
       <p class="summary">
         {{ store.viewLabel }} · {{ store.openCount }} open · {{ store.doneThisWeekCount }} done this
         week
       </p>
-      <label class="hide">
-        <input type="checkbox" :checked="store.prefs.hideDone" @change="onChecked" />
-        Hide done
-      </label>
+      <div class="tools">
+        <label class="hide">
+          <input type="checkbox" :checked="store.prefs.hideDone" @change="onChecked" />
+          Hide done
+        </label>
+        <DataMenu />
+      </div>
     </div>
     <div :class="['columns', { 'columns--two': store.prefs.hideDone }]">
       <template v-for="s in STATUSES" :key="s">
@@ -96,6 +102,13 @@ onBeforeUnmount(() => {
 .summary {
   font-size: 14px;
   color: var(--color-text-muted);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 
 .hide {

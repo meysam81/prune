@@ -545,4 +545,16 @@ describe("damaged data", () => {
     expect(kv.dump()[key]).toBeUndefined();
     expect(s.damaged).toEqual([]);
   });
+
+  test("a key that is not a damaged copy is never touched", () => {
+    const { kv } = storage({ [KEYS.board]: "{oops" });
+    const s = tab(kv);
+    s.addTask("keep me", null);
+    const before = kv.dump()[KEYS.board];
+    expect(before).toContain("keep me");
+    s.downloadedDamaged.add(KEYS.board);
+    s.deleteDamaged(KEYS.board);
+    expect(kv.dump()[KEYS.board]).toBe(before);
+    expect(s.downloadDamaged(KEYS.board).text).toBe("");
+  });
 });

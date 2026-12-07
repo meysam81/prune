@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { saveFile } from "../lib/download";
+import { MSG } from "../lib/messages";
+import { useBoardStore } from "../stores/board";
+import ActionMenu, { type MenuItem } from "./ActionMenu.vue";
+
+const store = useBoardStore();
+const fileInput = ref<HTMLInputElement | null>(null);
+
+function exportJson(): void {
+  const { filename, json } = store.exportData();
+  saveFile(filename, json, "application/json");
+}
+
+async function onPick(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // Reset first: the same file can then be picked again.
+  input.value = "";
+  if (!file) return;
+  const error = store.importData(await file.text(), file.size);
+  if (error) store.notify(error);
+}
+
+function purge(): void {
+  const { tasks, projects } = store.pendingPurge;
+  if (window.confirm(MSG.confirmPurge(tasks, projects))) store.purgeDeleted();
+}
+
+const items = computed<MenuItem[]>(() => {
+  const { tasks, projects } = store.pendingPurge;
+  return [
+    { label: "Export", onSelect: exportJson },
+    { label: "Import", onSelect: () => fileInput.value?.click(), disabled: !store.canEdit },
+    {
+      label: "Remove deleted tasks permanently…",
+      onSelect: purge,
+      disabled: !store.canEdit || (tasks === 0 && projects === 0),
+    },
+  ];
+});
+</script>
+
+<template>
+  <div class="data">
+    <p v-if="store.exportReminder" class="pill">{{ store.exportReminder }}</p>
+    <ActionMenu label="Data" :items="items">
+      <template #footer>
+        <p class="help">{{ MSG.safariHelp }}</p>
+      </template>
+    </ActionMenu>
+    <input
+      ref="fileInput"
+      type="file"
+      accept=".json,application/json"
+      hidden
+      tabindex="-1"
+      @change="onPick"
+    />
+  </div>
+</template>
+
+<style scoped>
+.data {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill {
+  padding: 6px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-notice-bg);
+  color: var(--color-notice-text);
+  font-size: var(--text-13);
+}
+
+.help {
+  max-width: 260px;
+  margin: 0;
+  padding: 8px 14px 10px;
+  font-size: var(--text-13);
+  line-height: 1.5;
+  opacity: 0.75;
+  white-space: normal;
+}
+</style>
