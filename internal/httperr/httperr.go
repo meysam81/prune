@@ -12,31 +12,36 @@ import (
 // the message.
 type Code string
 
-// Codes of the API error table.
+// Codes of the API error table (spec 6.3), in the spec's order.
 const (
 	CodeInvalid              Code = "invalid"
 	CodeAltcha               Code = "altcha"
 	CodeUnauthorized         Code = "unauthorized"
-	CodeSigninFailed         Code = "signin_failed"
-	CodeReauth               Code = "reauth"
-	CodeForbidden            Code = "forbidden"
+	CodeClockSkew            Code = "clock_skew"
 	CodeNotFound             Code = "not_found"
 	CodeMethodNotAllowed     Code = "method_not_allowed"
 	CodeConflict             Code = "conflict"
-	CodeKeysChanged          Code = "keys_changed"
-	CodePasskeyLimit         Code = "passkey_limit"
 	CodeTooLarge             Code = "too_large"
 	CodeUnsupportedMediaType Code = "unsupported_media_type"
 	CodeRateLimited          Code = "rate_limited"
 	CodeUnavailable          Code = "unavailable"
+	CodeFull                 Code = "full"
 )
 
-// User-facing messages.
+// User-facing messages, one per code.
 const (
-	MsgNotFound    = "Not found."
-	MsgMethod      = "That method is not allowed here."
-	MsgTooLarge    = "That request is too large."
-	MsgUnavailable = "Something went wrong on our side. Try again in a minute."
+	MsgInvalid              = "That request could not be understood."
+	MsgAltcha               = "The proof of work was refused. Try again."
+	MsgUnauthorized         = "That request was not accepted."
+	MsgClockSkew            = "Your device's clock is off. Correct it and try again."
+	MsgNotFound             = "Not found."
+	MsgMethod               = "That method is not allowed here."
+	MsgConflict             = "The board changed in the meantime. Try again."
+	MsgTooLarge             = "That request is too large."
+	MsgUnsupportedMediaType = "That content type is not supported."
+	MsgRateLimited          = "Too many requests. Wait a moment and try again."
+	MsgUnavailable          = "Something went wrong on our side. Try again in a minute."
+	MsgFull                 = "This server is not taking new boards right now."
 )
 
 // Body is the JSON shape of every error response.
@@ -50,15 +55,38 @@ func Write(w http.ResponseWriter, status int, code Code, msg string) {
 	WriteJSON(w, status, Body{Code: code, Message: msg})
 }
 
-// WriteJSON writes v as JSON with status.
+// writeFailure is the panic value of a response write that failed. The
+// status line may already be out, so nothing can answer the client; the
+// recovering middleware logs it and closes the request.
+type writeFailure struct{ err error } //nolint:errname // the plan fixes this name
+
+func (f writeFailure) Error() string { return "response write failed" }
+
+// Unwrap returns the underlying write error.
+func (f writeFailure) Unwrap() error { return f.err }
+
+// IsWriteFailure reports whether v, a recovered panic value, is a failed
+// response write, and returns the write error.
+func IsWriteFailure(v any) (error, bool) { //nolint:revive // the error is the payload, not the result
+	f, ok := v.(writeFailure)
+	return f.err, ok
+}
+
+// WriteJSON writes v as JSON with status. The body is built first; a failed
+// write panics with a writeFailure for the recoverer, never goes unnoticed.
 func WriteJSON(w http.ResponseWriter, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		status = http.StatusInternalServerError
+		b, err = json.Marshal(Body{Code: CodeUnavailable, Message: MsgUnavailable})
+		if err != nil {
+			b = []byte(`{"code":"unavailable","message":"` + MsgUnavailable + `"}`)
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// The status line is already out, so a failed encode cannot be retried
-	// or reported to the client; it can only be a broken connection, which
-	// the server's own logging records.
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		return
+	if _, err := w.Write(append(b, '\n')); err != nil {
+		panic(writeFailure{err: err})
 	}
 }
 
@@ -75,4 +103,9 @@ func MethodNotAllowed(w http.ResponseWriter) {
 // TooLarge answers 413.
 func TooLarge(w http.ResponseWriter) {
 	Write(w, http.StatusRequestEntityTooLarge, CodeTooLarge, MsgTooLarge)
+}
+
+// Unavailable answers 500 for a recovered panic.
+func Unavailable(w http.ResponseWriter) {
+	Write(w, http.StatusInternalServerError, CodeUnavailable, MsgUnavailable)
 }
