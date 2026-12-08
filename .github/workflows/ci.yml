@@ -281,7 +281,8 @@ jobs:
       - name: Build, sign and push the image
         uses: meysam81/build-docker@6d4a370d0cf22b35eb467698607b351532b2b163 # v1.7.4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          # Fully qualified: checkout resolves a bare name to a branch first.
+          ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
           build-args: |
             VERSION=${{ needs.release-please.outputs.version }}
           cosign: true
@@ -307,7 +308,8 @@ jobs:
       - name: Checkout the release tag (for the script)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          # Fully qualified: checkout resolves a bare name to a branch first.
+          ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
           persist-credentials: false
       - name: Wait until the API reports the release
         env:
