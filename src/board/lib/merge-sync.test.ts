@@ -9,7 +9,7 @@ import {
   type PurgeEntry,
   type Task,
 } from "./model";
-import { editTask, purgeDeleted } from "./ops";
+import { deleteTask, editTask, moveTask, purgeDeleted } from "./ops";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
 import { columnTasks } from "./view";
 
@@ -119,15 +119,36 @@ describe("mergeSync", () => {
     expect(r.purged).toEqual([{ id: X, at: iso(T0 + HOUR) }]);
   });
 
-  test("a clock-behind purge (Task 1 rule) still removes its record", () => {
+  test("a purge of a tombstone from a clock ahead still removes its record", () => {
     // Another device, its clock ahead, deleted X "at" T0 + 2h; this device's clock reads T0.
     const late = iso(T0 + 2 * HOUR);
     const deletedX = makeTask({ id: X, updatedAt: late, deletedAt: late });
     const here = boardOf([{ ...deletedX }]);
-    purgeDeleted(here, T0);
+    purgeDeleted(here);
     const r = both(toDoc(here), docOf([deletedX]));
     expect(taskIn(r, X)).toBeUndefined();
-    expect(r.purged).toEqual([{ id: X, at: iso(T0 + 2 * HOUR + 1) }]);
+    expect(r.purged).toEqual([{ id: X, at: iso(T0 + 2 * HOUR) }]);
+  });
+
+  test("M-3: an edit made after the delete but before the purge survives the sync", () => {
+    const base = boardOf([makeTask({ id: X })]);
+    const d0 = structuredClone(base);
+    const d2 = structuredClone(base);
+    deleteTask(d2, X, T0 + 101);
+    purgeDeleted(d2);
+    moveTask(d0, X, "doing", T0 + 110);
+    const r = both(toDoc(d0), toDoc(d2));
+    expect(taskIn(r, X)?.status).toBe("doing");
+    expect(taskIn(r, X)?.updatedAt).toBe(iso(T0 + 110));
+    expect(r.purged).toEqual([]);
+  });
+
+  test("a purge and its own tombstone: the record is dropped and the entry kept", () => {
+    const at = iso(T0 + HOUR);
+    const tomb = makeTask({ id: X, updatedAt: at, deletedAt: at });
+    const r = both(docOf([tomb]), docOf([], [], [{ id: X, at }]));
+    expect(taskIn(r, X)).toBeUndefined();
+    expect(r.purged).toEqual([{ id: X, at }]);
   });
 
   test("leaves its inputs untouched and shares no record with them", () => {

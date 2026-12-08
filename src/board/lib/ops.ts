@@ -153,17 +153,17 @@ export function deletedCounts(b: Board): { tasks: number; projects: number } {
   return { tasks, projects };
 }
 
-/** Removes deleted records for good and records each id in `b.purged`, later than the record's `updatedAt`. */
-export function purgeDeleted(b: Board, now: number): { tasks: number; projects: number } {
+/** Removes deleted records for good and records each id in `b.purged` at the record's own `updatedAt`. */
+export function purgeDeleted(b: Board): { tasks: number; projects: number } {
   const counts = deletedCounts(b);
   for (const [id, t] of b.tasks) {
     if (t.deletedAt === null) continue;
-    b.purged.set(id, stamp(t.updatedAt, now));
+    b.purged.set(id, t.updatedAt);
     b.tasks.delete(id);
   }
   for (const [id, p] of b.projects) {
     if (p.deletedAt === null || id === INBOX_ID) continue;
-    b.purged.set(id, stamp(p.updatedAt, now));
+    b.purged.set(id, p.updatedAt);
     b.projects.delete(id);
   }
   return counts;

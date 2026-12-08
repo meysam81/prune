@@ -341,7 +341,7 @@ export const useBoardStore = defineStore("board", () => {
   }
 
   function purgeDeleted(): void {
-    apply((d, at) => void ops.purgeDeleted(d, at));
+    apply((d) => void ops.purgeDeleted(d));
   }
 
   function downloadDamaged(key: string): { filename: string; text: string } | null {

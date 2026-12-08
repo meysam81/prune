@@ -25,7 +25,7 @@ export interface Project {
   deletedAt: Timestamp | null;
 }
 
-/** A record removed for good: `at` is later than the purged record's `updatedAt`. */
+/** A record removed for good: `at` is the purged record's own `updatedAt`, so a later write on any device survives it. */
 export interface PurgeEntry {
   id: string;
   at: Timestamp;

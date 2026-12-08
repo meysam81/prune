@@ -344,7 +344,7 @@ describe("purgeDeleted and deletedCounts", () => {
     const inbox = makeProject({ id: INBOX_ID, name: "Inbox", deletedAt: iso(T0) });
     const b = boardOf([live, d1, d2], [inbox, dp, lp]);
     expect(deletedCounts(b)).toEqual({ tasks: 2, projects: 1 });
-    expect(purgeDeleted(b, T0 + HOUR)).toEqual({ tasks: 2, projects: 1 });
+    expect(purgeDeleted(b)).toEqual({ tasks: 2, projects: 1 });
     expect([...b.tasks.keys()]).toEqual([live.id]);
     expect([...b.projects.keys()].sort()).toEqual([INBOX_ID, P2].sort());
     expect(deletedCounts(b)).toEqual({ tasks: 0, projects: 0 });
@@ -357,29 +357,28 @@ describe("purgeDeleted and deletedCounts", () => {
     const live = makeTask();
     const inbox = makeProject({ id: INBOX_ID, name: "Inbox", deletedAt: iso(T0) });
     const b = boardOf([t, live], [inbox, p]);
-    purgeDeleted(b, T0 + HOUR);
+    purgeDeleted(b);
     expect([...b.purged]).toEqual([
-      [t.id, iso(T0 + HOUR)],
-      [P1, iso(T0 + HOUR)],
+      [t.id, t.updatedAt],
+      [P1, p.updatedAt],
     ]);
-    expect(Date.parse(b.purged.get(t.id)!)).toBeGreaterThan(Date.parse(t.updatedAt));
     expect(b.purged.has(live.id)).toBe(false);
     expect(b.purged.has(INBOX_ID)).toBe(false);
     valid(b);
   });
 
-  test("on a clock behind the record, the entry is still 1 ms after updatedAt", () => {
+  test("the entry is the tombstone's own updatedAt whatever the clock", () => {
     const t = makeTask({ updatedAt: iso(T0 + HOUR), deletedAt: iso(T0 + HOUR) });
     const b = boardOf([t]);
-    purgeDeleted(b, Date.parse(t.updatedAt) - 60_000);
-    expect(b.purged.get(t.id)).toBe(iso(Date.parse(t.updatedAt) + 1));
+    purgeDeleted(b);
+    expect(b.purged.get(t.id)).toBe(t.updatedAt);
   });
 
   test("a second purge changes nothing", () => {
     const b = boardOf([makeTask({ deletedAt: iso(T0) }), makeTask()]);
-    purgeDeleted(b, T0 + HOUR);
+    purgeDeleted(b);
     const before = clone(b);
-    expect(purgeDeleted(b, T0 + DAY)).toEqual({ tasks: 0, projects: 0 });
+    expect(purgeDeleted(b)).toEqual({ tasks: 0, projects: 0 });
     expect(b).toEqual(before);
   });
 });
