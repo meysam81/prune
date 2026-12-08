@@ -126,7 +126,7 @@ describe("push and pull", () => {
     });
     await a2.engine.syncNow();
     expect(a2.seen.map((s) => `${s.method} ${s.status}`)).toEqual([
-      "GET 304",
+      "GET 200",
       "PUT 409",
       "GET 200",
       "PUT 200",

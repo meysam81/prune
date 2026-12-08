@@ -55,6 +55,11 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   let flowDepth = 0;
   /** Another device replaced the kit (this tab's own replace lost): a 404 stays `replaced`. */
   let replaced = false;
+  /**
+   * The first pull after `start()` is unconditional: after a server restore two versions can
+   * share a number, so a `304` for a version this device saw earlier proves nothing.
+   */
+  let fresh = true;
 
   function setStatus(s: SyncStatus): void {
     if (
@@ -138,7 +143,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     }
 
     // Pull.
-    let ifNoneMatch = state?.lastServerDoc ? state.lastServerVer : null;
+    let ifNoneMatch = !fresh && state?.lastServerDoc ? state.lastServerVer : null;
     for (let attempt = 0; ; attempt++) {
       const out = await transport.get(ifNoneMatch);
       if (out.kind === "notFound") pause(replaced ? "replaced" : "gone");
@@ -151,6 +156,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       if (attempt > 0) endForRace();
       ifNoneMatch = null;
     }
+
+    fresh = false;
 
     // Push, until the server holds everything this device has.
     let force = rollback;
@@ -325,12 +332,14 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   }
 
   async function start(): Promise<void> {
+    fresh = true;
     arm();
     await syncNow();
   }
 
   /** A flow that turned sync on or moved it to another board: arm, then one cycle. */
   function afterFlow(): Promise<void> {
+    fresh = false; // the flow just read or wrote this board itself
     arm();
     return syncNow();
   }
