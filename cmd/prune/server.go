@@ -11,6 +11,7 @@ import (
 	"github.com/meysam81/prune/internal/config"
 	"github.com/meysam81/prune/internal/logger"
 	"github.com/meysam81/prune/internal/server"
+	"github.com/meysam81/prune/internal/web"
 )
 
 // digestFn is a test seam for the running executable's digest.
@@ -59,6 +60,6 @@ func runServer(ctx context.Context, version string, ln net.Listener) error {
 	}
 	log.Info().Str("addr", ln.Addr().String()).Str("version", version).Msg("serving")
 
-	h := server.NewHandler(server.Deps{Log: log, Version: version, Digest: digest})
+	h := server.NewHandler(server.Deps{Log: log, Version: version, Digest: digest, Web: web.Handler()})
 	return server.Serve(ctx, ln, h, log)
 }

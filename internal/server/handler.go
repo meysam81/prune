@@ -102,6 +102,14 @@ func newRouter(d Deps, mounts ...RouteFunc) chi.Router {
 			mount(api)
 		}
 	})
+	// Everything under /api that is not /api/v1 is a JSON 404, never the
+	// site; the /api/v1 subtree wins for its own prefix.
+	r.HandleFunc("/api", notFound)
+	r.HandleFunc("/api/*", notFound)
+	if d.Web != nil {
+		r.Method(http.MethodGet, "/*", d.Web)
+		r.Method(http.MethodHead, "/*", d.Web)
+	}
 	return r
 }
 
