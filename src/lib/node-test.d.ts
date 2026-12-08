@@ -10,6 +10,7 @@ declare module "node:http" {
   }
   export interface ServerResponse {
     destroyed: boolean;
+    destroy(): void;
     writeHead(status: number, headers?: Record<string, string>): this;
     write(chunk: string | Uint8Array): boolean;
     end(chunk?: string | Uint8Array): this;

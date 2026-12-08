@@ -137,6 +137,13 @@ test("a response over maxBytes is unreadable and the connection is cut", async (
   expect(written).toBeLessThan(5 * 1024 * 1024);
 });
 
+test("a PUT whose connection is reset reaches the server exactly once", async () => {
+  handler = (_req, res) => res.destroy();
+  const err = await fail(createRequest(base)("PUT", "/board", { body: "{}" }));
+  expect(err.code).toBe("network");
+  expect(seen).toHaveLength(1);
+});
+
 test("a PUT answered 500 reaches the server exactly once", async () => {
   handler = (_req, res) => json(res, 500, { code: "unavailable", message: "x" });
   const err = await fail(createRequest(base)("PUT", "/board", { body: "{}" }));
