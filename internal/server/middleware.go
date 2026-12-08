@@ -7,13 +7,14 @@ import (
 	"net/http"
 	"net/netip"
 	"path"
+	"strings"
 
 	"github.com/meysam81/prune/internal/httperr"
 )
 
 // DefaultBodyLimit caps every /api/v1 request body whose route sets no cap
 // of its own with BodyLimit.
-const DefaultBodyLimit = 64 << 10
+const DefaultBodyLimit = 16 << 10
 
 // proxyHeaders mark a request a proxy forwarded. The proxy itself may
 // connect over loopback, so their presence alone shuts the probes.
@@ -137,4 +138,16 @@ func BodyLimit(n int64) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, capBody(w, r, n))
 		})
 	}
+}
+
+// refuseQuery answers 400 invalid to any query string: no /api/v1 route takes
+// one (spec 6).
+func refuseQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || strings.HasSuffix(r.RequestURI, "?") {
+			httperr.Write(w, http.StatusBadRequest, httperr.CodeInvalid, httperr.MsgInvalid)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

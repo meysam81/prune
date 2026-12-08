@@ -79,7 +79,6 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler, l *logger.Logge
 // and connection faults) into the injected logger at warn level, so they do
 // not reach stderr unstructured. Their lines carry the peer address, which is
 // loopback behind the proxy. No access log exists: headers stay out of logs.
-// chi's Recoverer still prints panics to stderr; track D replaces it.
 func stdLogger(l *logger.Logger) *log.Logger {
 	return log.New(warnWriter{l}, "", 0)
 }
