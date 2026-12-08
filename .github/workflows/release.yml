@@ -79,6 +79,7 @@ jobs:
             --certificate-identity https://github.com/meysam81/prune/.github/workflows/release.yml@refs/heads/main \
             --certificate-github-workflow-repository meysam81/prune \
             checksums.txt
+          # SBOMs only; check-release verifies the published binaries.
           sha256sum --ignore-missing -c checksums.txt
       # `gh attestation verify <file> --repo meysam81/prune` proves a file was
       # built by this workflow from this repository.
