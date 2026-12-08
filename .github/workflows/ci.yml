@@ -145,6 +145,11 @@ jobs:
           FILE: ${{ matrix.file }}
           MODE: ${{ matrix.mode }}
         run: docker build -f "$FILE" -t "prune:ci-$MODE" .
+      # The release builds linux/arm64 too; its build stages must run on the
+      # build host. Building the site stage for arm64 fails here if one does not.
+      - name: The site stage builds for arm64
+        if: matrix.mode == 'full'
+        run: docker build --platform linux/arm64 --target web -t prune:ci-web-arm64 .
       - name: Smoke test the image
         env:
           MODE: ${{ matrix.mode }}

@@ -3,7 +3,8 @@
 # Keep equal to .bun-version.
 ARG BUN_VERSION=1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d
 
-FROM oven/bun:${BUN_VERSION} AS bun
+# Build tools run on the build host, never emulated for the target.
+FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION} AS bun
 
 # Fullstack image: the site is built here and embedded in the binary behind the
 # web build tag, so one origin serves the site and the API. node is the
