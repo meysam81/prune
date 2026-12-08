@@ -7,19 +7,26 @@ A personal kanban board. It is a static Astro site with a single Vue island, hos
 ```sh
 nix develop
 bun install
-just check   # typecheck, lint, token check, unit tests
+just check   # Go lint and tests, then typecheck, lint, token check, unit tests
 just e2e     # build, then the Playwright tests
+just test           # Go tests with the race detector
+just lint           # golangci-lint
+just build          # the prune binary
+just release-check  # snapshot-build the release binaries and check the host's one
 ```
 
 ## Environment
 
-| Variable   | Used by | Meaning                                                                                                                                                                                   |
-| ---------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL` | build   | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`. |
+| Variable          | Used by        | Meaning                                                                                                                                                                                   |
+| ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SITE_URL`        | build          | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`. |
+| `PRUNE_LISTEN`    | `prune server` | Address to listen on, `host:port` with an explicit host. Default `127.0.0.1:8080`.                                                                                                        |
+| `PRUNE_LOG_LEVEL` | `prune server` | Log level. Default `info`.                                                                                                                                                                |
+| `NO_COLOR`        | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                             |
 
 ## Launch
 
-The site deploys to GitHub Pages from `main`, and only once the owner has done these steps in order:
+The site deploys to GitHub Pages from a release tag, and only once the owner has done these steps in order:
 
 1. Buy a domain.
 2. In the repository's Settings → Pages, add the domain and verify it with the TXT record Pages shows.
@@ -29,6 +36,39 @@ The site deploys to GitHub Pages from `main`, and only once the owner has done t
    - `www` `CNAME`: `<owner>.github.io`
 4. Set the custom domain in Settings → Pages, and turn on "Enforce HTTPS" once the certificate is issued.
 5. `gh variable set SITE_URL --body https://<domain>`
-6. `gh variable set PAGES_DEPLOY --body true`. The next push to `main` deploys.
+6. `gh variable set PAGES_DEPLOY --body true`. The site deploys when a release is published, not on every push; `PAGES_DEPLOY` is the kill switch: unset or anything but `true` and no deploy runs.
 
 The deploy comes from Actions, so a `CNAME` file in the repository has no effect: the domain is set in Settings → Pages.
+
+The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`.
+
+## Roll back the site
+
+The site is built from a release tag, so a rollback redeploys an earlier one. In Actions, open `web-deploy`, choose Run workflow, and enter the previous tag, for example `v0.3.1`. The tag must be a published release. A manual run does not wait for the API: an older site talks to a newer API, which keeps `/api/v1` backward compatible.
+
+## Verify a release
+
+Each release ships `prune_<version>_linux_amd64` and `prune_<version>_linux_arm64`, `checksums.txt`, its signature bundle `checksums.txt.sigstore.json` and one SPDX SBOM per binary. Download them into one directory, then check the signature on the checksums and the binary against them:
+
+```sh
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/meysam81/prune/.github/workflows/release.yml@refs/heads/main \
+  --certificate-github-workflow-repository meysam81/prune \
+  checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
+
+The build provenance of a binary:
+
+```sh
+gh attestation verify prune_<version>_linux_amd64 --repo meysam81/prune
+```
+
+The container image is signed keyless too:
+
+```sh
+cosign verify ghcr.io/meysam81/prune:v<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/meysam81/prune/.github/workflows/ci.yml@refs/heads/main
+```
