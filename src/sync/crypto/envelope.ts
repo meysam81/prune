@@ -4,6 +4,7 @@ import type { BoardDoc } from "../../board/lib/model";
 import {
   CryptoFailure,
   b64u,
+  isId,
   nulJoined,
   randomBytes,
   u32be,
@@ -67,6 +68,7 @@ export async function sealBoard(p: {
   kgen: number;
 }): Promise<Envelope> {
   if (p.ver < 1 || p.kgen < 1) throw new RangeError("ver and kgen start at 1");
+  if (!isId(p.kid)) throw new RangeError("kid comes from newId");
   const aad = boardAad(p.accountId, p.ver, p.kid, p.kgen);
   const plain = padPlain(utf8(JSON.stringify(p.doc)));
   const n = randomBytes(12);
@@ -87,7 +89,7 @@ export async function openBoard(
 ): Promise<unknown> {
   let n: Bytes, ct: Bytes, aad: Bytes;
   try {
-    if (env.v !== 1 || typeof env.kid !== "string" || env.ver < 1 || env.kgen < 1) {
+    if (env.v !== 1 || !isId(env.kid) || env.ver < 1 || env.kgen < 1) {
       throw new RangeError("fields");
     }
     n = unb64uMax(env.n, 12);

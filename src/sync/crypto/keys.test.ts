@@ -1,8 +1,6 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi, afterEach } from "vitest";
 import { fromHex, toHex, utf8 } from "./bytes";
 import {
-  PRF_INPUT,
-  RECOVERY_SALT,
   asNonExtractable,
   deriveKit,
   deriveKitBytes,
@@ -11,10 +9,14 @@ import {
   kitMessage,
   makeKek,
   newDek,
+  prfInput,
   prfKek,
+  recoverySalt,
 } from "./keys";
 import { unwrapDek, wrapDek } from "./wrapper";
-import { sameKey, seq } from "./test-helpers";
+import { failure, sameKey, seq } from "./test-helpers";
+
+afterEach(() => vi.restoreAllMocks());
 
 const sha256 = async (s: string) =>
   toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(s))));
@@ -24,18 +26,27 @@ const KIT = seq(16); // 00 01 … 0f
 const SEED_PUBLIC = "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8";
 
 describe("pinned constants", () => {
-  test("PRF_INPUT is SHA-256(prune/v1/prf)", async () => {
-    expect(toHex(PRF_INPUT)).toBe(
+  test("prfInput() is SHA-256(prune/v1/prf)", async () => {
+    expect(toHex(prfInput())).toBe(
       "d7d1749bbd3363dcadef5502ad02fac4188e0018d3519cafe37b60994fb620f2",
     );
-    expect(toHex(PRF_INPUT)).toBe(await sha256("prune/v1/prf"));
+    expect(toHex(prfInput())).toBe(await sha256("prune/v1/prf"));
   });
 
-  test("the recovery salt is SHA-256(prune/v1/recovery)", async () => {
-    expect(toHex(RECOVERY_SALT)).toBe(
+  test("recoverySalt() is SHA-256(prune/v1/recovery)", async () => {
+    expect(toHex(recoverySalt())).toBe(
       "d5dba09c284236dd07375912f081f370dd01e97074acb8043869f1f31fd8eefb",
     );
-    expect(toHex(RECOVERY_SALT)).toBe(await sha256("prune/v1/recovery"));
+    expect(toHex(recoverySalt())).toBe(await sha256("prune/v1/recovery"));
+  });
+
+  test("each call is a fresh copy: changing one changes nothing else", async () => {
+    const lookup = toHex((await deriveKitBytes(KIT)).lookupId);
+    prfInput().fill(0);
+    recoverySalt().fill(0);
+    expect(toHex(prfInput())).toBe(await sha256("prune/v1/prf"));
+    expect(toHex(recoverySalt())).toBe(await sha256("prune/v1/recovery"));
+    expect(toHex((await deriveKitBytes(KIT)).lookupId)).toBe(lookup);
   });
 });
 
@@ -65,9 +76,30 @@ describe("Ed25519 from a seed (vectors computed with Go's crypto/ed25519)", () =
     );
   });
 
-  test("a seed or challenge of the wrong size throws", async () => {
+  test("signs with a non-extractable key; the PKCS#8 bytes are zeroed", async () => {
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    const sign = vi.spyOn(crypto.subtle, "sign");
+    const k = await ed25519FromSeed(SEED);
+    await k.sign(utf8("m"));
+    const pkcs8 = importKey.mock.calls.filter(([format]) => format === "pkcs8");
+    expect(pkcs8.map(([, , , extractable]) => extractable)).toEqual([true, false]);
+    for (const [, data] of pkcs8)
+      expect(new Uint8Array(data as Uint8Array).every((b) => b === 0)).toBe(true);
+    expect((sign.mock.calls[0][1] as CryptoKey).extractable).toBe(false);
+  });
+
+  test("a seed of the wrong size throws", async () => {
     await expect(ed25519FromSeed(seq(31))).rejects.toThrow(RangeError);
-    expect(() => kitMessage("signin", "https://prune.day", seq(31))).toThrow(RangeError);
+  });
+
+  test("a server challenge of the wrong size is a format failure", async () => {
+    for (const challenge of [seq(31), seq(33), new Uint8Array(0)]) {
+      expect(await failure(() => kitMessage("signin", "https://prune.day", challenge))).toBe(
+        "format",
+      );
+    }
+    const kit = await deriveKit(KIT);
+    expect(await failure(kit.sign("signin", "https://prune.day", seq(31)))).toBe("format");
   });
 });
 
@@ -100,7 +132,8 @@ describe("kit derivation (vectors computed with Go's crypto/hkdf)", () => {
 
     // kit.kek is the KEK built from KEK_rk: a wrapper made with one opens with the other.
     const dek = await newDek();
-    const p = { dek, kind: "recovery", id: "W", accountId: "A", kid: "K", kgen: 1 } as const;
+    const ids = { id: "000G40R40M30E209185GR38E1W", kid: "Y1VMKYAGF4BYJE1J8N8V8HNX9W" };
+    const p = { dek, kind: "recovery", accountId: "A", kgen: 1, ...ids } as const;
     const w = await wrapDek({ ...p, kek: kit.kek });
     const fromRaw = await makeKek((await deriveKitBytes(KIT)).kekRaw);
     expect(await sameKey(dek, await unwrapDek(w, fromRaw, "A"))).toBe(true);
@@ -125,10 +158,11 @@ describe("KEKs and DEKs", () => {
     expect(kek.commit.extractable).toBe(false);
   });
 
-  test("weaker inputs throw: short KEK, PRF output or salt", async () => {
+  test("weaker inputs throw: a short KEK or PRF output, and a server salt of the wrong size", async () => {
     await expect(makeKek(seq(16))).rejects.toThrow(RangeError);
     await expect(prfKek(seq(16), seq(32))).rejects.toThrow(RangeError);
-    await expect(prfKek(seq(32), seq(31))).rejects.toThrow(RangeError);
+    expect(await failure(prfKek(seq(32), seq(31)))).toBe("format");
+    expect(await failure(prfKek(seq(32), seq(33)))).toBe("format");
   });
 
   test("newDek is an extractable AES-256-GCM key; asNonExtractable keeps its bytes", async () => {

@@ -1,6 +1,6 @@
 // Keys of spec 6.1: the Recovery Kit's derived keys (HKDF-SHA-256 and Ed25519
 // from a seed), the key-encryption keys that wrap the DEK, and the DEK itself.
-import { concat, fromHex, nulJoined, unb64u, utf8, type Bytes } from "./bytes";
+import { CryptoFailure, concat, fromHex, nulJoined, unb64u, utf8, type Bytes } from "./bytes";
 
 export type KitPurpose = "create" | "signin" | "stepup" | "replace";
 
@@ -29,15 +29,21 @@ export interface Ed25519Signer {
   sign(message: Uint8Array): Promise<Bytes>;
 }
 
-/** SHA-256("prune/v1/prf"): the one app-wide PRF input (pinned; a test re-derives it). */
-export const PRF_INPUT: Bytes = fromHex(
-  "d7d1749bbd3363dcadef5502ad02fac4188e0018d3519cafe37b60994fb620f2",
-);
+// Pinned protocol constants stay private: callers get copies, so nothing can change them.
+// SHA-256("prune/v1/prf") and SHA-256("prune/v1/recovery"); tests re-derive both.
+const PRF_INPUT = fromHex("d7d1749bbd3363dcadef5502ad02fac4188e0018d3519cafe37b60994fb620f2");
 
-/** SHA-256("prune/v1/recovery"): the fixed HKDF salt for the kit (pinned; a test re-derives it). */
-export const RECOVERY_SALT: Bytes = fromHex(
-  "d5dba09c284236dd07375912f081f370dd01e97074acb8043869f1f31fd8eefb",
-);
+const RECOVERY_SALT = fromHex("d5dba09c284236dd07375912f081f370dd01e97074acb8043869f1f31fd8eefb");
+
+/** The one app-wide PRF input, SHA-256("prune/v1/prf"): a fresh copy per call. */
+export function prfInput(): Bytes {
+  return PRF_INPUT.slice();
+}
+
+/** The kit's fixed HKDF salt, SHA-256("prune/v1/recovery"): a fresh copy per call. */
+export function recoverySalt(): Bytes {
+  return RECOVERY_SALT.slice();
+}
 
 /** PKCS#8 header of an Ed25519 private key; the 32-byte seed follows it. */
 const PKCS8_ED25519 = fromHex("302e020100300506032b657004220420");
@@ -54,25 +60,30 @@ export async function hkdf(ikm: Bytes, salt: Bytes, info: string, length: number
   return new Uint8Array(await crypto.subtle.deriveBits(params, key, length * 8));
 }
 
-/** The message a kit key signs (index 4.5). */
+/** The message a kit key signs (index 4.5). The challenge comes from the server. */
 export function kitMessage(purpose: KitPurpose, origin: string, challenge: Uint8Array): Bytes {
-  requireLength(challenge, 32, "challenge");
+  if (challenge.length !== 32) throw new CryptoFailure("format");
   return nulJoined("go-auth/keyproof/v1", purpose, origin, challenge);
 }
 
 export async function ed25519FromSeed(seed: Uint8Array): Promise<Ed25519Signer> {
   requireLength(seed, 32, "seed");
+  // Spec 6.1 reads the public key from an extractable import's JWK `x`; that handle is
+  // dropped at once and signing uses a second, non-extractable import.
   const pkcs8 = concat(PKCS8_ED25519, seed);
+  let publicKey: Bytes;
   let key: CryptoKey;
   try {
-    key = await crypto.subtle.importKey("pkcs8", pkcs8, "Ed25519", true, ["sign"]);
+    const readable = await crypto.subtle.importKey("pkcs8", pkcs8, "Ed25519", true, ["sign"]);
+    const { x } = await crypto.subtle.exportKey("jwk", readable);
+    if (!x) throw new TypeError("Ed25519 JWK without x");
+    publicKey = unb64u(x);
+    key = await crypto.subtle.importKey("pkcs8", pkcs8, "Ed25519", false, ["sign"]);
   } finally {
     pkcs8.fill(0);
   }
-  const { x } = await crypto.subtle.exportKey("jwk", key);
-  if (!x) throw new TypeError("Ed25519 JWK without x");
   return {
-    publicKey: unb64u(x),
+    publicKey,
     sign: async (m) => new Uint8Array(await crypto.subtle.sign("Ed25519", key, new Uint8Array(m))),
   };
 }
@@ -96,7 +107,7 @@ export async function makeKek(raw: Uint8Array): Promise<Kek> {
 /** KEK of a passkey: HKDF(prf.results.first, the wrapper's salt, "prune/v1/kek/prf"). */
 export async function prfKek(prfOutput: Uint8Array, salt: Uint8Array): Promise<Kek> {
   requireLength(prfOutput, 32, "PRF output");
-  requireLength(salt, 32, "salt");
+  if (salt.length !== 32) throw new CryptoFailure("format"); // the wrapper's, from the server
   const raw = await hkdf(new Uint8Array(prfOutput), new Uint8Array(salt), "prune/v1/kek/prf", 32);
   try {
     return await makeKek(raw);
@@ -127,7 +138,8 @@ export async function deriveKit(secret: Uint8Array): Promise<KitKeys> {
       lookupId,
       publicKey: signer.publicKey,
       kek: await makeKek(kekRaw),
-      sign: (purpose, origin, challenge) => signer.sign(kitMessage(purpose, origin, challenge)),
+      sign: async (purpose, origin, challenge) =>
+        signer.sign(kitMessage(purpose, origin, challenge)),
     };
   } finally {
     signSeed.fill(0);

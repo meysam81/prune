@@ -2,7 +2,7 @@ import { describe, test, expect, vi, afterEach } from "vitest";
 import { decodeBase64url } from "../../lib/webauthn";
 import { b64u, fromHex, unb64u } from "./bytes";
 import { makeKek, newDek, prfKek, type Kek } from "./keys";
-import { unwrapDek, wrapDek, wrapperAad, type Wrapper } from "./wrapper";
+import { unwrapDek, wrapDek, wrapperAad, wrapperSalt, type Wrapper } from "./wrapper";
 import { failure, flipped, sameKey, seq } from "./test-helpers";
 
 // The real decoder, wrapped so a test can prove a field was never decoded.
@@ -211,5 +211,59 @@ describe("server-sized fields are capped before they are decoded", () => {
     const std = w.ct.replace(/-/g, "+").replace(/_/g, "/");
     const bent = std === w.ct ? `+${w.ct.slice(1)}` : std;
     expect(await failure(unwrapDek({ ...w, ct: bent }, kek, ACCOUNT))).toBe("format");
+  });
+});
+
+describe("ids and the prf salt from the server", () => {
+  test.each([
+    ["an id of 25 characters", { id: ID.slice(1) }],
+    ["an id of 27 characters", { id: `${ID}0` }],
+    ["a lower-case id", { id: ID.toLowerCase() }],
+    ["a U in the kid", { kid: `U${KID.slice(1)}` }],
+    ["a kid with a non-zero pad bit", { kid: `${KID.slice(0, 25)}X` }],
+    ["a lone surrogate in the kid", { kid: `\uD800${KID.slice(1)}` }],
+  ])("%s is a format failure", async (_, bend) => {
+    const { kek, w } = await recovery();
+    expect(await failure(unwrapDek({ ...w, ...bend }, kek, ACCOUNT))).toBe("format");
+  });
+
+  test("wrapDek takes only ids that newId makes", async () => {
+    const dek = await newDek();
+    const kek = await makeKek(seq(32));
+    const p = {
+      dek,
+      kek,
+      kind: "recovery",
+      id: ID,
+      accountId: ACCOUNT,
+      kid: KID,
+      kgen: 1,
+    } as const;
+    await expect(wrapDek({ ...p, id: "W" })).rejects.toThrow(RangeError);
+    await expect(wrapDek({ ...p, kid: "K" })).rejects.toThrow(RangeError);
+  });
+
+  async function prfWrapper(): Promise<{ w: Wrapper; salt: Uint8Array }> {
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const kek = await prfKek(crypto.getRandomValues(new Uint8Array(32)), salt);
+    const p = { dek: await newDek(), kek, id: ID, accountId: ACCOUNT, kid: KID, kgen: 1 };
+    const w = await wrapDek({ ...p, kind: "prf", credentialId: "Y3JlZC0x", salt });
+    return { w, salt };
+  }
+
+  test("wrapperSalt gives the 32-byte salt of a prf wrapper", async () => {
+    const { w, salt } = await prfWrapper();
+    expect(wrapperSalt(w)).toEqual(salt);
+  });
+
+  test.each([
+    ["a 31-byte salt", (w: Wrapper) => ({ ...w, salt: b64u(seq(31)) })],
+    ["a 33-byte salt", (w: Wrapper) => ({ ...w, salt: b64u(seq(33)) })],
+    ["a standard-alphabet salt", (w: Wrapper) => ({ ...w, salt: `+${w.salt!.slice(1)}` })],
+    ["no salt", (w: Wrapper) => ({ ...w, salt: undefined })],
+    ["a recovery wrapper", (w: Wrapper) => ({ ...w, kind: "recovery" as const })],
+  ])("wrapperSalt: %s is a format failure", async (_, bend) => {
+    const { w } = await prfWrapper();
+    expect(await failure(() => wrapperSalt(bend(w)))).toBe("format");
   });
 });

@@ -6,7 +6,9 @@ import {
   crockford,
   ctEqual,
   fromHex,
+  isId,
   newId,
+  nulJoined,
   randomBytes,
   toHex,
   u32be,
@@ -88,6 +90,31 @@ describe("Crockford base32", () => {
     expect(uncrockford("zw")).toBeNull(); // callers normalise case first
     expect(uncrockford("0")).toBeNull(); // five bits make no byte
     expect(uncrockford("000")).toBeNull(); // one byte is two characters, not three
+  });
+});
+
+describe("AAD fields", () => {
+  test("nulJoined joins UTF-8 strings and bytes with 0x00", () => {
+    expect(nulJoined("ab", new Uint8Array([1, 0]), "é")).toEqual(
+      new Uint8Array([0x61, 0x62, 0, 1, 0, 0, 0xc3, 0xa9]),
+    );
+  });
+
+  test("a NUL or a lone surrogate in a string field throws: the encoding stays one-to-one", () => {
+    expect(() => nulJoined("a\0b")).toThrow(RangeError);
+    expect(() => nulJoined("\uD800")).toThrow(RangeError);
+    expect(() => nulJoined("x\uDBFF")).toThrow(RangeError);
+  });
+
+  test("isId is true exactly for what newId makes", () => {
+    for (let i = 0; i < 20; i++) expect(isId(newId())).toBe(true);
+    const id = newId();
+    expect(isId(id.slice(1))).toBe(false);
+    expect(isId(`${id}0`)).toBe(false);
+    expect(isId("000G40R40M30E209185GR38E1W".toLowerCase())).toBe(false);
+    expect(isId("000G40R40M30E209185GR38E1X")).toBe(false); // pad bit set
+    expect(isId(`U${id.slice(1)}`)).toBe(false);
+    expect(isId(42 as unknown as string)).toBe(false);
   });
 });
 

@@ -31,6 +31,7 @@ describe("parseKit", () => {
     ["dashes anywhere", "000-G40R40M-30E2-0918-5GR38E1WM9"],
     ["no dashes", "000G40R40M30E209185GR38E1WM9"],
     ["O for 0, I and L for 1", "OOOG4OR-4OM3OE2-O9I85GR-38ELWM9"],
+    ["tabs and CRLF between groups", "000G40R\t40M30E2\r\n09185GR\t38E1WM9\r\n"],
   ])("accepts the code %s", async (_, text) => {
     expect(await parseKit(text)).toEqual({ ok: true, secret: seq(16) });
   });
@@ -40,6 +41,11 @@ describe("parseKit", () => {
     ["29 characters", `${CODE}0`, "length"],
     ["nothing", "", "length"],
     ["a U", `U${CODE.slice(1)}`, "chars"],
+    // Spec 6.1 folds ASCII case, spaces and dashes only: no Unicode case or space rules.
+    ["no-break spaces between groups", CODE.replace(/-/g, "\u00A0"), "chars"],
+    ["ideographic spaces between groups", CODE.replace(/-/g, "\u3000"), "chars"],
+    ["a dotless i for 1", CODE.replace(/1/g, "\u0131"), "chars"],
+    ["a sharp s", `\u00DF${CODE.slice(1)}`, "chars"],
     ["one character changed", `1${CODE.slice(1)}`, "check"],
     // W (11100) to X (11101) keeps the secret's bytes and so its check characters:
     // only the rule that the 2 pad bits are zero refuses it.
@@ -94,6 +100,7 @@ describe("helpers", () => {
   test("normaliseKit folds case, spaces, dashes and look-alike letters", () => {
     expect(normaliseKit(" ooo g4-or\n")).toBe("000G40R");
     expect(normaliseKit("i-L-l")).toBe("111");
+    expect(normaliseKit("\u0131\u00DF\u00A0")).toBe("\u0131\u00DF\u00A0"); // left for parseKit to refuse
   });
 
   test("kitGroup picks one group of seven, from any spelling of the code", () => {

@@ -14,7 +14,7 @@ const SECRET_BYTES = 16;
 const DATA_CHARS = 26;
 const CODE_CHARS = 28;
 const GROUP = 7;
-const CODE_ALPHABET = /^[0-9A-HJKMNP-TV-Z]+$/;
+const CODE_ALPHABET = /^[0-9A-HJKMNP-TV-Z]*$/;
 const CHECK_PREFIX = utf8("prune/v1/kit-check");
 
 export function newKitSecret(): Bytes {
@@ -32,15 +32,22 @@ export async function formatKit(secret: Uint8Array): Promise<string> {
   return [0, 1, 2, 3].map((g) => code.slice(g * GROUP, (g + 1) * GROUP)).join("-");
 }
 
-/** Upper case, no whitespace or dashes, I and L read as 1, O as 0. */
+/**
+ * Spec 6.1 exactly: ASCII letters to upper case, spaces, tabs, line breaks and dashes
+ * dropped, I and L read as 1, O as 0. Any other character stays, for parseKit to refuse.
+ */
 export function normaliseKit(text: string): string {
-  return text.toUpperCase().replace(/[\s-]/g, "").replace(/[IL]/g, "1").replace(/O/g, "0");
+  return text
+    .replace(/[ \t\r\n-]/g, "")
+    .replace(/[a-z]/g, (c) => c.toUpperCase())
+    .replace(/[IL]/g, "1")
+    .replace(/O/g, "0");
 }
 
 export async function parseKit(text: string): Promise<KitParse> {
   const code = normaliseKit(text);
-  if (code.length !== CODE_CHARS) return { ok: false, reason: "length" };
   if (!CODE_ALPHABET.test(code)) return { ok: false, reason: "chars" };
+  if (code.length !== CODE_CHARS) return { ok: false, reason: "length" };
   // null when a pad bit is set: a typo in the last data character.
   const secret = uncrockford(code.slice(0, DATA_CHARS));
   if (!secret || (await checkChars(secret)) !== code.slice(DATA_CHARS)) {

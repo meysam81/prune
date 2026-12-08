@@ -55,6 +55,13 @@ describe("seal and open", () => {
     expect(await openBoard(env, dek, ACCOUNT)).toEqual(doc);
   });
 
+  test("sealBoard takes only a kid that newId makes", async () => {
+    const doc = docWith("");
+    const dek = await newDek();
+    const p = { doc, dek, accountId: ACCOUNT, ver: 1, kid: "K", kgen: 1 };
+    await expect(sealBoard(p)).rejects.toThrow(RangeError);
+  });
+
   test("two seals of one document use different nonces", async () => {
     const { doc, dek, env } = await sealed();
     const again = await sealBoard({ doc, dek, accountId: ACCOUNT, ver: 7, kid: KID, kgen: 2 });
@@ -91,6 +98,8 @@ describe("seal and open", () => {
     ["a ct shorter than a tag", (e: Envelope) => ({ ...e, ct: b64u(seq(15)) })],
     ["a ct over 2 MiB + 16", (e: Envelope) => ({ ...e, ct: b64u(new Uint8Array(2 * MiB + 17)) })],
     ["not base64", (e: Envelope) => ({ ...e, ct: "!!!!" })],
+    ["a kid that is not an id", (e: Envelope) => ({ ...e, kid: "K" })],
+    ["a lone surrogate in the kid", (e: Envelope) => ({ ...e, kid: `\uD800${KID.slice(1)}` })],
   ])("%s is a format failure", async (_, bend) => {
     const { dek, env } = await sealed();
     expect(await failure(openBoard(bend(env) as Envelope, dek, ACCOUNT))).toBe("format");

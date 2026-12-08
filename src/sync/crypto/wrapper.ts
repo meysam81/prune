@@ -5,6 +5,7 @@ import {
   b64u,
   concat,
   ctEqual,
+  isId,
   nulJoined,
   randomBytes,
   u32be,
@@ -68,6 +69,7 @@ export async function wrapDek(p: {
   }
   if (p.salt && p.salt.length !== 32) throw new RangeError("salt must be 32 bytes");
   if (p.kgen < 1) throw new RangeError("kgen starts at 1");
+  if (!isId(p.id) || !isId(p.kid)) throw new RangeError("id and kid come from newId");
   const aad = wrapperAad(p.accountId, p.id, p.kind, p.kid, p.kgen);
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", p.dek));
   try {
@@ -105,7 +107,7 @@ function parse(w: Wrapper, accountId: string): ParsedWrapper {
   try {
     if (w.v !== 1) throw new RangeError("v");
     if (w.kind !== "prf" && w.kind !== "recovery") throw new RangeError("kind");
-    if (typeof w.id !== "string" || typeof w.kid !== "string") throw new TypeError("ids");
+    if (!isId(w.id) || !isId(w.kid)) throw new RangeError("ids");
     if (w.kgen < 1) throw new RangeError("kgen");
     const n = unb64uMax(w.n, 12);
     const ct = unb64uMax(w.ct, DEK_BYTES + TAG_BYTES);
@@ -117,6 +119,14 @@ function parse(w: Wrapper, accountId: string): ParsedWrapper {
   } catch {
     throw new CryptoFailure("format");
   }
+}
+
+/** The 32-byte salt of a prf wrapper, for `prfKek`; anything else is a format failure. */
+export function wrapperSalt(w: Wrapper): Bytes {
+  if (w.kind !== "prf" || w.salt === undefined) throw new CryptoFailure("format");
+  const salt = unb64uMax(w.salt, 32);
+  if (salt.length !== 32) throw new CryptoFailure("format");
+  return salt;
 }
 
 /**

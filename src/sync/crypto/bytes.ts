@@ -36,12 +36,18 @@ export function u64be(n: number): Bytes {
   return out;
 }
 
-/** Parts joined with 0x00, strings as UTF-8: the AAD and signed-message layout. */
+/**
+ * Parts joined with 0x00, strings as UTF-8: the AAD and signed-message layout. A string
+ * with a NUL or a lone surrogate (which UTF-8 would turn into U+FFFD) throws, so two
+ * different field lists never give the same bytes.
+ */
 export function nulJoined(...parts: (string | Uint8Array)[]): Bytes {
   const out: Uint8Array[] = [];
   parts.forEach((p, i) => {
     if (i > 0) out.push(new Uint8Array(1));
-    if (typeof p === "string" && p.includes("\0")) throw new RangeError("NUL inside a field");
+    if (typeof p === "string" && (p.includes("\0") || !p.isWellFormed())) {
+      throw new RangeError("NUL or lone surrogate inside a field");
+    }
     out.push(typeof p === "string" ? utf8(p) : p);
   });
   return concat(...out);
@@ -155,4 +161,9 @@ export function uncrockford(s: string): Bytes | null {
 /** 16 random bytes in Crockford base32 (26 characters): `kid` and wrapper ids. */
 export function newId(): string {
   return crockford(randomBytes(16));
+}
+
+/** True exactly for what newId makes: 26 Crockford characters with zero pad bits. */
+export function isId(s: string): boolean {
+  return typeof s === "string" && s.length === 26 && uncrockford(s) !== null;
 }
