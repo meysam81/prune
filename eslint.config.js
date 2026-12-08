@@ -20,5 +20,27 @@ export default [
       "vue/multi-word-component-names": ["error", { ignores: ["Logo"] }],
     },
   },
+  {
+    files: ["src/**/*.{ts,vue}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { paths: [{ name: "ky", message: "Import request from src/lib/api.ts instead of ky." }] },
+      ],
+      "no-restricted-globals": [
+        "error",
+        { name: "fetch", message: "Use request from src/lib/api.ts instead of fetch." },
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "window", property: "fetch", message: "Use request from src/lib/api.ts." },
+        { object: "globalThis", property: "fetch", message: "Use request from src/lib/api.ts." },
+      ],
+    },
+  },
+  {
+    files: ["src/lib/api.ts", "src/lib/api.test.ts"],
+    rules: { "no-restricted-imports": "off" },
+  },
   ...oxlint.configs["flat/recommended"],
 ];

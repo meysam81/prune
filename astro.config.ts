@@ -1,7 +1,9 @@
 import vue from "@astrojs/vue";
 import { defineConfig, fontProviders } from "astro/config";
 import type { AstroIntegration } from "astro";
-import { readSiteUrl } from "./src/build-env";
+import { connectSrc, readPublicEnv, readSiteUrl } from "./src/build-env";
+
+const { apiUrl } = readPublicEnv(process.env, "dev");
 
 function buildEnv(): AstroIntegration {
   return {
@@ -9,7 +11,9 @@ function buildEnv(): AstroIntegration {
     hooks: {
       "astro:config:setup": ({ command, updateConfig }) => {
         const { siteUrl, errors } = readSiteUrl(process.env.SITE_URL, command);
-        if (errors.length > 0) throw new Error(errors.join("\n"));
+        const publicEnv = readPublicEnv(process.env, command);
+        const all = [...errors, ...publicEnv.errors];
+        if (all.length > 0) throw new Error(all.join("\n"));
         updateConfig({ site: siteUrl });
       },
     },
@@ -63,7 +67,7 @@ export default defineConfig({
         "default-src 'self'",
         "img-src 'self' data:",
         "font-src 'self'",
-        "connect-src 'self'",
+        connectSrc(apiUrl),
         "manifest-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",

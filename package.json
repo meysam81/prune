@@ -16,6 +16,7 @@
     "check:tokens": "bun scripts/check-tokens.ts"
   },
   "dependencies": {
+    "ky": "^2.2.0",
     "pinia": "^4.1",
     "vue": "^3.5",
     "zod": "^4.6"
