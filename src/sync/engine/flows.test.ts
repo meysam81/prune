@@ -869,13 +869,13 @@ describe("re-upload, turn off, delete", () => {
 });
 
 describe("every flow runs under the flow lock", () => {
-  const tick = () => new Promise((res) => setTimeout(res, 0));
+  // WebCrypto answers on another thread, so give a flow that is not blocked time to get going.
+  const tick = () => new Promise((res) => setTimeout(res, 40));
   /** Holds the lock, starts the flow, shows that nothing moved, then releases it. */
   async function held<T>(dev: Device, start: () => Promise<T>, unchanged: () => Promise<void>) {
     let release!: () => void;
     const holder = dev.lock.run(() => new Promise<void>((res) => (release = res)));
     const flow = start();
-    await tick();
     await tick();
     await unchanged();
     release();
