@@ -1,5 +1,5 @@
 // Test-only helpers: never import from app code.
-import { CryptoFailure } from "./wrapper";
+import { CryptoFailure } from "./bytes";
 
 /** `n` bytes counting up from `start`: `seq(4, 0xa0)` is `a0 a1 a2 a3`. */
 export function seq(n: number, start = 0): Uint8Array<ArrayBuffer> {

@@ -1,10 +1,9 @@
 // Byte helpers for the sync crypto. Typed as Uint8Array<ArrayBuffer> so every
 // result is a BufferSource that crypto.subtle accepts without casts.
-import { decodeBase64url, encodeBase64url } from "../../lib/webauthn";
-
 export type Bytes = Uint8Array<ArrayBuffer>;
 
 const encoder = new TextEncoder();
+const BASE64URL = /^[A-Za-z0-9_-]*$/;
 
 export function utf8(s: string): Bytes {
   return encoder.encode(s);
@@ -53,16 +52,37 @@ export function nulJoined(...parts: (string | Uint8Array)[]): Bytes {
   return concat(...out);
 }
 
+/** Base64url without padding. */
 export function b64u(b: Uint8Array): string {
-  return encodeBase64url(b);
+  let bin = "";
+  for (let i = 0; i < b.length; i += 0x8000) {
+    bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  }
+  return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
-/** Throws on input that is not base64. */
+/**
+ * Canonical base64url, no padding: the alphabet `A-Za-z0-9_-` only, and the input must be
+ * exactly what `b64u` would print for the bytes (so stray low bits in the last character
+ * are refused). Throws `CryptoFailure("format")` otherwise.
+ */
 export function unb64u(s: string): Bytes {
-  return new Uint8Array(decodeBase64url(s));
+  if (typeof s !== "string" || !BASE64URL.test(s) || s.length % 4 === 1) {
+    throw new CryptoFailure("format");
+  }
+  const std = s.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (s.length % 4)) % 4);
+  let bin: string;
+  try {
+    bin = atob(std);
+  } catch {
+    throw new CryptoFailure("format");
+  }
+  const out = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  if (b64u(out) !== s) throw new CryptoFailure("format");
+  return out;
 }
 
-export type CryptoFailureReason = "commit" | "decrypt" | "format";
+export type CryptoFailureReason = "decrypt" | "format";
 
 /** Ciphertext or a server-supplied field that the client refuses. */
 export class CryptoFailure extends Error {
@@ -74,22 +94,16 @@ export class CryptoFailure extends Error {
   }
 }
 
-const BASE64URL = /^[A-Za-z0-9_-]*$/;
-
 /**
- * Decodes a server-supplied base64url field of at most `maxBytes` bytes. The length
- * is checked before decoding, so an oversized field costs nothing; anything that is
- * not unpadded base64url within the cap is `CryptoFailure("format")`.
+ * Decodes a server-supplied base64url field of at most `maxBytes` bytes. The length is
+ * checked before decoding, so an oversized field costs nothing; anything that is not
+ * canonical unpadded base64url within the cap is `CryptoFailure("format")`.
  */
 export function unb64uMax(s: string, maxBytes: number): Bytes {
-  const ok =
-    typeof s === "string" && s.length <= Math.ceil((maxBytes * 4) / 3) && BASE64URL.test(s);
-  if (!ok) throw new CryptoFailure("format");
-  try {
-    return unb64u(s);
-  } catch {
+  if (typeof s !== "string" || s.length > Math.ceil((maxBytes * 4) / 3)) {
     throw new CryptoFailure("format");
   }
+  return unb64u(s);
 }
 
 export function toHex(b: Uint8Array): string {
@@ -105,14 +119,6 @@ export function fromHex(s: string): Bytes {
 
 export function randomBytes(n: number): Bytes {
   return crypto.getRandomValues(new Uint8Array(n));
-}
-
-/** Compares in time that depends only on the lengths. */
-export function ctEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
 }
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -158,12 +164,7 @@ export function uncrockford(s: string): Bytes | null {
   return bits < 5 && acc === 0 ? out : null;
 }
 
-/** 16 random bytes in Crockford base32 (26 characters): `kid` and wrapper ids. */
-export function newId(): string {
-  return crockford(randomBytes(16));
-}
-
-/** True exactly for what newId makes: 26 Crockford characters with zero pad bits. */
+/** A board id: 26 Crockford characters (16 bytes) with zero pad bits. */
 export function isId(s: string): boolean {
   return typeof s === "string" && s.length === 26 && uncrockford(s) !== null;
 }

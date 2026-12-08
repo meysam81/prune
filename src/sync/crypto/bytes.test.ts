@@ -1,13 +1,10 @@
 import { describe, test, expect, vi, afterEach } from "vitest";
-import { decodeBase64url } from "../../lib/webauthn";
 import {
   b64u,
   concat,
   crockford,
-  ctEqual,
   fromHex,
   isId,
-  newId,
   nulJoined,
   randomBytes,
   toHex,
@@ -20,13 +17,7 @@ import {
 } from "./bytes";
 import { failure, seq } from "./test-helpers";
 
-// The real decoder, wrapped so a test can prove a field was never decoded.
-vi.mock("../../lib/webauthn", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../../lib/webauthn")>();
-  return { ...real, decodeBase64url: vi.fn(real.decodeBase64url) };
-});
-
-afterEach(() => vi.clearAllMocks());
+afterEach(() => vi.restoreAllMocks());
 
 const CROCKFORD = /^[0-9A-HJKMNP-TV-Z]+$/;
 
@@ -50,26 +41,7 @@ describe("integers", () => {
   });
 });
 
-describe("ctEqual", () => {
-  test("equal, unequal and different lengths", () => {
-    expect(ctEqual(seq(16), seq(16))).toBe(true);
-    expect(ctEqual(seq(16), seq(16, 1))).toBe(false);
-    expect(ctEqual(seq(16), seq(15))).toBe(false);
-    expect(ctEqual(seq(15), seq(16))).toBe(false);
-    expect(ctEqual(new Uint8Array(0), new Uint8Array(0))).toBe(true);
-  });
-});
-
 describe("Crockford base32", () => {
-  test("newId is 26 Crockford characters and never repeats", () => {
-    const ids = new Set(Array.from({ length: 100 }, newId));
-    expect(ids.size).toBe(100);
-    for (const id of ids) {
-      expect(id).toHaveLength(26);
-      expect(id).toMatch(CROCKFORD);
-    }
-  });
-
   test("encodes most significant bit first, zero bits padding the end", () => {
     expect(crockford(seq(16))).toBe("000G40R40M30E209185GR38E1W");
     expect(crockford(new Uint8Array([0xff]))).toBe("ZW");
@@ -106,9 +78,10 @@ describe("AAD fields", () => {
     expect(() => nulJoined("x\uDBFF")).toThrow(RangeError);
   });
 
-  test("isId is true exactly for what newId makes", () => {
-    for (let i = 0; i < 20; i++) expect(isId(newId())).toBe(true);
-    const id = newId();
+  test("isId is true exactly for 26 canonical Crockford characters", () => {
+    for (let i = 0; i < 20; i++) expect(isId(crockford(randomBytes(16)))).toBe(true);
+    const id = crockford(randomBytes(16));
+    expect(id).toMatch(CROCKFORD);
     expect(isId(id.slice(1))).toBe(false);
     expect(isId(`${id}0`)).toBe(false);
     expect(isId("000G40R40M30E209185GR38E1W".toLowerCase())).toBe(false);
@@ -124,6 +97,21 @@ describe("encodings", () => {
     expect(b64u(b)).toBe("-__-");
     expect(unb64u("-__-")).toEqual(b);
     expect(unb64u(b64u(seq(33)))).toEqual(seq(33));
+  });
+
+  test("round-trips lengths 0 to 40 and never prints padding or the standard alphabet", () => {
+    for (let n = 0; n <= 40; n++) {
+      const b = randomBytes(n);
+      const s = b64u(b);
+      expect(s).not.toMatch(/[=+/]/);
+      expect(unb64u(s)).toEqual(b);
+    }
+  });
+
+  test("a non-canonical encoding is refused", async () => {
+    expect(unb64u("A".repeat(42) + "A")).toHaveLength(32);
+    expect(await failure(() => unb64uMax("A".repeat(42) + "B", 32))).toBe("format");
+    expect(await failure(() => unb64u("A".repeat(42) + "B"))).toBe("format");
   });
 
   test("hex round-trips and refuses odd or foreign input", () => {
@@ -151,10 +139,11 @@ describe("unb64uMax (server-supplied base64url)", () => {
   });
 
   test("one byte over the cap is a format failure, refused before decoding", async () => {
+    vi.spyOn(globalThis, "atob");
     for (const max of [12, 16, 48, 256]) {
       const over = b64u(new Uint8Array(max + 1));
       expect(await failure(() => unb64uMax(over, max))).toBe("format");
-      expect(decodeBase64url).not.toHaveBeenCalledWith(over);
+      expect(atob).not.toHaveBeenCalled();
     }
   });
 
@@ -162,6 +151,7 @@ describe("unb64uMax (server-supplied base64url)", () => {
     ["standard-alphabet +", "AAA+"],
     ["standard-alphabet /", "AAA/"],
     ["padding", "AAA="],
+    ["a lone trailing character", "A"],
     ["whitespace", "AA AA"],
     ["a newline", "AAAA\n"],
     ["an impossible length", "AAAAA"],
