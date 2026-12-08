@@ -45,9 +45,13 @@ func TestLoopbackOnly(t *testing.T) {
 			tc{p + " remote", probeRequest(p, remoteAddr), http.StatusNotFound},
 			tc{p + " unparsable peer", probeRequest(p, "localhost"), http.StatusNotFound},
 		)
-		for _, h := range []string{"X-Forwarded-For", "X-Real-IP", "Forwarded", "CF-Connecting-IP", "True-Client-IP"} {
+		for _, h := range []string{"X-Forwarded-For", "X-Real-IP", "Forwarded", "CF-Connecting-IP", "True-Client-IP",
+			"Via", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Port", "X-Client-Ip", "Cf-Ray"} {
 			tests = append(tests, tc{p + " loopback with " + h, probeRequest(p, loopbackAddr, h), http.StatusNotFound})
 		}
+		lower := probeRequest(p, loopbackAddr)
+		lower.Header["x-forwarded-for"] = []string{"198.51.100.7"}
+		tests = append(tests, tc{p + " loopback with a lower-case x-forwarded-for", lower, http.StatusNotFound})
 		empty := probeRequest(p, loopbackAddr)
 		empty.Header["X-Forwarded-For"] = []string{""}
 		tests = append(tests, tc{p + " loopback with an empty X-Forwarded-For", empty, http.StatusNotFound})
@@ -220,5 +224,20 @@ func TestBodyLimit(t *testing.T) {
 				t.Fatalf("read %d bytes, want %d", got.read, tt.size)
 			}
 		})
+	}
+}
+
+func TestProxiedIgnoresUnrelatedHeaders(t *testing.T) {
+	h := http.Header{}
+	for _, k := range []string{"X-Request-Id", "Cache-Control", "X-Frame-Options", "Accept", "User-Agent"} {
+		h.Set(k, "v")
+	}
+	if proxied(h) {
+		t.Fatal("unrelated headers tripped proxied")
+	}
+	for _, k := range []string{"Via", "Forwarded", "X-Forwarded-Host", "X-Real-Ip", "Cf-Ray", "True-Client-Ip", "X-Client-Ip"} {
+		if !proxied(http.Header{k: {"v"}}) {
+			t.Fatalf("%s did not trip proxied", k)
+		}
 	}
 }

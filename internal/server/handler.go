@@ -24,6 +24,8 @@ type Deps struct {
 	// subtree: it wraps every response there, 404, 405, 413, 500 and
 	// preflights included (CORS, spec 6.4).
 	APIMiddleware func(http.Handler) http.Handler
+	// Web serves the site on every GET and HEAD outside /api (nil: no site).
+	Web http.Handler
 
 	// rootRoutes is a test seam: routes registered on the root router.
 	rootRoutes func(chi.Router)

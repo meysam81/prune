@@ -16,9 +16,26 @@ import (
 // of its own with BodyLimit.
 const DefaultBodyLimit = 16 << 10
 
-// proxyHeaders mark a request a proxy forwarded. The proxy itself may
-// connect over loopback, so their presence alone shuts the probes.
-var proxyHeaders = []string{"X-Forwarded-For", "X-Real-IP", "Forwarded", "CF-Connecting-IP", "True-Client-IP"}
+// proxyPrefixes start the names (lower case) of headers a proxy adds. A proxy
+// on the same host connects over loopback, so any of them shuts the probes.
+var proxyPrefixes = []string{"x-forwarded-", "x-real-", "cf-", "true-client-", "x-client-"}
+
+// proxied reports whether h shows the request came through a proxy: Via,
+// Forwarded or a header with a proxy prefix, in any letter case.
+func proxied(h http.Header) bool {
+	for k := range h {
+		k = strings.ToLower(k)
+		if k == "via" || k == "forwarded" {
+			return true
+		}
+		for _, p := range proxyPrefixes {
+			if strings.HasPrefix(k, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,10 +93,8 @@ func isProbe(p string) bool {
 // directLoopback reports whether r comes straight from a loopback peer, with
 // no proxy header. An unparsable RemoteAddr is not loopback.
 func directLoopback(r *http.Request) bool {
-	for _, h := range proxyHeaders {
-		if len(r.Header.Values(h)) > 0 {
-			return false
-		}
+	if proxied(r.Header) {
+		return false
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
