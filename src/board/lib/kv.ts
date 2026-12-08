@@ -7,7 +7,14 @@ export interface KV {
   keys(): string[];
 }
 
-export const KEYS = { board: "prune:board", prefs: "prune:prefs", probe: "prune:probe" } as const;
+export const KEYS = {
+  board: "prune:board",
+  prefs: "prune:prefs",
+  probe: "prune:probe",
+  sync: "prune:sync",
+  pushHold: "prune:pushHoldUntil",
+  noticeSeen: "prune:noticeSeen",
+} as const;
 
 export const DAMAGED_PREFIX = `${KEYS.board}:damaged:`;
 
