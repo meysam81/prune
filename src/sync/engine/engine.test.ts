@@ -1,0 +1,634 @@
+import { describe, expect, test, vi } from "vitest";
+import { KEYS, type KV } from "../../board/lib/kv";
+import { toDoc, type BoardDoc } from "../../board/lib/model";
+import { boardOf, makeTask, memoryKV } from "../../board/lib/test-fixtures";
+import { ApiError, type RequestFn } from "../../lib/api";
+import { sealBoard } from "../crypto/envelope";
+import { deriveBoardKeys, type BoardKeys } from "../crypto/keys";
+import { clearMarker, readMarker } from "../marker";
+import { setHold, clearHold } from "../hold";
+import type { SyncStore } from "../store/types";
+import { createEngine } from "./engine";
+import { openRemote } from "./open";
+import { createFakeServer, type FakeServer } from "./fake-api";
+import { createBoardTransport } from "./transport";
+import { fakeTimers, newDevice, seedDevice, testSecret, type Device } from "./test-support";
+import type { BoardPort, SyncNotice, SyncStatus } from "./types";
+
+interface Rig {
+  dev: Device;
+  server: FakeServer;
+  engine: ReturnType<typeof createEngine>;
+  keys: BoardKeys;
+  timers: ReturnType<typeof fakeTimers>;
+  notices: SyncNotice[];
+  statuses: SyncStatus[];
+  seen: { method: string; status: number }[];
+  puts(): number;
+}
+
+interface RigOptions {
+  server?: FakeServer;
+  dev?: Device;
+  create?: boolean;
+  secret?: number;
+  port?: (dev: Device) => BoardPort;
+  /** Runs before every request reaches the server. */
+  before?: (method: string) => Promise<void> | void;
+}
+
+async function rig(o: RigOptions = {}): Promise<Rig> {
+  const server = o.server ?? createFakeServer();
+  const dev = o.dev ?? newDevice();
+  const secret = await testSecret(o.secret ?? 0);
+  const { keys } = await seedDevice(dev, server, secret, { create: o.create ?? true });
+  return attach(dev, server, keys, o);
+}
+
+function attach(dev: Device, server: FakeServer, keys: BoardKeys, o: RigOptions = {}): Rig {
+  const timers = fakeTimers();
+  const notices: SyncNotice[] = [];
+  const statuses: SyncStatus[] = [];
+  const seen: Rig["seen"] = [];
+  const request: RequestFn = async <T>(
+    method: "GET" | "PUT" | "DELETE",
+    path: string,
+    init?: Parameters<RequestFn>[2],
+  ) => {
+    await o.before?.(method);
+    try {
+      const r = await server.request<T>(method, path, init);
+      seen.push({ method, status: r.status });
+      return r;
+    } catch (e) {
+      seen.push({ method, status: e instanceof ApiError ? e.status : 0 });
+      throw e;
+    }
+  };
+  const engine = createEngine({
+    store: dev.store,
+    kv: dev.kv,
+    clock: dev.clock,
+    port: o.port ? o.port(dev) : dev.port,
+    lock: dev.lock,
+    transport: (k) => createBoardTransport({ request, clock: dev.clock, keys: k }),
+    altcha: () => {
+      throw new Error("no ALTCHA in these tests");
+    },
+    notify: (n) => notices.push(n),
+    isVisible: () => true,
+    timers,
+  });
+  engine.subscribe((s) => statuses.push(s));
+  const putsBefore = server.log.filter((l) => l.method === "PUT").length;
+  return {
+    dev,
+    server,
+    engine,
+    keys,
+    timers,
+    notices,
+    statuses,
+    seen,
+    puts: () => server.log.filter((l) => l.method === "PUT").length - putsBefore,
+  };
+}
+
+const kind = (r: Rig) => r.engine.status().kind;
+const pausedReason = (r: Rig) => {
+  const s = r.engine.status();
+  return s.kind === "paused" ? s.reason : null;
+};
+const titlesOf = (doc: BoardDoc) => doc.tasks.map((t) => t.title).sort();
+
+async function serverDoc(r: Rig): Promise<BoardDoc> {
+  const env = r.server.board(r.keys.boardId)!;
+  const out = await openRemote(env, r.keys);
+  if (!out.ok) throw new Error("server doc unreadable");
+  return out.doc;
+}
+
+const state = (r: Rig) => r.dev.store.loadState(r.keys.boardId);
+
+describe("push and pull", () => {
+  test("a local commit uploads once; lastServerDoc is what was pushed, not what came after sealing", async () => {
+    let injected = false;
+    let r!: Rig;
+    r = await rig({
+      before: (m) => {
+        if (m === "PUT" && !injected) {
+          injected = true;
+          r.dev.port.add("late");
+        }
+      },
+    });
+    r.dev.port.add("first");
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(1);
+    expect((await state(r))!.lastServerDoc!.tasks.map((t) => t.title)).toEqual(["first"]);
+    expect(kind(r)).toBe("synced");
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(2);
+    expect(titlesOf(await serverDoc(r))).toEqual(["first", "late"]);
+  });
+
+  test("no change means no PUT, only a conditional GET answered 304", async () => {
+    const r = await rig();
+    r.dev.port.add("a");
+    await r.engine.syncNow();
+    const before = r.puts();
+    r.seen.length = 0;
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(before);
+    expect(r.seen).toEqual([{ method: "GET", status: 304 }]);
+  });
+
+  test("a 409 merges and pushes again only when something is left to push", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const b = attach(newDevice(), server, a.keys);
+    await seedDevice(b.dev, server, await testSecret(0), { create: false });
+    a.dev.port.add("from a");
+    b.dev.port.add("from b");
+    let first = true;
+    const a2 = attach(a.dev, server, a.keys, {
+      before: async (m) => {
+        if (m === "PUT" && first) {
+          first = false;
+          await b.engine.syncNow();
+        }
+      },
+    });
+    await a2.engine.syncNow();
+    expect(a2.seen.filter((s) => s.method === "PUT").map((s) => s.status)).toEqual([409, 200]);
+    expect(titlesOf(await serverDoc(a))).toEqual(["from a", "from b"]);
+    expect(titlesOf(a.dev.port.doc())).toEqual(["from a", "from b"]);
+  });
+
+  test("a 409 whose merge leaves nothing to push sends no second PUT", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const b = attach(newDevice(), server, a.keys);
+    await seedDevice(b.dev, server, await testSecret(0), { create: false });
+    a.dev.port.add("same");
+    b.dev.port.mergeRemote(a.dev.port.doc());
+    let first = true;
+    const a2 = attach(a.dev, server, a.keys, {
+      before: async (m) => {
+        if (m === "PUT" && first) {
+          first = false;
+          await b.engine.syncNow();
+        }
+      },
+    });
+    await a2.engine.syncNow();
+    expect(a2.seen.filter((s) => s.method === "PUT").map((s) => s.status)).toEqual([409]);
+    expect(kind(a2)).toBe("synced");
+  });
+
+  test("a 409 without a board does a GET first", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const b = attach(newDevice(), server, a.keys);
+    await seedDevice(b.dev, server, await testSecret(0), { create: false });
+    b.dev.port.add("from b");
+    a.dev.port.add("from a");
+    let first = true;
+    const a2 = attach(a.dev, server, a.keys, {
+      before: async (m) => {
+        if (m === "PUT" && first) {
+          first = false;
+          server.omitConflictBoard(true);
+          await b.engine.syncNow();
+        }
+      },
+    });
+    await a2.engine.syncNow();
+    expect(a2.seen.map((s) => `${s.method} ${s.status}`)).toEqual([
+      "GET 304",
+      "PUT 409",
+      "GET 200",
+      "PUT 200",
+    ]);
+    expect(titlesOf(await serverDoc(a))).toEqual(["from a", "from b"]);
+  });
+});
+
+describe("a server that replays an older board", () => {
+  test("the device keeps its data, heals once, and says so once", async () => {
+    const r = await rig();
+    for (const t of ["one", "two", "three"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+    }
+    expect((await state(r))!.maxSeenVer).toBe(4);
+    const old = await sealBoard({
+      doc: toDoc(boardOf([])),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, old);
+    r.server.log.length = 0;
+    await r.engine.syncNow();
+    expect(r.server.log).toEqual([{ method: "GET" }, { method: "PUT", baseVer: 2 }]);
+    expect(r.server.board(r.keys.boardId)!.ver).toBe(5);
+    expect(titlesOf(await serverDoc(r))).toEqual(["one", "three", "two"]);
+    expect(r.notices).toEqual([{ kind: "rollback" }]);
+    await r.engine.syncNow();
+    expect(r.notices).toHaveLength(1);
+    expect(r.server.log.filter((l) => l.method === "PUT")).toHaveLength(1);
+  });
+});
+
+describe("the device clock", () => {
+  test("an hour off is corrected after one retry and stamps corrected times", async () => {
+    const r = await rig();
+    r.server.setSkew(3_600_000);
+    r.dev.port.add("x");
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    expect(Math.abs(r.dev.clock.offsetMs() + 3_600_000)).toBeLessThan(5_000);
+    r.dev.port.add("y");
+    const stamped = Date.parse(r.dev.port.doc().tasks.find((t) => t.title === "y")!.createdAt);
+    expect(Math.abs(stamped - (Date.now() - 3_600_000))).toBeLessThan(5_000);
+  });
+
+  test("two days off pauses without a PUT, and start() recovers once the skew is gone", async () => {
+    const r = await rig();
+    r.dev.port.add("x");
+    r.server.setSkew(2 * 86_400_000);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("clock");
+    expect(r.puts()).toBe(0);
+    r.server.setSkew(0);
+    await r.engine.start();
+    expect(kind(r)).toBe("synced");
+    expect(r.puts()).toBe(1);
+  });
+});
+
+describe("what the server holds", () => {
+  test("an integrity failure pauses, leaves local data alone, and sends nothing", async () => {
+    const r = await rig();
+    r.dev.port.add("mine");
+    const other = await deriveBoardKeys(await testSecret(5));
+    const alien = await sealBoard({
+      doc: toDoc(boardOf([])),
+      dek: other.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, alien);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("integrity");
+    expect(titlesOf(r.dev.port.doc())).toEqual(["mine"]);
+    expect(r.puts()).toBe(0);
+  });
+
+  test("a newer schemaVersion pauses with update and never pushes, even after an edit", async () => {
+    const r = await rig();
+    const newer = await sealBoard({
+      doc: { schemaVersion: 3 } as unknown as BoardDoc,
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, newer);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("update");
+    expect((await state(r))!.maxSeenVer).toBe(2);
+    r.dev.port.add("edit");
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("update");
+    expect(r.puts()).toBe(0);
+  });
+
+  test("a board that fails the schema pauses unreadable", async () => {
+    const r = await rig();
+    const bad = await sealBoard({
+      doc: { schemaVersion: 2, projects: "no" } as unknown as BoardDoc,
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, bad);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("unreadable");
+  });
+});
+
+describe("failures", () => {
+  test("an unreadable response is offline, not gone, and the next cycle recovers", async () => {
+    const r = await rig();
+    r.dev.port.add("a");
+    r.server.failNext(1, "html");
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("offline");
+    expect(r.timers.scheduled()).toContain(5_000);
+    expect(await state(r)).not.toBeNull();
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    expect(titlesOf(await serverDoc(r))).toEqual(["a"]);
+  });
+
+  test("429 and 503 keep the status Syncing and wait out Retry-After", async () => {
+    for (const k of ["rate", "unavailable"] as const) {
+      const r = await rig();
+      r.dev.port.add("a");
+      r.server.failNext(1, k, 30);
+      await r.engine.syncNow();
+      expect(r.statuses.some((s) => s.kind === "offline")).toBe(false);
+      expect(kind(r)).toBe("syncing");
+      expect(r.timers.scheduled()).toContain(30_000);
+    }
+  });
+
+  test("a Retry-After above the cap is capped at 300 s", async () => {
+    const r = await rig();
+    r.server.failNext(1, "rate", 3600);
+    await r.engine.syncNow();
+    expect(r.timers.scheduled()).toContain(300_000);
+  });
+
+  test("offline for a while with several edits: one push when back online", async () => {
+    const r = await rig();
+    for (const t of ["a", "b", "c"]) r.dev.port.add(t);
+    r.server.failNext(1, "network");
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("offline");
+    r.engine.onOnline();
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    expect(r.puts()).toBe(1);
+    expect(titlesOf(await serverDoc(r))).toEqual(["a", "b", "c"]);
+  });
+
+  test("the board disappearing pauses gone and nothing re-creates it", async () => {
+    const r = await rig();
+    r.server.drop(r.keys.boardId);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("gone");
+    r.dev.port.add("x");
+    await r.engine.syncNow();
+    expect(r.server.board(r.keys.boardId)).toBeUndefined();
+    expect(r.puts()).toBe(0);
+  });
+
+  test("a 400 invalid on a PUT is confirmed with a GET: gone when the board is gone, else error", async () => {
+    // The failing PUT itself: a request wrapper that answers 400 to every PUT.
+    for (const drop of [true, false]) {
+      const server = createFakeServer();
+      const dev = newDevice();
+      const secret = await testSecret(0);
+      const { keys } = await seedDevice(dev, server, secret, { create: true });
+      const engine = createEngine({
+        store: dev.store,
+        kv: dev.kv,
+        clock: dev.clock,
+        port: dev.port,
+        lock: dev.lock,
+        transport: (k) =>
+          createBoardTransport({
+            clock: dev.clock,
+            keys: k,
+            request: async (method, path, init) => {
+              if (method === "PUT") {
+                if (drop) server.drop(keys.boardId);
+                throw new ApiError(400, "invalid", { code: "invalid", message: "x" });
+              }
+              return server.request(method, path, init);
+            },
+          }),
+        altcha: () => {
+          throw new Error("unused");
+        },
+        notify: () => {},
+        isVisible: () => true,
+        timers: fakeTimers(),
+      });
+      dev.port.add("x");
+      await engine.syncNow();
+      const s = engine.status();
+      expect(s).toEqual({ kind: "paused", reason: drop ? "gone" : "error" });
+    }
+  });
+
+  test("too large pauses and a smaller board syncs on the next change; read-only makes no request", async () => {
+    const huge = (): BoardDoc => ({
+      ...toDoc(boardOf([])),
+      tasks: [1, 2, 3].map((i) =>
+        makeTask({ id: `00000000-0000-4000-8000-00000000000${i}`, body: "x".repeat(250_000) }),
+      ),
+    });
+    let big = true;
+    const r = await rig({
+      port: (dev) => ({ ...dev.port, doc: () => (big ? huge() : dev.port.doc()) }),
+    });
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("too-large");
+    big = false;
+    r.dev.port.add("small");
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+
+    const ro = await rig({ port: (dev) => ({ ...dev.port, writable: () => false }) });
+    await ro.engine.syncNow();
+    expect(pausedReason(ro)).toBe("readonly");
+    expect(ro.seen).toEqual([]);
+  });
+});
+
+describe("a merge the store refuses", () => {
+  async function twoDevices(kv: ReturnType<typeof memoryKV>) {
+    const server = createFakeServer();
+    const a = await rig({ server, dev: newDevice(undefined, { kv }) });
+    const b = attach(newDevice(), server, a.keys);
+    await seedDevice(b.dev, server, await testSecret(0), { create: false });
+    b.dev.port.add("remote");
+    await b.engine.syncNow();
+    return { server, a, b };
+  }
+
+  test("a full store does not hide the remote board behind a 304", async () => {
+    let full = false;
+    const kv = memoryKV((op, key) =>
+      full && op === "set" && key === KEYS.board
+        ? new DOMException("q", "QuotaExceededError")
+        : null,
+    );
+    const { a } = await twoDevices(kv);
+    full = true;
+    await a.engine.syncNow();
+    expect(pausedReason(a)).toBe("storage-full");
+    expect((await state(a))!.lastServerVer).toBe(1);
+    full = false;
+    a.seen.length = 0;
+    await a.engine.syncNow();
+    expect(a.seen[0]).toEqual({ method: "GET", status: 200 });
+    expect(titlesOf(a.dev.port.doc())).toEqual(["remote"]);
+    expect(kind(a)).toBe("synced");
+  });
+
+  test("a blocked store pauses blocked", async () => {
+    let blocked = false;
+    const kv = memoryKV((op, key) =>
+      blocked && op === "set" && key === KEYS.board
+        ? new DOMException("no", "SecurityError")
+        : null,
+    );
+    const { a } = await twoDevices(kv);
+    blocked = true;
+    await a.engine.syncNow();
+    expect(pausedReason(a)).toBe("blocked");
+  });
+
+  test("two lost races end the cycle Syncing with a new cycle in 2 s, and the next one succeeds", async () => {
+    let racing = false;
+    let n = 0;
+    const base = memoryKV();
+    const kv: KV & { dump(): Record<string, string> } = {
+      ...base,
+      get(k) {
+        if (racing && k === KEYS.board) {
+          base.set(
+            KEYS.board,
+            JSON.stringify(
+              toDoc(
+                boardOf([
+                  makeTask({
+                    id: `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+                    title: `race${n}`,
+                  }),
+                ]),
+              ),
+            ),
+          );
+        }
+        return base.get(k);
+      },
+    };
+    const { a } = await twoDevices(kv as ReturnType<typeof memoryKV>);
+    racing = true;
+    await a.engine.syncNow();
+    expect(kind(a)).toBe("syncing");
+    expect(a.timers.scheduled()).toContain(2_000);
+    racing = false;
+    await a.engine.syncNow();
+    expect(kind(a)).toBe("synced");
+    expect(a.dev.port.doc().tasks.map((t) => t.title)).toContain("remote");
+  });
+});
+
+describe("the import hold", () => {
+  test("no PUT while the hold is in the future; clearing it pushes", async () => {
+    const r = await rig();
+    r.dev.port.add("imported");
+    setHold(r.dev.kv, Date.now() + 12_000);
+    await r.engine.syncNow();
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(0);
+    expect(r.timers.scheduled().some((ms) => ms > 0 && ms <= 12_100)).toBe(true);
+    clearHold(r.dev.kv);
+    r.engine.onStorage(KEYS.pushHold);
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(1);
+  });
+});
+
+describe("pending records and flows", () => {
+  test("a pending record skips the cycle and tries the flow lock once", async () => {
+    const r = await rig();
+    await r.dev.store.savePending({ kind: "create", boardId: r.keys.boardId });
+    const tryRun = vi.spyOn(r.dev.lock, "tryRun");
+    r.dev.port.add("a");
+    await r.engine.syncNow();
+    expect(tryRun).toHaveBeenCalledTimes(1);
+    expect(r.puts()).toBe(0);
+  });
+
+  test("when a sibling holds the lock no request is made", async () => {
+    const r = await rig();
+    await r.dev.store.savePending({ kind: "create", boardId: r.keys.boardId });
+    let release!: () => void;
+    const held = r.dev.lock.run(() => new Promise<void>((res) => (release = res)));
+    await r.engine.syncNow();
+    expect(r.seen).toEqual([]);
+    expect(kind(r)).toBe("syncing");
+    release();
+    await held;
+  });
+});
+
+describe("two tabs", () => {
+  test("both converge, and maxSeenVer never decreases", async () => {
+    const server = createFakeServer();
+    const dev = newDevice(undefined, {});
+    const seen: number[] = [];
+    const store: SyncStore = {
+      ...dev.store,
+      advanceState: async (id, next) => {
+        const out = await dev.store.advanceState(id, next);
+        seen.push(out.maxSeenVer);
+        return out;
+      },
+    };
+    const tabA = { ...dev, store };
+    const a = await rig({ server, dev: tabA });
+    const tabB = newDevice(tabA);
+    const b = attach({ ...tabB, store }, server, a.keys);
+    a.dev.port.add("from a");
+    b.dev.port.add("from b");
+    await Promise.all([a.engine.syncNow(), b.engine.syncNow()]);
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(titlesOf(await serverDoc(a))).toEqual(["from a", "from b"]);
+    expect(titlesOf(a.dev.port.doc())).toEqual(["from a", "from b"]);
+    expect(titlesOf(b.dev.port.doc())).toEqual(["from a", "from b"]);
+    expect(seen).toEqual([...seen].sort((x, y) => x - y));
+  });
+});
+
+describe("storage events and timers", () => {
+  test("a board change schedules a debounced cycle; unrelated keys do nothing", async () => {
+    const r = await rig();
+    r.engine.onStorage(KEYS.probe);
+    r.engine.onStorage("prune:prefs");
+    expect(r.timers.scheduled()).toEqual([]);
+    r.engine.onStorage(KEYS.board);
+    expect(r.timers.scheduled()).toEqual([2_000]);
+  });
+
+  test("a local change schedules the push 2 s later", async () => {
+    const r = await rig();
+    await r.engine.start();
+    r.timers.fireAll();
+    r.dev.port.add("a");
+    expect(r.timers.scheduled()).toContain(2_000);
+  });
+
+  test("start() arms the 60 s poll while visible", async () => {
+    const r = await rig();
+    await r.engine.start();
+    expect(r.timers.scheduled()).toContain(60_000);
+  });
+
+  test("removing the marker in another tab turns this engine off", async () => {
+    const r = await rig();
+    await r.engine.start();
+    clearMarker(r.dev.kv);
+    r.engine.onStorage(KEYS.sync);
+    expect(kind(r)).toBe("off");
+    r.engine.onStorage(null);
+    expect(kind(r)).toBe("off");
+  });
+
+  test("a marker without keys is stopped and makes no request", async () => {
+    const r = await rig();
+    await r.dev.store.deleteBoard(r.keys.boardId);
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("stopped");
+    expect(r.seen).toEqual([]);
+    expect(readMarker(r.dev.kv)).not.toBeNull();
+  });
+});

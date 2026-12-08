@@ -8,10 +8,14 @@ import { parseBoardDoc } from "../../board/lib/schema";
 import { memoryKV } from "../../board/lib/test-fixtures";
 import { createClock, type Clock } from "../clock";
 import type { Bytes } from "../crypto/bytes";
-import { signSeedOf } from "../crypto/keys";
+import { deriveBoardKeys, signSeedOf, type BoardKeys } from "../crypto/keys";
 import { seq } from "../crypto/test-helpers";
 import { memoryStore } from "../store/memory";
 import type { SyncStore } from "../store/types";
+import { sealBoard } from "../crypto/envelope";
+import { writeMarker } from "../marker";
+import type { FakeServer } from "./fake-api";
+import { createBoardTransport, type BoardTransport } from "./transport";
 import { memoryFlowLock, type FlowLock } from "./lock";
 import type { BoardPort, MergeOutcome } from "./types";
 
@@ -59,9 +63,12 @@ export interface Device {
 }
 
 /** A browser profile; pass an earlier device to get another tab of it (shared store, kv, lock). */
-export function newDevice(shared?: Device, real: () => number = Date.now): Device {
-  const clock = createClock(real);
-  const kv = shared?.kv ?? memoryKV();
+export function newDevice(
+  shared?: Device,
+  o: { real?: () => number; kv?: ReturnType<typeof memoryKV> } = {},
+): Device {
+  const clock = createClock(o.real ?? Date.now);
+  const kv = shared?.kv ?? o.kv ?? memoryKV();
   return {
     store: shared?.store ?? memoryStore(),
     kv,
@@ -77,4 +84,56 @@ export async function testSecret(n: number): Promise<Bytes> {
   if ((await signSeedOf(secret))[0] === 0)
     throw new Error(`test kit ${n} derives an unusable seed`);
   return secret;
+}
+
+/** Timers that run only when a test fires them; `scheduled()` lists the delays waiting. */
+export function fakeTimers() {
+  let next = 0;
+  const queue = new Map<number, { fn: () => void; ms: number }>();
+  return {
+    set: ((fn: () => void, ms: number) => {
+      queue.set(++next, { fn, ms });
+      return next;
+    }) as unknown as typeof setTimeout,
+    clear: ((id: number) => void queue.delete(id)) as unknown as typeof clearTimeout,
+    scheduled: () => [...queue.values()].map((t) => t.ms),
+    /** Runs and removes every timer that is due now; returns how many ran. */
+    fireAll() {
+      const due = [...queue.entries()];
+      for (const [id, t] of due) {
+        queue.delete(id);
+        t.fn();
+      }
+      return due.length;
+    },
+  };
+}
+
+/** Marks `dev` as synced to the board of `secret`; with `create` it also creates it on the server. */
+export async function seedDevice(
+  dev: Device,
+  server: FakeServer,
+  secret: Bytes,
+  o: { create: boolean },
+): Promise<{ keys: BoardKeys; transport: BoardTransport }> {
+  const keys = await deriveBoardKeys(secret);
+  await dev.store.saveKeys({
+    boardId: keys.boardId,
+    publicKey: keys.publicKey,
+    dek: keys.dek,
+    signKey: keys.signKey,
+  });
+  writeMarker(dev.kv, { v: 1, boardId: keys.boardId, state: "on" });
+  const transport = createBoardTransport({ request: server.request, clock: dev.clock, keys });
+  if (o.create) {
+    const doc = dev.port.doc();
+    const envelope = await sealBoard({ doc, dek: keys.dek, boardId: keys.boardId, ver: 1 });
+    await transport.put({ baseVer: 0, envelope, altcha: `seed-${keys.boardId}` });
+    await dev.store.advanceState(keys.boardId, {
+      maxSeenVer: 1,
+      lastServerVer: 1,
+      lastServerDoc: doc,
+    });
+  }
+  return { keys, transport };
 }
