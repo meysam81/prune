@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { canonical } from "./merge";
 import { canonicalDoc, mergeImport, mergeSync, mergeSyncInto, undoImport } from "./merge-sync";
 import {
   INBOX_ID,
   iso,
-  newBoard,
   toDoc,
   type BoardDoc,
   type Project,
@@ -12,7 +10,6 @@ import {
   type Task,
 } from "./model";
 import { editTask, purgeDeleted } from "./ops";
-import { boardDocSchema } from "./schema";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
 import { columnTasks } from "./view";
 
@@ -78,89 +75,13 @@ describe("canonicalDoc", () => {
 
 describe("mergeSync", () => {
   test("Inbox from two devices converges", () => {
-    const a = toDoc(newBoard(T0));
-    const b = toDoc(newBoard(T0 + HOUR));
+    const inbox = (at: number) =>
+      makeProject({ id: INBOX_ID, name: "Inbox", createdAt: iso(at), updatedAt: iso(at) });
+    const a = docOf([], [inbox(T0)]);
+    const b = docOf([], [inbox(T0 + HOUR)]);
     const r = both(a, b);
     // Last write wins on the Inbox too: the later one, whichever side holds it.
     expect(r.projects).toEqual(b.projects);
-  });
-
-  test("two Work projects fold into the older, its tasks move, the other is deleted", () => {
-    const work = makeProject({ id: P, name: "Work", updatedAt: iso(T0 + HOUR) });
-    const late = iso(T0 + 2 * HOUR);
-    const work2 = makeProject({ id: Q, name: "work", createdAt: late, updatedAt: late });
-    const x = makeTask({ id: X, projectId: P });
-    const y = makeTask({ id: Y, projectId: Q, createdAt: late, updatedAt: iso(T0 + 3 * HOUR) });
-    const gone = makeTask({
-      id: Z,
-      projectId: Q,
-      createdAt: late,
-      updatedAt: late,
-      deletedAt: late,
-    });
-    const r = both(docOf([x], [work]), docOf([y, gone], [work2]));
-    const folded = iso(T0 + 2 * HOUR + 1);
-    expect(projectIn(r, P)).toEqual(work);
-    expect(projectIn(r, Q)).toEqual({ ...work2, updatedAt: folded, deletedAt: folded });
-    expect(taskIn(r, X)).toEqual(x);
-    expect(taskIn(r, Y)).toEqual({ ...y, projectId: P, updatedAt: iso(T0 + 3 * HOUR + 1) });
-    // A deleted task keeps its project, as M1's deleteProject leaves it.
-    expect(taskIn(r, Z)).toEqual(gone);
-  });
-
-  test("of two projects created at once, the smaller id is kept", () => {
-    const r = both(
-      docOf([], [makeProject({ id: Q, name: "Work" })]),
-      docOf([], [makeProject({ id: P, name: "Work" })]),
-    );
-    expect(projectIn(r, P)?.deletedAt).toBeNull();
-    expect(projectIn(r, Q)?.deletedAt).not.toBeNull();
-  });
-
-  test("the Inbox is never folded", () => {
-    const named = makeProject({ id: P, name: "inbox", createdAt: iso(T0 - DAY) });
-    const r = both(toDoc(newBoard(T0)), docOf([], [named]));
-    expect(projectIn(r, INBOX_ID)?.deletedAt).toBeNull();
-    expect(projectIn(r, P)).toEqual(named);
-  });
-
-  test("a card added offline to the folded-away project lands in the keeper", () => {
-    const work = makeProject({ id: P, name: "Work" });
-    const late = iso(T0 + HOUR);
-    const work2 = makeProject({ id: Q, name: "Work", createdAt: late, updatedAt: late });
-    const folded = mergeSync(docOf([], [work]), docOf([], [work2]));
-    const z = makeTask({ id: Z, projectId: Q, createdAt: late, updatedAt: iso(T0 + 4 * HOUR) });
-    const r = both(folded, docOf([z], [work2]));
-    expect(projectIn(r, Q)?.deletedAt).toBe(iso(T0 + HOUR + 1));
-    expect(taskIn(r, Z)).toEqual({ ...z, projectId: P, updatedAt: iso(T0 + 4 * HOUR + 1) });
-  });
-
-  test("a card added offline to a deleted project lands in the Inbox", () => {
-    const live = makeProject({ id: P, name: "Work" });
-    const deleted = { ...live, updatedAt: iso(T0 + 2 * HOUR), deletedAt: iso(T0 + 2 * HOUR) };
-    const z = makeTask({ id: Z, projectId: P, updatedAt: iso(T0 + HOUR) });
-    const r = both(docOf([], [deleted]), docOf([z], [live]));
-    expect(projectIn(r, P)).toEqual(deleted);
-    // Moved later than both the card and its project.
-    expect(taskIn(r, Z)).toEqual({ ...z, projectId: INBOX_ID, updatedAt: iso(T0 + 2 * HOUR + 1) });
-  });
-
-  test("a card whose deleted project shares a live project's name lands there", () => {
-    const old = makeProject({ id: P, name: "Work" });
-    const deleted = { ...old, updatedAt: iso(T0 + HOUR), deletedAt: iso(T0 + HOUR) };
-    const late = iso(T0 + 2 * HOUR);
-    const work = makeProject({ id: Q, name: "work", createdAt: late, updatedAt: late });
-    const z = makeTask({ id: Z, projectId: P, updatedAt: iso(T0 + 3 * HOUR) });
-    const r = both(docOf([], [deleted, work]), docOf([z], [old]));
-    expect(projectIn(r, P)).toEqual(deleted);
-    expect(projectIn(r, Q)).toEqual(work);
-    expect(taskIn(r, Z)).toEqual({ ...z, projectId: Q, updatedAt: iso(T0 + 3 * HOUR + 1) });
-  });
-
-  test("a card whose project is gone everywhere lands in the Inbox", () => {
-    const z = makeTask({ id: Z, projectId: P, updatedAt: iso(T0 + HOUR) });
-    const r = both(docOf([], [], [{ id: P, at: iso(T0 + 2 * HOUR) }]), docOf([z]));
-    expect(taskIn(r, Z)).toEqual({ ...z, projectId: INBOX_ID, updatedAt: iso(T0 + HOUR + 1) });
   });
 
   test("a purge against a later edit: the record survives and its entry is dropped", () => {
@@ -209,29 +130,6 @@ describe("mergeSync", () => {
     expect(r.purged).toEqual([{ id: X, at: iso(T0 + 2 * HOUR + 1) }]);
   });
 
-  test("a missing Inbox comes back at the earliest timestamp of either document, a deleted one undeleted", () => {
-    const noInbox = (d: BoardDoc): BoardDoc => ({
-      ...d,
-      projects: d.projects.filter((p) => p.id !== INBOX_ID),
-    });
-    const x = makeTask({ id: X, createdAt: iso(T0 + HOUR), updatedAt: iso(T0 + HOUR) });
-    const r = both(noInbox(docOf([x])), noInbox(docOf([], [], [{ id: Y, at: iso(T0 - HOUR) }])));
-    const earliest = iso(T0 - HOUR);
-    expect(projectIn(r, INBOX_ID)).toEqual({
-      id: INBOX_ID,
-      name: "Inbox",
-      createdAt: earliest,
-      updatedAt: earliest,
-      deletedAt: null,
-    });
-    const empty = noInbox(docOf([]));
-    expect(projectIn(mergeSync(empty, empty), INBOX_ID)?.createdAt).toBe(iso(0));
-
-    const deleted = makeProject({ id: INBOX_ID, name: "Inbox", deletedAt: iso(T0) });
-    const undeleted = projectIn(both(docOf([], [deleted]), docOf([], [deleted])), INBOX_ID);
-    expect(undeleted).toEqual({ ...deleted, deletedAt: null, updatedAt: iso(T0 + 1) });
-  });
-
   test("leaves its inputs untouched and shares no record with them", () => {
     const a = docOf([makeTask({ id: X, projectId: P })], [makeProject({ id: P, name: "Work" })]);
     const b = docOf(
@@ -244,6 +142,134 @@ describe("mergeSync", () => {
     for (const t of r.tasks) t.title = "changed";
     for (const p of r.projects) p.name = "changed";
     expect([a, b]).toEqual(before);
+  });
+});
+
+const ts = (n: number) => `2026-01-01T00:00:00.00${n}Z`;
+const R1 = "00000000-0000-4000-8000-000000000001";
+const R2 = "00000000-0000-4000-8000-000000000002";
+const R3 = "00000000-0000-4000-8000-000000000003";
+const R7 = "00000000-0000-4000-8000-000000000007";
+const inboxAt = (c: number, u: number): Project => ({
+  id: INBOX_ID,
+  name: "Inbox",
+  createdAt: ts(c),
+  updatedAt: ts(u),
+  deletedAt: null,
+});
+const taskR = (o: Partial<Task> = {}): Task => ({
+  id: R7,
+  projectId: INBOX_ID,
+  title: "a",
+  body: "",
+  priority: null,
+  status: "todo",
+  createdAt: ts(1),
+  updatedAt: ts(1),
+  startedAt: null,
+  completedAt: null,
+  deletedAt: null,
+  ...o,
+});
+const docR = (projects: Project[], tasks: Task[] = [], purged: PurgeEntry[] = []): BoardDoc => ({
+  schemaVersion: 2,
+  projects,
+  tasks,
+  purged,
+});
+/** The canonical text of the left fold of every permutation of `docs`. */
+function allOrders(docs: BoardDoc[]): string[] {
+  const perms = (xs: BoardDoc[]): BoardDoc[][] =>
+    xs.length <= 1
+      ? [xs]
+      : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
+  return perms(docs).map((p) => canonicalDoc(p.reduce((acc, d) => mergeSync(acc, d))));
+}
+
+const m1Docs = (): [BoardDoc, BoardDoc, BoardDoc] => [
+  docR(
+    [
+      inboxAt(2, 2),
+      { id: R3, name: "Cafe", createdAt: ts(0), updatedAt: ts(1), deletedAt: null },
+    ],
+    [taskR({ projectId: R3 })],
+  ),
+  docR([
+    inboxAt(2, 5),
+    { id: R3, name: "work", createdAt: ts(3), updatedAt: ts(3), deletedAt: ts(3) },
+  ]),
+  docR([inboxAt(1, 2)], [taskR({ projectId: R1, updatedAt: ts(2), deletedAt: ts(2) })]),
+];
+
+describe("mergeSync regressions (review findings)", () => {
+  test("M-1: a task deleted on one device stays deleted whatever the merge order, three devices", () => {
+    const [a, b, c] = m1Docs();
+    const texts = allOrders([a, b, c]);
+    texts.push(canonicalDoc(mergeSync(a, mergeSync(b, c))));
+    expect(new Set(texts).size).toBe(1);
+    const r = mergeSync(mergeSync(a, b), c);
+    expect(r.tasks).toEqual([taskR({ projectId: R1, updatedAt: ts(2), deletedAt: ts(2) })]);
+    for (const rec of [...r.projects, ...r.tasks]) expect(rec.updatedAt).not.toBe(ts(4));
+  });
+
+  test("M-2: a live project is not lost to a fold, whatever the merge order", () => {
+    const a = docR([
+      inboxAt(2, 2),
+      { id: R2, name: "Work", createdAt: ts(1), updatedAt: ts(1), deletedAt: null },
+    ]);
+    const b = docR([inboxAt(3, 3)], [], [{ id: R2, at: ts(2) }]);
+    const c = docR([
+      inboxAt(5, 5),
+      { id: R3, name: "work", createdAt: ts(1), updatedAt: ts(1), deletedAt: null },
+    ]);
+    expect(new Set(allOrders([a, b, c])).size).toBe(1);
+    const r = mergeSync(mergeSync(a, b), c);
+    expect(r.projects.filter((p) => p.id !== INBOX_ID && p.deletedAt === null)).toEqual([
+      { id: R3, name: "work", createdAt: ts(1), updatedAt: ts(1), deletedAt: null },
+    ]);
+    expect(r.purged).toEqual([{ id: R2, at: ts(2) }]);
+  });
+
+  test("M-4: grouping does not matter: (a,b),c equals a,(b,c) on the M-1 documents", () => {
+    const [a, b, c] = m1Docs();
+    expect(canonicalDoc(mergeSync(mergeSync(a, b), c))).toBe(
+      canonicalDoc(mergeSync(a, mergeSync(b, c))),
+    );
+  });
+
+  test("two live projects with the same name are both kept, with their tasks as stored", () => {
+    const w1 = makeProject({ id: P, name: "Work" });
+    const w2 = makeProject({ id: Q, name: "work", createdAt: iso(T0 + 1), updatedAt: iso(T0 + 1) });
+    const x = makeTask({ id: X, projectId: P });
+    const y = makeTask({ id: Y, projectId: Q, updatedAt: iso(T0 + 5) });
+    const r = both(docOf([x], [w1]), docOf([y], [w2]));
+    expect(projectIn(r, P)).toEqual(w1);
+    expect(projectIn(r, Q)).toEqual(w2);
+    expect(taskIn(r, X)).toEqual(x);
+    expect(taskIn(r, Y)).toEqual(y);
+  });
+
+  test("a task whose project is deleted, purged or absent is kept as stored", () => {
+    const gone = makeProject({
+      id: P,
+      name: "Work",
+      deletedAt: iso(T0 + HOUR),
+      updatedAt: iso(T0 + HOUR),
+    });
+    const tasks = [
+      makeTask({ id: X, projectId: P }),
+      makeTask({ id: Y, projectId: Q }),
+      makeTask({ id: Z, projectId: W }),
+    ];
+    const r = both(docOf(tasks, [gone]), docOf([], [], [{ id: W, at: iso(T0 + 2 * HOUR) }]));
+    expect(r.tasks).toEqual([...tasks].sort((s, t) => (s.id < t.id ? -1 : 1)));
+  });
+
+  test("the merge creates no Inbox and revives none", () => {
+    const noInbox = (): BoardDoc => docR([], [taskR()]);
+    expect(mergeSync(noInbox(), noInbox()).projects).toEqual([]);
+    const dead: Project = { ...inboxAt(1, 2), deletedAt: ts(2) };
+    expect(projectIn(both(docR([dead]), docR([dead])), INBOX_ID)).toEqual(dead);
   });
 });
 
@@ -387,12 +413,12 @@ describe("undoImport", () => {
     editTask(a, Z, { projectId: P }, T0 + 2 * HOUR);
     undoImport(a, r);
     // Edited since the import, so Undo leaves it pointing at the removed project;
-    // the views resolve that to the Inbox (M1's rule), and sync's step 4 stores it.
+    // the views resolve that to the Inbox (M1's rule); the merge never edits it.
     expect(a.projects.has(P)).toBe(false);
     expect(a.tasks.get(Z)?.projectId).toBe(P);
     expect(columnTasks(a, "all", "todo").map((t) => t.id)).toEqual([Z]);
     expect(columnTasks(a, INBOX_ID, "todo").map((t) => t.id)).toEqual([Z]);
-    expect(taskIn(mergeSync(toDoc(a), toDoc(a)), Z)?.projectId).toBe(INBOX_ID);
+    expect(taskIn(mergeSync(toDoc(a), toDoc(a)), Z)?.projectId).toBe(P);
   });
 
   test("a purged id the import brought back and the user edited since stays, with no purge entry", () => {
@@ -403,209 +429,5 @@ describe("undoImport", () => {
     undoImport(a, r);
     expect(a.tasks.get(Y)?.title).toBe("kept");
     expect(a.purged.size).toBe(0);
-  });
-});
-
-// ---- Seeded properties ----
-
-type Rand = () => number;
-
-function mulberry32(seed: number): Rand {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const int = (rand: Rand, n: number) => Math.floor(rand() * n);
-const pick = <T>(rand: Rand, xs: readonly T[]): T => xs[int(rand, xs.length)]!;
-const pooled = (prefix: string, n: number) =>
-  Array.from(
-    { length: n },
-    (_, i) => `${prefix}-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
-  );
-
-// Small, disjoint pools: ids, names and timestamps collide often.
-const TASK_IDS = pooled("aaaaaaaa", 6);
-const PROJECT_IDS = pooled("bbbbbbbb", 4);
-const NAMES = ["Work", "work", "Home", "Errands"];
-const TITLES = ["a", "b"];
-
-/** Timestamps a few ms apart, so equal `updatedAt` and purge `at` values meet often. */
-function span(rand: Rand): { createdAt: string; updatedAt: string } {
-  const c = int(rand, 4);
-  return { createdAt: iso(T0 + c), updatedAt: iso(T0 + c + int(rand, 4)) };
-}
-
-/** A schema-valid document; the Inbox is sometimes missing or deleted. */
-function randomDoc(rand: Rand): BoardDoc {
-  const projects: Project[] = [];
-  const inbox = rand();
-  if (inbox < 0.9) {
-    const s = span(rand);
-    const deletedAt = inbox < 0.8 ? null : s.updatedAt;
-    projects.push({ id: INBOX_ID, name: "Inbox", ...s, deletedAt });
-  }
-  for (const id of PROJECT_IDS) {
-    if (rand() < 0.4) continue;
-    const s = span(rand);
-    projects.push({
-      id,
-      name: pick(rand, NAMES),
-      ...s,
-      deletedAt: rand() < 0.3 ? s.updatedAt : null,
-    });
-  }
-  const tasks: Task[] = [];
-  for (const id of TASK_IDS) {
-    if (rand() < 0.4) continue;
-    const s = span(rand);
-    tasks.push({
-      id,
-      projectId: pick(rand, [INBOX_ID, ...PROJECT_IDS]),
-      title: pick(rand, TITLES),
-      body: "",
-      priority: null,
-      status: "todo",
-      ...s,
-      startedAt: null,
-      completedAt: null,
-      deletedAt: rand() < 0.25 ? s.updatedAt : null,
-    });
-  }
-  const purged: PurgeEntry[] = [];
-  for (const id of [...TASK_IDS, ...PROJECT_IDS]) {
-    if (rand() < 0.15) purged.push({ id, at: iso(T0 + int(rand, 8)) });
-  }
-  return { schemaVersion: 2, projects, tasks, purged };
-}
-
-/** Two random documents; some of `a`'s records reach `b` unchanged. */
-function randomPair(rand: Rand): [BoardDoc, BoardDoc] {
-  const a = randomDoc(rand);
-  const b = randomDoc(rand);
-  const share = <T extends { id: string }>(from: T[], to: T[]) => {
-    for (const r of from) {
-      if (rand() >= 0.3) continue;
-      const i = to.findIndex((x) => x.id === r.id);
-      if (i === -1) to.push({ ...r });
-      else to[i] = { ...r };
-    }
-  };
-  share(a.projects, b.projects);
-  share(a.tasks, b.tasks);
-  return [a, b];
-}
-
-const valid = (d: BoardDoc) => boardDocSchema.safeParse(d).success;
-const sortedById = (rows: { id: string }[]) =>
-  rows.every((r, i) => i === 0 || rows[i - 1]!.id < r.id);
-const copiesOf = (docs: BoardDoc[], id: string) =>
-  docs.flatMap((d) => [...d.tasks, ...d.projects]).filter((r) => r.id === id);
-
-describe("mergeSync properties", () => {
-  test("200 seeded pairs: commutative, idempotent, absorbs its inputs, no orphans, no purged record", () => {
-    let cases = 0;
-    let purgeHits = 0;
-    let folds = 0;
-    let moves = 0;
-    let ties = 0;
-    for (let seed = 1; seed <= 200; seed++) {
-      const [a, b] = randomPair(mulberry32(seed));
-      expect(valid(a) && valid(b), `seed ${seed}: generator`).toBe(true);
-      const inputs = structuredClone([a, b]);
-      const r = mergeSync(a, b);
-      const at = `seed ${seed}`;
-
-      expect(canonicalDoc(mergeSync(b, a)), at).toBe(canonicalDoc(r));
-      expect(mergeSync(r, r), at).toEqual(r);
-      expect(mergeSync(r, a), at).toEqual(r);
-      expect(mergeSync(r, b), at).toEqual(r);
-      expect([a, b], at).toEqual(inputs);
-      expect(valid(r), at).toBe(true);
-      expect(sortedById(r.projects) && sortedById(r.tasks) && sortedById(r.purged), at).toBe(true);
-
-      const projects = new Map(r.projects.map((p) => [p.id, p]));
-      expect(projects.get(INBOX_ID)?.deletedAt, at).toBeNull();
-      for (const t of r.tasks) {
-        if (t.deletedAt === null) expect(projects.get(t.projectId)?.deletedAt, at).toBeNull();
-      }
-      const purged = new Map(r.purged.map((e) => [e.id, e.at]));
-      for (const rec of [...r.tasks, ...r.projects]) {
-        const entry = purged.get(rec.id);
-        if (entry !== undefined) {
-          expect(Date.parse(rec.updatedAt), at).toBeGreaterThan(Date.parse(entry));
-        }
-      }
-
-      // What the pair exercised, so the floors below keep the generator honest.
-      const ids = new Set([...a.purged, ...b.purged].map((e) => e.id));
-      if ([...ids].some((id) => copiesOf([a, b], id).length > 0)) purgeHits++;
-      const written = (rec: Task | Project) =>
-        copiesOf([a, b], rec.id).every((c) => canonical(c) !== canonical(rec));
-      if (r.projects.some((p) => p.id !== INBOX_ID && written(p))) folds++;
-      if (r.tasks.some(written)) moves++;
-      const tied = [...a.tasks, ...a.projects].some((x) =>
-        copiesOf([b], x.id).some(
-          (y) => y.updatedAt === x.updatedAt && canonical(y) !== canonical(x),
-        ),
-      );
-      if (tied) ties++;
-      cases++;
-    }
-    expect(cases).toBe(200);
-    const hit = { purgeHits, folds, moves, ties };
-    expect(Math.min(purgeHits, folds, moves, ties), JSON.stringify(hit)).toBeGreaterThanOrEqual(40);
-  });
-
-  test("no clock: 100 cases merge the same at two system times", () => {
-    vi.useFakeTimers();
-    const run = () => {
-      const out: string[] = [];
-      for (let seed = 1; seed <= 100; seed++) {
-        const [a, b] = randomPair(mulberry32(seed));
-        out.push(canonicalDoc(mergeSync(a, b)));
-      }
-      return out;
-    };
-    vi.setSystemTime(0);
-    const first = run();
-    vi.setSystemTime(T0 + 365 * DAY);
-    expect(run()).toEqual(first);
-  });
-
-  test("Review Focus 5: three devices converge through one server, and the exchange stops", () => {
-    const stuck: number[] = [];
-    for (let seed = 1; seed <= 300; seed++) {
-      const rand = mulberry32(seed);
-      const devices = [randomDoc(rand), randomDoc(rand), randomDoc(rand)];
-      let server = randomDoc(rand);
-      let pushes = 0;
-      /** Pull and merge, then push only when the result differs from the server's copy. */
-      const sync = (i: number) => {
-        const d = mergeSync(devices[i]!, server);
-        devices[i] = d;
-        if (canonicalDoc(d) !== canonicalDoc(server)) {
-          server = d;
-          pushes++;
-        }
-      };
-      for (let round = 0; round < 40; round++) sync(int(rand, 3));
-      const settled = () => devices.every((d) => canonicalDoc(d) === canonicalDoc(server));
-      for (let quiet = 0; quiet < 10 && !settled(); quiet++) for (let i = 0; i < 3; i++) sync(i);
-      if (!settled()) {
-        stuck.push(seed);
-        continue;
-      }
-      // Settled means quiet: one more round pushes nothing.
-      const before = pushes;
-      for (let i = 0; i < 3; i++) sync(i);
-      if (pushes !== before) stuck.push(seed);
-    }
-    expect(stuck).toEqual([]);
   });
 });

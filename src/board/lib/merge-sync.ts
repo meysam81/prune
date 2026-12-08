@@ -1,6 +1,5 @@
 import { canonical, incomingWins, merge, undoMerge, type MergeResult } from "./merge";
 import {
-  INBOX_ID,
   SCHEMA_VERSION,
   iso,
   toBoard,
@@ -22,9 +21,6 @@ const ms = (t: Timestamp): number => Date.parse(t);
 const byId = (a: { id: string }, b: { id: string }): number =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-/** M1's `nameTaken` rule: names match case-insensitively. */
-const nameKey = (p: Project): string => p.name.trim().toLowerCase();
-
 /**
  * The document as one string: records and purge entries sorted by id, keys by name,
  * so equal content gives equal text whatever the Map order (spec 8.3).
@@ -38,14 +34,14 @@ export function canonicalDoc(doc: BoardDoc): string {
   return `{"projects":[${rows(doc.projects)}],"purged":[${purged}],"schemaVersion":${doc.schemaVersion},"tasks":[${rows(doc.tasks)}]}`;
 }
 
-/** Step 1: one copy per id, the later `updatedAt` (ties: greater canonical JSON), whichever side holds it. */
+/** One copy per id, the later `updatedAt` (ties: greater canonical JSON), whichever side holds it. */
 function lastWriteWins<T extends Rec>(local: T[], remote: T[]): Map<string, T> {
   const out = new Map<string, T>();
   for (const r of [...local, ...remote]) if (incomingWins(out.get(r.id), r)) out.set(r.id, r);
   return out;
 }
 
-/** Step 2: a record survives its purge entry only when written after it; then the entry goes. */
+/** A record survives its purge entry only when written after it; then the entry goes. */
 function applyPurges(
   local: PurgeEntry[],
   remote: PurgeEntry[],
@@ -70,104 +66,15 @@ function applyPurges(
   return purged;
 }
 
-/** The earliest timestamp either document holds, or the epoch when both hold none. */
-function earliest(docs: BoardDoc[]): number {
-  let min = Infinity;
-  for (const d of docs) {
-    for (const t of d.tasks) {
-      for (const s of [t.createdAt, t.updatedAt, t.startedAt, t.completedAt, t.deletedAt]) {
-        if (s !== null) min = Math.min(min, ms(s));
-      }
-    }
-    for (const p of d.projects) {
-      for (const s of [p.createdAt, p.updatedAt, p.deletedAt])
-        if (s !== null) min = Math.min(min, ms(s));
-    }
-    for (const e of d.purged) min = Math.min(min, ms(e.at));
-  }
-  return min === Infinity ? 0 : min;
-}
-
-/** A live Inbox, repaired from the documents' own timestamps, never the clock. */
-function repairInbox(projects: Map<string, Project>, docs: BoardDoc[]): void {
-  const inbox = projects.get(INBOX_ID);
-  if (!inbox) {
-    const at = iso(earliest(docs));
-    projects.set(INBOX_ID, {
-      id: INBOX_ID,
-      name: "Inbox",
-      createdAt: at,
-      updatedAt: at,
-      deletedAt: null,
-    });
-  } else if (inbox.deletedAt !== null) {
-    // Equals `deletedAt + 1 ms` for every record ops write (they set both to one value);
-    // the max keeps `updatedAt` moving forward on any other input.
-    const at = iso(Math.max(ms(inbox.updatedAt), ms(inbox.deletedAt)) + 1);
-    projects.set(INBOX_ID, { ...inbox, updatedAt: at, deletedAt: null });
-  }
-}
-
-/** Earliest `createdAt`, then the smaller id. */
-const older = (p: Project, q: Project): boolean =>
-  ms(p.createdAt) !== ms(q.createdAt) ? ms(p.createdAt) < ms(q.createdAt) : p.id < q.id;
-
-/** Step 3: live projects of one name fold into the oldest; their live tasks move to it. */
-function fold(projects: Map<string, Project>, tasks: Map<string, Task>): void {
-  const groups = new Map<string, Project[]>();
-  for (const p of projects.values()) {
-    if (p.deletedAt !== null || p.id === INBOX_ID) continue;
-    const g = groups.get(nameKey(p));
-    if (g) g.push(p);
-    else groups.set(nameKey(p), [p]);
-  }
-  const into = new Map<string, { loser: Project; keeper: Project }>();
-  for (const g of groups.values()) {
-    const keeper = g.reduce((k, p) => (older(p, k) ? p : k));
-    for (const loser of g) {
-      if (loser === keeper) continue;
-      const at = iso(Math.max(ms(loser.updatedAt), ms(keeper.updatedAt)) + 1);
-      projects.set(loser.id, { ...loser, updatedAt: at, deletedAt: at });
-      into.set(loser.id, { loser, keeper });
-    }
-  }
-  for (const t of tasks.values()) {
-    const f = t.deletedAt === null ? into.get(t.projectId) : undefined;
-    if (!f) continue;
-    const at = Math.max(ms(t.updatedAt), ms(f.loser.updatedAt), ms(f.keeper.updatedAt)) + 1;
-    tasks.set(t.id, { ...t, projectId: f.keeper.id, updatedAt: iso(at) });
-  }
-}
-
-/** Step 4: a live task whose project is deleted or missing moves to the live namesake, else Inbox. */
-function rehomeOrphans(projects: Map<string, Project>, tasks: Map<string, Task>): void {
-  // After the fold, live names are unique (the Inbox aside).
-  const live = new Map<string, string>();
-  for (const p of projects.values()) {
-    if (p.deletedAt === null && p.id !== INBOX_ID) live.set(nameKey(p), p.id);
-  }
-  for (const t of tasks.values()) {
-    if (t.deletedAt !== null) continue;
-    const p = projects.get(t.projectId);
-    if (p?.deletedAt === null) continue;
-    const to = (p && live.get(nameKey(p))) ?? INBOX_ID;
-    const at = Math.max(ms(t.updatedAt), p ? ms(p.updatedAt) : -Infinity) + 1;
-    tasks.set(t.id, { ...t, projectId: to, updatedAt: iso(at) });
-  }
-}
-
 /**
- * The sync merge (spec 8.2 steps 1-4). Pure and clock-free: every timestamp it
- * writes comes from the records involved, so devices holding the same records
- * produce the same document, in either argument order.
+ * The sync merge (spec 8.6): per record last write wins, then the purge rule. It
+ * writes no timestamp and creates no record, so it is commutative, associative
+ * and idempotent: devices holding the same records converge on the same document.
  */
 export function mergeSync(local: BoardDoc, remote: BoardDoc): BoardDoc {
   const projects = lastWriteWins(local.projects, remote.projects);
   const tasks = lastWriteWins(local.tasks, remote.tasks);
   const purged = applyPurges(local.purged, remote.purged, [tasks, projects]);
-  repairInbox(projects, [local, remote]);
-  fold(projects, tasks);
-  rehomeOrphans(projects, tasks);
   // Copies: the result shares no object with either input.
   return {
     schemaVersion: SCHEMA_VERSION,
