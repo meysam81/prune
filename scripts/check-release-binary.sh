@@ -48,7 +48,7 @@ trap cleanup EXIT
 # Reserve a free loopback port, release it and hand it to the server.
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])' 2>/dev/null) \
   || port=$((20000 + RANDOM % 20000))
-PRUNE_LISTEN="127.0.0.1:$port" "$asset" server >"$tmp/server.log" 2>&1 &
+env -i PATH="$PATH" PRUNE_LISTEN="127.0.0.1:$port" PRUNE_DB_PATH="$tmp/prune.db" "$asset" server >"$tmp/server.log" 2>&1 &
 pid=$!
 
 body=
@@ -64,5 +64,11 @@ rver=$(jq -r .version <<<"$body")
 rdig=$(jq -r .digest <<<"$body")
 [ "$rver" = "$ver" ] || fail "/readyz version '$rver' != '$ver'"
 [ "$rdig" = "$want" ] || fail "/readyz digest '$rdig' != checksums.txt '$want'"
+
+# The release binary is API-only: no site, `/` is the JSON 404.
+root=$(curl -sS --max-time 2 -o "$tmp/root.body" -w '%{http_code}' "http://127.0.0.1:$port/") \
+  || fail "GET / did not answer"
+[ "$root" = 404 ] && grep -q '"code":"not_found"' "$tmp/root.body" \
+  || fail "GET / answered $root, want the JSON 404 (the release binary has no site)"
 
 echo "check-release-binary: ok $name version=$ver digest=$want"

@@ -39,6 +39,17 @@ jobs:
     permissions:
       contents: read
     steps:
+      # A manual run from another branch could build that branch's workflow
+      # code against a release tag: run it from main.
+      - name: A manual run starts from main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::run this workflow from main"
+            exit 1
+          fi
       # A manual run deploys only a published release (checked before
       # checkout) whose tag is on main (checked after it).
       - name: The tag is a release version

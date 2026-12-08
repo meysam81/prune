@@ -113,29 +113,42 @@ jobs:
           scripts/stage-release-assets.sh .goreleaser-dist "$RUNNER_TEMP/release-check"
           scripts/check-release-binary.sh "$RUNNER_TEMP/release-check"
 
-  # The image builds here only when its inputs change; the release pushes it.
+  # Both images build and run their smoke script on every pull request: the
+  # default Dockerfile is the fullstack image, Dockerfile.api the API alone.
   build-image:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - file: Dockerfile
+            mode: full
+          - file: Dockerfile.api
+            mode: api
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Build the image when its inputs change
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: The Dockerfile's bun version equals .bun-version
+        if: matrix.mode == 'full'
         run: |
-          changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          if grep -qxE 'Dockerfile|\.dockerignore|go\.mod' <<<"$changed"; then
-            docker build --tag prune:ci .
-          else
-            echo "no image change"
-          fi
+          want=$(tr -d '[:space:]' < .bun-version)
+          got=$(sed -n 's/^ARG BUN_VERSION=\([^@]*\)@.*/\1/p' Dockerfile)
+          [ "$got" = "$want" ] || { echo "::error::Dockerfile has bun '$got', .bun-version says '$want'"; exit 1; }
+      - name: Build the image
+        env:
+          FILE: ${{ matrix.file }}
+          MODE: ${{ matrix.mode }}
+        run: docker build -f "$FILE" -t "prune:ci-$MODE" .
+      - name: Smoke test the image
+        env:
+          MODE: ${{ matrix.mode }}
+        run: scripts/smoke-image.sh "prune:ci-$MODE" "$MODE"
 
   # The job that installs and runs the dependency tree holds a read-only token
   # and no secret.
@@ -261,7 +274,7 @@ jobs:
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
 
-  # The API image from the release tag, signed keyless, with its SBOM and
+  # The default (fullstack) image from the release tag, signed keyless, with its SBOM and
   # provenance in the pushed index. Tagged only vX.Y.Z (the release) and the
   # commit sha (traceability). Platforms: the action's default, linux/amd64
   # and linux/arm64.
@@ -304,6 +317,39 @@ jobs:
             type=raw,value=${{ needs.release-please.outputs.tag_name }}
             type=raw,value=${{ needs.release-please.outputs.sha }}
 
+  # The API-only image from the same tag, signed by its own digest the same
+  # way. Its tags carry the -api suffix; the first is the version label.
+  build-image-prod-api:
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && github.repository == 'meysam81/prune' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      DOCKER_BUILD_SUMMARY: "false"
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+    steps:
+      - name: Build, sign and push the API-only image
+        uses: meysam81/build-docker@6d4a370d0cf22b35eb467698607b351532b2b163 # v1.7.4
+        with:
+          ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
+          dockerfile: Dockerfile.api
+          build-args: |
+            VERSION=${{ needs.release-please.outputs.version }}
+          cache-from: ""
+          cache-to: ""
+          cosign: true
+          sbom: "true"
+          provenance: mode=max
+          persist-credentials: "false"
+          image-name: ghcr.io/${{ github.repository }}
+          metadata-tags: |
+            type=raw,value=${{ needs.release-please.outputs.tag_name }}-api
+            type=raw,value=${{ needs.release-please.outputs.sha }}-api
+
   # The site deploys once the API serves the release it was built against.
   # Without PUBLIC_API_URL there is no API to wait for, and this job is skipped.
   wait-api:
@@ -330,8 +376,8 @@ jobs:
   # also uses to redeploy an earlier release. A skipped wait-api (no
   # PUBLIC_API_URL) must not skip the deploy; a failed one does.
   deploy-web:
-    needs: [release-please, wait-api]
-    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && (needs.wait-api.result == 'success' || needs.wait-api.result == 'skipped') }}
+    needs: [release-please, wait-api, build-image-prod, build-image-prod-api]
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && needs.build-image-prod.result == 'success' && needs.build-image-prod-api.result == 'success' && (needs.wait-api.result == 'success' || needs.wait-api.result == 'skipped') }}
     permissions:
       contents: read
       pages: write

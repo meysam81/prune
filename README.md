@@ -97,3 +97,5 @@ cosign verify ghcr.io/meysam81/prune:v<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity https://github.com/meysam81/prune/.github/workflows/ci.yml@refs/heads/main
 ```
+
+The API-only image is signed the same way, under its own tag: `cosign verify ghcr.io/meysam81/prune:v<version>-api` with the same issuer and identity.
