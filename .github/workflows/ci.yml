@@ -280,8 +280,8 @@ jobs:
       tag: ${{ needs.release-please.outputs.tag_name }}
 
   # The default (fullstack) image from the release tag, signed keyless, with its SBOM and
-  # provenance in the pushed index. Tagged only vX.Y.Z (the release) and the
-  # commit sha (traceability). Platforms: the action's default, linux/amd64
+  # provenance in the pushed index. Tagged vX.Y.Z (the release), the
+  # commit sha (traceability) and latest. Platforms: the action's default, linux/amd64
   # and linux/arm64.
   build-image-prod:
     needs: release-please
@@ -315,12 +315,14 @@ jobs:
           provenance: mode=max
           persist-credentials: "false"
           image-name: ghcr.io/${{ github.repository }}
-          # Exactly two tags. Left empty, docker/metadata-action falls back to
-          # its defaults and a push to main adds :main and a "main" version
-          # label. Raw tags add no :latest; the first one is the version label.
+          # Exactly these tags: the release, the commit sha and latest. Left
+          # empty, docker/metadata-action falls back to its defaults and a push
+          # to main adds :main and a "main" version label. The first tag is
+          # the version label; the digest is signed, whatever the tags.
           metadata-tags: |
             type=raw,value=${{ needs.release-please.outputs.tag_name }}
             type=raw,value=${{ needs.release-please.outputs.sha }}
+            type=raw,value=latest
 
   # The API-only image from the same tag, signed by its own digest the same
   # way. Its tags carry the -api suffix; the first is the version label.
@@ -354,6 +356,7 @@ jobs:
           metadata-tags: |
             type=raw,value=${{ needs.release-please.outputs.tag_name }}-api
             type=raw,value=${{ needs.release-please.outputs.sha }}-api
+            type=raw,value=latest-api
 
   # The site deploys once the API serves the release it was built against.
   # Without PUBLIC_API_URL there is no API to wait for, and this job is skipped.

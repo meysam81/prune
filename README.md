@@ -58,7 +58,9 @@ Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 m
 docker run -p 8080:8080 -v prune:/data ghcr.io/meysam81/prune
 ```
 
-The default image serves the site and the API on one origin, keeps its state in the `/data` volume (`PRUNE_DB_PATH=/data/prune.db`) and runs as user 65532. The `-api` tag (`ghcr.io/meysam81/prune:v<version>-api`) is the API alone: `/` answers a JSON 404. The release binaries are API-only too. `prune healthcheck` is the container probe; both images carry it as their `HEALTHCHECK`.
+That runs `:latest`, the newest release. To pin a release, use its tag: `ghcr.io/meysam81/prune:v<version>`.
+
+The default image serves the site and the API on one origin, keeps its state in the `/data` volume (`PRUNE_DB_PATH=/data/prune.db`) and runs as user 65532. The API-only image (`ghcr.io/meysam81/prune:latest-api`, or pinned `:v<version>-api`) is the API alone: `/` answers a JSON 404. The release binaries are API-only too. `prune healthcheck` is the container probe; both images carry it as their `HEALTHCHECK`.
 
 To build the default image behind your own domain, pass the origin the pages should name in their canonical, Open Graph and sitemap URLs (it affects nothing else):
 
