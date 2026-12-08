@@ -285,6 +285,12 @@ jobs:
           ref: refs/tags/${{ needs.release-please.outputs.tag_name }}
           build-args: |
             VERSION=${{ needs.release-please.outputs.version }}
+          # No cache in a job that signs: the action defaults to the Actions
+          # cache (type=gha), which any job on main can write. An explicit ""
+          # replaces that default, and build-push-action then passes no
+          # --cache-from or --cache-to.
+          cache-from: ""
+          cache-to: ""
           cosign: true
           # mode=max records the build args (no secrets here).
           sbom: "true"
