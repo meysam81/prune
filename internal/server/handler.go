@@ -42,11 +42,10 @@ type ReadyResponse struct {
 // headers, and /healthz and /metrics answer only direct loopback callers.
 func NewHandler(d Deps, mounts ...RouteFunc) http.Handler {
 	r := chimux.NewChi(
+		// No access log: HAProxy's is the record, and chimux's would carry the
+		// User-Agent and the peer address. The app logs errors and lifecycle
+		// only; anything chimux logs goes to the injected logger.
 		chimux.WithLogger(d.Log),
-		chimux.WithLoggingMiddleware(),
-		// Headers carry session cookies and the visitor's IP: keep them out
-		// of the logs.
-		chimux.WithDisableLogHeaders(),
 		chimux.WithMetrics(),
 		chimux.WithHealthz(),
 		// RealIP would copy a header the client controls into RemoteAddr:

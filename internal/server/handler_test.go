@@ -97,6 +97,8 @@ func TestUnknownAndWrongMethod(t *testing.T) {
 	}
 }
 
+// The app writes no access log (HAProxy's is the record), so ordinary
+// requests leave no cookie, credential, client IP or User-Agent in the logs.
 func TestLogsHoldNoSecrets(t *testing.T) {
 	var buf bytes.Buffer
 	log := zerolog.New(&buf)
@@ -106,18 +108,16 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 		req.Header.Set("Cookie", "__Host-prune_session=SECRET")
 		req.Header.Set("X-Forwarded-For", "198.51.100.7")
 		req.Header.Set("Authorization", "Bearer SECRET")
+		req.Header.Set("User-Agent", "UA-MARKER-7")
 		serve(h, req)
 	}
 	logs := buf.String()
-	// The access lines must exist, or the absences below prove nothing.
-	for _, line := range []string{`"path":"/api/v1/version"`, `"path":"/api/v1/nope"`} {
-		if !strings.Contains(logs, line) {
-			t.Fatalf("no access line %s in %q", line, logs)
-		}
-	}
-	for _, secret := range []string{"SECRET", "198.51.100.7"} {
+	for _, secret := range []string{"SECRET", "198.51.100.7", "UA-MARKER-7"} {
 		if strings.Contains(logs, secret) {
 			t.Fatalf("logs hold %q: %s", secret, logs)
 		}
+	}
+	if logs != "" {
+		t.Fatalf("requests wrote log lines: %s", logs)
 	}
 }
