@@ -16,6 +16,41 @@
     {
       "matchDepNames": ["@playwright/test"],
       "enabled": false
+    },
+    {
+      "description": "Group minor Go (backend) updates into non-major dependencies",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor"],
+      "groupName": "non-major dependencies",
+      "groupSlug": "non-major-deps"
+    },
+    {
+      "description": "Bump the go.mod go directive to each Go release (Renovate reads it as a minimum and skips it by default); Go releases skip the release-age wait so security point releases land promptly",
+      "matchManagers": ["gomod"],
+      "matchDepNames": ["go"],
+      "matchDepTypes": ["golang"],
+      "minimumReleaseAge": "0 days",
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Pin Docker images by digest: a tag can be re-pushed, a digest cannot",
+      "matchDatasources": ["docker"],
+      "pinDigests": true
+    },
+    {
+      "description": "Go toolchain: go.mod's go line and the golang build image move in one PR, at once and outside the weekly window. The image's GOTOOLCHAIN=local refuses a go.mod newer than itself, so a lone go.mod bump would break the image build; Go point releases carry the security fixes",
+      "matchPackageNames": ["go", "golang"],
+      "matchDatasources": ["golang-version", "docker"],
+      "groupName": "go toolchain",
+      "groupSlug": "go-toolchain",
+      "minimumReleaseAge": "0 days",
+      "prPriority": 10,
+      "schedule": ["at any time"]
+    },
+    {
+      "description": "go-auth is bumped by hand, together with the code that uses it",
+      "matchDepNames": ["github.com/meysam81/go-auth/v2"],
+      "enabled": false
     }
   ],
   "rebaseWhen": "conflicted",
