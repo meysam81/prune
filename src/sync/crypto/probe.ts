@@ -1,4 +1,4 @@
-// Run-time check that this browser can sync (spec 8.1): WebCrypto Ed25519 whose keys
+// Run-time check that this browser can sync: WebCrypto Ed25519 whose keys
 // survive a trip through IndexedDB. Never rejects; false means "Sync needs a newer browser".
 export interface ProbeDeps {
   generate?: () => Promise<CryptoKeyPair>;
@@ -6,6 +6,9 @@ export interface ProbeDeps {
 }
 
 const PROBE_DB = "prune-probe";
+
+/** A store that never answers (a hung open, a blocked profile) must not hang the dialog. */
+export const PROBE_TIMEOUT_MS = 5_000;
 
 function defaultGenerate(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as Promise<CryptoKeyPair>;
@@ -41,14 +44,24 @@ async function defaultRoundTrip(pair: CryptoKeyPair): Promise<CryptoKeyPair> {
   }
 }
 
+async function check(deps: ProbeDeps): Promise<boolean> {
+  const pair = await (deps.generate ?? defaultGenerate)();
+  const back = await (deps.roundTrip ?? defaultRoundTrip)(pair);
+  const message = new TextEncoder().encode("prune/v1/probe");
+  const sig = await crypto.subtle.sign("Ed25519", back.privateKey, message);
+  return crypto.subtle.verify("Ed25519", back.publicKey, sig, message);
+}
+
 export async function probeSync(deps: ProbeDeps = {}): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), PROBE_TIMEOUT_MS);
+  });
   try {
-    const pair = await (deps.generate ?? defaultGenerate)();
-    const back = await (deps.roundTrip ?? defaultRoundTrip)(pair);
-    const message = new TextEncoder().encode("prune/v1/probe");
-    const sig = await crypto.subtle.sign("Ed25519", back.privateKey, message);
-    return await crypto.subtle.verify("Ed25519", back.publicKey, sig, message);
+    return await Promise.race([check(deps), timeout]);
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }

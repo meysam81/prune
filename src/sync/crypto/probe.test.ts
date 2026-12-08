@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { probeSync } from "./probe";
+import { expect, test, vi } from "vitest";
+import { PROBE_TIMEOUT_MS, probeSync } from "./probe";
 
 const pair = () =>
   crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as Promise<CryptoKeyPair>;
@@ -33,4 +33,27 @@ test("false when the key pair that comes back cannot sign", async () => {
 test("false, without throwing, where IndexedDB is missing (the default round trip)", async () => {
   expect(typeof indexedDB).toBe("undefined");
   expect(await probeSync()).toBe(false);
+});
+
+test("false when the round-tripped keys do not verify each other's signature", async () => {
+  const [a, b] = await Promise.all([pair(), pair()]);
+  const roundTrip = async () => ({ privateKey: a.privateKey, publicKey: b.publicKey });
+  expect(await probeSync({ generate: pair, roundTrip })).toBe(false);
+});
+
+test("false after a few seconds when the store never answers", async () => {
+  vi.useFakeTimers();
+  try {
+    const roundTrip = () => new Promise<CryptoKeyPair>(() => undefined);
+    const result = probeSync({ generate: pair, roundTrip });
+    await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS - 1);
+    let settled = false;
+    void result.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await result).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
