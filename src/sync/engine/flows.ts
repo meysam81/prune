@@ -31,6 +31,8 @@ export interface FlowCtx {
   setStatus(s: SyncStatus): void;
   /** An explicit cycle (it runs even after a sticky pause). */
   syncNow(): Promise<void>;
+  /** After a flow that turned sync on or changed its board: arm the listener and poll, then one cycle. */
+  afterFlow(): Promise<void>;
   /** Marks this tab as running a flow, so cycles skip; waits for a cycle already running. */
   inFlow<T>(fn: () => Promise<T>, o?: { fromCycle?: boolean }): Promise<T>;
   /** After "another device replaced the kit", a 404 on the old board stays `replaced`. */
@@ -233,7 +235,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         const end = await runCreate(keys, snapshot, 1, job, () => dropNewBoard(keys));
         return settleOn(end);
       });
-      if (result.kind === "on") await ctx.syncNow();
+      if (result.kind === "on") await ctx.afterFlow();
       return result;
     });
   }
@@ -329,7 +331,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         if (done.kind === "replaced") deps.notify({ kind: "replaced" });
         return done.kind === "replaced" ? { kind: "replaced" } : done;
       });
-      if (result.kind === "replaced") await ctx.syncNow();
+      if (result.kind === "replaced") await ctx.afterFlow();
       return result;
     });
   }
@@ -449,7 +451,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         ctx.markReplaced(false);
         return { kind: "joined", merged: taken.changed };
       });
-      if (result.kind === "joined") await ctx.syncNow();
+      if (result.kind === "joined") await ctx.afterFlow();
       return result;
     });
   }
@@ -475,7 +477,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         else if (end.kind === "offline") ctx.setStatus({ kind: "paused", reason: "gone" });
         return end.kind === "on" ? ({ kind: "ok" } as const) : end;
       });
-      if (result.kind === "ok") await ctx.syncNow();
+      if (result.kind === "ok") await ctx.afterFlow();
       return result;
     });
   }

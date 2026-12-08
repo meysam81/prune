@@ -12,7 +12,7 @@ import { openRemote } from "./open";
 import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
 import { createEngine } from "./engine";
-import { attach, rig, type Rig } from "./rig";
+import { attach, bareRig, okJob, rig, type Rig } from "./rig";
 import { fakeTimers, newDevice, seedDevice, testSecret } from "./test-support";
 
 const kind = (r: Rig) => r.engine.status().kind;
@@ -528,6 +528,18 @@ describe("a sticky pause", () => {
     r.engine.onOnline();
     await new Promise((res) => setTimeout(res, 0));
     expect(r.seen).toEqual([]);
+  });
+});
+
+describe("a device that turns sync on without a page reload", () => {
+  test("edits after turn on are pushed: the change listener and the poll are armed by the flow", async () => {
+    const r = bareRig({ altcha: okJob });
+    expect(await r.engine.turnOn(await testSecret(0), okJob())).toEqual({ kind: "on" });
+    expect(r.timers.scheduled()).toContain(60_000);
+    r.dev.port.add("after turn on");
+    expect(r.timers.scheduled()).toContain(2_000);
+    r.timers.fireAll();
+    await vi.waitFor(() => expect(r.puts()).toBe(2)); // the create, then the edit
   });
 });
 

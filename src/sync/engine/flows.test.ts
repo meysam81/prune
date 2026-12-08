@@ -12,17 +12,12 @@ import { readMarker, writeMarker } from "../marker";
 import { memoryStore } from "../store/memory";
 import { createFakeServer, type FakeServer } from "./fake-api";
 import { openRemote } from "./open";
-import { attachBare, bareRig, rig, type BareRig, type Rig } from "./rig";
+import { attachBare, bareRig, okJob, rig, type BareRig, type Rig } from "./rig";
 import { createBoardTransport } from "./transport";
 import { newDevice, seedDevice, testSecret, type Device } from "./test-support";
 import type { CreateRefusal } from "./types";
 
 let jobs = 0;
-const okJob = (): AltchaJob => ({
-  result: async () => `payload-${++jobs}`,
-  renew: async () => `renewed-${++jobs}`,
-  cancel() {},
-});
 const failingJob = (err: unknown): AltchaJob => ({
   result: () => Promise.reject(err),
   renew: () => Promise.reject(err),

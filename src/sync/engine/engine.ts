@@ -318,10 +318,21 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     } else void start();
   }
 
-  async function start(): Promise<void> {
+  /** Arms the change listener and the poll; safe to call again. */
+  function arm(): void {
     started = true;
     unwatch ??= port.onChange(scheduleDebounced);
+  }
+
+  async function start(): Promise<void> {
+    arm();
     await syncNow();
+  }
+
+  /** A flow that turned sync on or moved it to another board: arm, then one cycle. */
+  function afterFlow(): Promise<void> {
+    arm();
+    return syncNow();
   }
 
   async function inFlow<T>(fn: () => Promise<T>, o: { fromCycle?: boolean } = {}): Promise<T> {
@@ -340,6 +351,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     status: () => status,
     setStatus,
     syncNow,
+    afterFlow,
     inFlow,
     markReplaced: (on) => void (replaced = on),
     haltTimers() {

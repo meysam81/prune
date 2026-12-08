@@ -103,3 +103,11 @@ export function attach(dev: Device, server: FakeServer, keys: BoardKeys, o: RigO
 export function bareRig(o: RigOptions = {}): BareRig {
   return attachBare(o.dev ?? newDevice(), o.server ?? createFakeServer(), o);
 }
+
+let jobs = 0;
+/** An ALTCHA job whose proofs are always fresh strings, as the fake server wants. */
+export const okJob = (): AltchaJob => ({
+  result: async () => `payload-${++jobs}`,
+  renew: async () => `renewed-${++jobs}`,
+  cancel() {},
+});
