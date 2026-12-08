@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,7 +63,11 @@ func get(t *testing.T, url string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +87,9 @@ func TestServerServes(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- runServer(ctx, "1.2.3", ln) }()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { done <- runServer(ctx, "1.2.3", ln) })
 	base := "http://" + ln.Addr().String()
 
 	var v server.VersionResponse

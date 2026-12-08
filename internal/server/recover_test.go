@@ -70,7 +70,9 @@ func TestPanicAfterHeadersClosesQuietly(t *testing.T) {
 	var buf syncBuf
 	h := loggedHandler(&buf, func(api chi.Router) {
 		api.Get("/half", func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = io.WriteString(w, "partial")
+			if _, err := io.WriteString(w, "partial"); err != nil {
+				t.Error(err)
+			}
 			panic("secret-token-abc")
 		})
 	})

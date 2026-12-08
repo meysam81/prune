@@ -82,19 +82,21 @@ func concrete(method string) string {
 	return method
 }
 
-func webStub() http.Handler {
+func webStub(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-		_, _ = w.Write([]byte("site"))
+		if _, err := w.Write([]byte("site")); err != nil {
+			t.Error(err)
+		}
 	})
 }
 
 func TestRouterWithWebAddsOnlyThePublicRoutes(t *testing.T) {
-	walkRoutes(t, Deps{Log: logger.NopPtr(), Version: testVersion, Digest: testDigest, Web: webStub()})
+	walkRoutes(t, Deps{Log: logger.NopPtr(), Version: testVersion, Digest: testDigest, Web: webStub(t)})
 }
 
 func TestWebRouting(t *testing.T) {
-	h := NewHandler(Deps{Log: logger.NopPtr(), Version: testVersion, Digest: testDigest, Web: webStub()})
+	h := NewHandler(Deps{Log: logger.NopPtr(), Version: testVersion, Digest: testDigest, Web: webStub(t)})
 	rec := serve(h, remoteRequest(http.MethodGet, "/", remoteAddr))
 	if rec.Code != 200 || rec.Body.String() != "site" || rec.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
 		t.Fatalf("/ = %d %q csp %q", rec.Code, rec.Body, rec.Header().Get("Content-Security-Policy"))

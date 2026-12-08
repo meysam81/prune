@@ -47,6 +47,8 @@ func listen(t *testing.T) net.Listener {
 }
 
 func TestServeGracefulShutdown(t *testing.T) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	ln := listen(t)
 	addr := ln.Addr().String()
 	started, release := make(chan struct{}), make(chan struct{})
@@ -58,19 +60,19 @@ func TestServeGracefulShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, h, logger.NopPtr()) }()
+	wg.Go(func() { done <- Serve(ctx, ln, h, logger.NopPtr()) })
 
 	status := make(chan int, 1)
-	go func() {
+	wg.Go(func() {
 		resp, err := http.Get("http://" + addr + "/")
 		if err != nil {
 			t.Error(err)
 			status <- 0
 			return
 		}
-		_ = resp.Body.Close()
+		closeOrFail(t, resp.Body)
 		status <- resp.StatusCode
-	}()
+	})
 	<-started
 	cancel()
 
@@ -87,7 +89,7 @@ func TestServeGracefulShutdown(t *testing.T) {
 		t.Fatalf("Serve = %v, want nil", err)
 	}
 	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		_ = c.Close()
+		closeOrFail(t, c)
 		t.Fatal("listener still accepts after Serve returned")
 	}
 }
@@ -138,6 +140,8 @@ func (pipeAddr) String() string  { return "pipe" }
 // handler's request context ends only then.
 func TestServeBoundedShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var wg sync.WaitGroup
+		defer wg.Wait()
 		ln := newPipeListener()
 		started := make(chan struct{})
 		ctxEnded := make(chan struct{})
@@ -150,10 +154,14 @@ func TestServeBoundedShutdown(t *testing.T) {
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- Serve(ctx, ln, h, logger.NopPtr()) }()
+		wg.Go(func() { done <- Serve(ctx, ln, h, logger.NopPtr()) })
 
 		client := ln.dial()
-		go func() { _, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")) }()
+		wg.Go(func() {
+			if _, err := client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+				t.Error(err)
+			}
+		})
 		<-started
 		start := time.Now()
 		cancel()
@@ -174,13 +182,13 @@ func TestServeBoundedShutdown(t *testing.T) {
 		}
 		<-ctxEnded
 		close(stuck)
-		_ = client.Close()
+		closeOrFail(t, client)
 	})
 }
 
 func TestServeReturnsListenerError(t *testing.T) {
 	ln := listen(t)
-	_ = ln.Close()
+	closeOrFail(t, ln)
 	if err := Serve(context.Background(), ln, http.NotFoundHandler(), logger.NopPtr()); err == nil {
 		t.Fatal("Serve on a closed listener returned nil")
 	}
@@ -189,6 +197,8 @@ func TestServeReturnsListenerError(t *testing.T) {
 // The server Serve builds sends the standard library's server errors (here a
 // handler panic) to the injected logger at warn level, not to stderr.
 func TestServeErrorLogUsesInjectedLogger(t *testing.T) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	var mu sync.Mutex
 	var buf bytes.Buffer
 	log := zerolog.New(lockedWriter{&mu, &buf})
@@ -197,11 +207,17 @@ func TestServeErrorLogUsesInjectedLogger(t *testing.T) {
 	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("marker-42") })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, h, &log) }()
+	wg.Go(func() { done <- Serve(ctx, ln, h, &log) })
 
 	client := ln.dial()
-	go func() { _, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")) }()
-	_, _ = io.Copy(io.Discard, client) // the server closes the connection after the panic
+	wg.Go(func() {
+		if _, err := client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := io.Copy(io.Discard, client); err != nil { // the server closes the connection after the panic
+		t.Error(err)
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("Serve = %v, want nil", err)
@@ -227,11 +243,13 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 }
 
 func TestServeLogsShutdown(t *testing.T) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	var buf syncBuf
 	log := zerolog.New(&buf)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, listen(t), http.NotFoundHandler(), &log) }()
+	wg.Go(func() { done <- Serve(ctx, listen(t), http.NotFoundHandler(), &log) })
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -240,5 +258,12 @@ func TestServeLogsShutdown(t *testing.T) {
 	i, j := strings.Index(out, "shutting down"), strings.Index(out, "stopped")
 	if i < 0 || j < i {
 		t.Fatalf("log = %q, want shutting down then stopped", out)
+	}
+}
+
+func closeOrFail(t *testing.T, c io.Closer) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close: %v", err)
 	}
 }
