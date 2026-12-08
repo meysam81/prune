@@ -17,12 +17,13 @@ just release-check  # snapshot-build the release binaries and check the host's o
 
 ## Environment
 
-| Variable          | Used by        | Meaning                                                                                                                                                                                   |
-| ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL`        | build          | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`. |
-| `PRUNE_LISTEN`    | `prune server` | Address to listen on, `host:port` with an explicit host. Default `127.0.0.1:8080`.                                                                                                        |
-| `PRUNE_LOG_LEVEL` | `prune server` | Log level: `debug`, `info`, `warn`, `error` or `critical`. Default `info`. Any other value stops start-up.                                                                                |
-| `NO_COLOR`        | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                             |
+| Variable          | Used by        | Meaning                                                                                                                                                                                                                                                                                                                   |
+| ----------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SITE_URL`        | build          | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`.                                                                                                                                 |
+| `PUBLIC_API_URL`  | build          | The sync API's origin, read at build time by the site: an `https` origin (the API on another origin), the literal `same-origin` (the site and the API share an origin, which the default Docker image builds with), or unset (sync stays hidden). A value in a `.env` file is ignored; only the build environment counts. |
+| `PRUNE_LISTEN`    | `prune server` | Address to listen on, `host:port` with an explicit host. Default `127.0.0.1:8080`.                                                                                                                                                                                                                                        |
+| `PRUNE_LOG_LEVEL` | `prune server` | Log level: `debug`, `info`, `warn`, `error` or `critical`. Default `info`. Any other value stops start-up.                                                                                                                                                                                                                |
+| `NO_COLOR`        | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                                                                                                                                                             |
 
 ### Commands
 
@@ -48,7 +49,7 @@ The site deploys to GitHub Pages from a release tag, and only once the owner has
 
 The deploy comes from Actions, so a `CNAME` file in the repository has no effect: the domain is set in Settings → Pages.
 
-The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`. The site reads `PUBLIC_API_URL` only once the sync client is in the tree; until then it has no effect on the site.
+The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`. The build reads `PUBLIC_API_URL` and sets the page's `connect-src` from it, but the sync UI arrives in a later release.
 
 Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 minutes for the API to report that release's version at `/api/v1/version`. If it never does, that release's site is not deployed.
 
