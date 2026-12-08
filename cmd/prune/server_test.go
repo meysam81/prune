@@ -159,3 +159,30 @@ func TestServerRefusesWithoutDigest(t *testing.T) {
 		})
 	}
 }
+
+// A failed listen never echoes the PRUNE_LISTEN value, whether the OS error
+// embeds the address or the resolver embeds the host name.
+func TestListenErrorsNeverEchoTheValue(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := busy.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, listen := range []string{busy.Addr().String(), "s3cr3t-host-xyz.invalid:8080"} {
+		t.Setenv("PRUNE_LISTEN", listen)
+		t.Setenv("PRUNE_LOG_LEVEL", "critical")
+		err := runServer(t.Context(), "1.2.3", nil)
+		if err == nil || !strings.Contains(err.Error(), "PRUNE_LISTEN") {
+			t.Fatalf("%s: err = %v", listen, err)
+		}
+		for _, leak := range []string{"127.0.0.1", "s3cr3t", ".invalid", "8080"} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("error %q echoes %q", err, leak)
+			}
+		}
+	}
+}

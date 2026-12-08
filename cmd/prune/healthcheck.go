@@ -20,7 +20,10 @@ func healthcheckCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "healthcheck",
 		Usage: "Exit 0 when the local server answers /readyz with 200 (the container probe)",
-		Action: func(ctx context.Context, _ *cli.Command) error {
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			if err := noArgs(cmd); err != nil {
+				return err
+			}
 			cfg, err := config.Load()
 			if err != nil {
 				return err

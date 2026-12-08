@@ -148,3 +148,15 @@ func TestConfigErrorsAreLoggedOnceAndReported(t *testing.T) {
 		t.Fatalf("the value was echoed:\n%s", out)
 	}
 }
+
+func TestStrayArgumentsAreErrors(t *testing.T) {
+	for _, cmd := range []string{"server", "version", "healthcheck"} {
+		out, _, served, err := run(t, cmd, "extra")
+		if err == nil || !strings.Contains(err.Error(), `unexpected argument "extra"`) {
+			t.Fatalf("%s extra: err = %v", cmd, err)
+		}
+		if served != 0 || out != "" {
+			t.Fatalf("%s extra ran: served %d, out %q", cmd, served, out)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"syscall"
 
 	"github.com/meysam81/prune/internal/buildinfo"
 	"github.com/meysam81/prune/internal/config"
@@ -55,11 +56,22 @@ func runServer(ctx context.Context, version string, ln net.Listener) error {
 	if ln == nil {
 		var lc net.ListenConfig
 		if ln, err = lc.Listen(ctx, "tcp", cfg.Listen); err != nil {
-			return fmt.Errorf("listen on %s: %w", cfg.Listen, err)
+			return listenError(err)
 		}
 	}
 	log.Info().Str("addr", ln.Addr().String()).Str("version", version).Msg("serving")
 
 	h := server.NewHandler(server.Deps{Log: log, Version: version, Digest: digest, Web: web.Handler()})
 	return server.Serve(ctx, ln, h, log)
+}
+
+// listenError words a failed listen without the PRUNE_LISTEN value, which the
+// OS and resolver errors embed. Only the errno text (address in use,
+// permission denied) is kept.
+func listenError(err error) error {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return fmt.Errorf("cannot listen on PRUNE_LISTEN: %s", errno.Error())
+	}
+	return errors.New("cannot listen on PRUNE_LISTEN")
 }

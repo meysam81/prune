@@ -16,7 +16,9 @@ const commandNames = "server version healthcheck"
 func newApp(version string, serve func(ctx context.Context) error) *cli.Command {
 	// The bare version, one line, for `prune version` and `prune --version`.
 	cli.VersionPrinter = func(cmd *cli.Command) {
-		_, _ = fmt.Fprintln(cmd.Root().Writer, cmd.Root().Version)
+		if _, err := fmt.Fprintln(cmd.Root().Writer, cmd.Root().Version); err != nil {
+			stderrLogger().Error().Msg("write the version failed")
+		}
 	}
 	return &cli.Command{
 		Name:    "prune",
@@ -26,7 +28,10 @@ func newApp(version string, serve func(ctx context.Context) error) *cli.Command 
 			{
 				Name:  "server",
 				Usage: "Run the HTTP server (configured through PRUNE_* environment variables)",
-				Action: func(ctx context.Context, _ *cli.Command) error {
+				Action: func(ctx context.Context, cmd *cli.Command) error {
+					if err := noArgs(cmd); err != nil {
+						return err
+					}
 					return serve(ctx)
 				},
 			},
@@ -34,6 +39,9 @@ func newApp(version string, serve func(ctx context.Context) error) *cli.Command 
 				Name:  "version",
 				Usage: "Print the version",
 				Action: func(_ context.Context, cmd *cli.Command) error {
+					if err := noArgs(cmd); err != nil {
+						return err
+					}
 					_, err := fmt.Fprintln(cmd.Root().Writer, version)
 					return err
 				},
@@ -55,6 +63,15 @@ func newApp(version string, serve func(ctx context.Context) error) *cli.Command 
 			return unknownCommand(cmd.Args().First())
 		},
 	}
+}
+
+// noArgs refuses a stray positional argument: a command takes none, and a
+// typo must not run it quietly.
+func noArgs(cmd *cli.Command) error {
+	if cmd.Args().Len() > 0 {
+		return fmt.Errorf("unexpected argument %q for %s", cmd.Args().First(), cmd.Name)
+	}
+	return nil
 }
 
 func unknownCommand(name string) error {
