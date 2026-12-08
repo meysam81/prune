@@ -3,6 +3,7 @@
 package boardtest
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
@@ -36,7 +37,7 @@ func DeriveKeys(secret []byte) Keys {
 	copy(k.ID[:], mustKey(secret, salt[:], "prune/v1/rk/lookup", 16))
 	copy(k.Seed[:], mustKey(secret, salt[:], "prune/v1/rk/sign", 32))
 	copy(k.DEK[:], mustKey(secret, salt[:], "prune/v1/dek", 32))
-	k.Pub = ed25519.NewKeyFromSeed(k.Seed[:]).Public().(ed25519.PublicKey)
+	k.Pub = bytes.Clone(ed25519.NewKeyFromSeed(k.Seed[:])[32:])
 	return k
 }
 

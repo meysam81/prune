@@ -49,7 +49,7 @@ func ParseID(s string) (ID, bool) {
 		acc = acc<<5 | uint(v)
 		bits += 5
 		if bits >= 8 && n < 16 {
-			id[n] = byte(acc >> uint(bits-8))
+			id[n] = byte((acc >> uint(bits-8)) & 0xff)
 			n++
 			bits -= 8
 		}

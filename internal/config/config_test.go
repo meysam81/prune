@@ -103,7 +103,8 @@ func validated(t *testing.T, kv map[string]string) (*Config, []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c, c.Validate()
+	errs := c.Validate()
+	return c, errs
 }
 
 func TestValidateDBPath(t *testing.T) {

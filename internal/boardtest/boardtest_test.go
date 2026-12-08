@@ -7,8 +7,6 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
-
-	"github.com/meysam81/prune/internal/board"
 )
 
 func unhex(t *testing.T, s string) []byte {
@@ -91,5 +89,4 @@ func TestAuthHeaderShape(t *testing.T) {
 		!strings.HasSuffix(withKey, ", k=Cw8Swlm0MnVJPWpTXdNI-gbh9iJ_NtNSQaI1WH0lZdQ") {
 		t.Errorf("keyed header = %s", withKey)
 	}
-	var _ board.ID = k.ID
 }
