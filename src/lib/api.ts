@@ -66,7 +66,7 @@ export type RequestFn = <T>(
   init?: RequestInit,
 ) => Promise<ApiResult<T>>;
 
-// These sizes and times are this client's choices, not spec values. A board envelope is at
+// These sizes and times are this client's own limits; the server does not dictate them. A board envelope is at
 // most 524,304 bytes (about 699 KB as base64) and a 409 carries one inside JSON.
 const DEFAULT_MAX_BYTES = 64 * 1024;
 export const BOARD_MAX_RESPONSE = 1024 * 1024;
