@@ -5,7 +5,7 @@
 import { AltchaError, altchaErrorFrom, type AltchaChallenge } from "./solve";
 
 export interface AltchaJob {
-  /** Rejects `AltchaError`; `reason` tells the dialog what to say. */
+  /** Rejects `AltchaError`; `reason` tells the dialog what to say. `fetch` carries the original error as `cause`. */
   result(): Promise<string>;
   /**
    * After the server answered `400 altcha`: fetch, solve and resolve a new payload, with
@@ -78,8 +78,9 @@ export function startAltcha(
     let challenge: AltchaChallenge;
     try {
       challenge = await fetchChallenge();
-    } catch {
-      throw new AltchaError(abort.signal.aborted ? "cancelled" : "worker");
+    } catch (cause) {
+      if (abort.signal.aborted) throw new AltchaError("cancelled");
+      throw new AltchaError("fetch", { cause });
     }
     if (abort.signal.aborted) throw new AltchaError("cancelled");
     const worker = makeWorker();

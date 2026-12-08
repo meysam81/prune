@@ -16,7 +16,7 @@ export interface AltchaChallenge {
 }
 
 // Caps against a hostile or misconfigured challenge. The server defaults are cost 5,000 and
-// prefix "00"; it accepts cost 0 or 1000 to 50,000 (index section 4).
+// prefix "00"; it accepts cost 0 or 1000 to 50,000 (the server refuses anything else).
 /** PBKDF2 iterations per derivation: at most the server's ceiling. */
 export const MAX_COST = 50_000;
 /** The server's key length, exactly. */
@@ -30,19 +30,28 @@ export const DEADLINE_MS = 60_000;
 /** About 5 times the p95 of the 256-try mean for a two-hex-character prefix. */
 export const MAX_COUNTER = 4_096;
 
-export type AltchaFailure = "unsupported" | "deadline" | "exhausted" | "worker" | "cancelled";
+export type AltchaFailure =
+  "unsupported" | "deadline" | "exhausted" | "worker" | "cancelled" | "fetch";
 
-/** Why a solve failed; the dialog says the spec 8.1 sentence for `deadline`. */
+/** Why a solve failed; the dialog has its own sentence for `deadline`. */
 export class AltchaError extends Error {
   reason: AltchaFailure;
-  constructor(reason: AltchaFailure) {
-    super(reason);
+  /** For `fetch`: the original error (an ApiError with its code and `retryAfter`). */
+  constructor(reason: AltchaFailure, options?: { cause?: unknown }) {
+    super(reason, options);
     this.name = "AltchaError";
     this.reason = reason;
   }
 }
 
-const REASONS: readonly string[] = ["unsupported", "deadline", "exhausted", "worker", "cancelled"];
+const REASONS: readonly string[] = [
+  "unsupported",
+  "deadline",
+  "exhausted",
+  "worker",
+  "cancelled",
+  "fetch",
+];
 
 /** Rebuilds an AltchaError from a reason that crossed a worker boundary. */
 export function altchaErrorFrom(reason: unknown): AltchaError {

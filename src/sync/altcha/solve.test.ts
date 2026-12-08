@@ -179,6 +179,17 @@ describe("startAltcha", () => {
     },
   );
 
+  it("a failed challenge fetch is reason fetch and keeps the original error as cause", async () => {
+    const original = Object.assign(new Error("API rate_limited (429)"), { retryAfter: 30 });
+    const makeWorker = vi.fn(() => null);
+    const job = startAltcha(() => Promise.reject(original), { makeWorker });
+    const err = await job.result().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AltchaError);
+    expect((err as AltchaError).reason).toBe("fetch");
+    expect((err as AltchaError).cause).toBe(original);
+    expect(makeWorker).not.toHaveBeenCalled();
+  });
+
   it("a worker that reports the deadline rejects with reason deadline after one worker", async () => {
     const fake = fakeWorker();
     reply(fake, { type: "error", message: "deadline" });
