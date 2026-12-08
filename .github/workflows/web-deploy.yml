@@ -1,0 +1,107 @@
+# Builds the site from a release tag and publishes it with GitHub Pages.
+#
+# ci.yml calls it once release-please has created a release (and, when the
+# repository variable PUBLIC_API_URL is set, once the API reports that
+# release). Run it by hand to redeploy an earlier release: Actions, web-deploy,
+# Run workflow, the previous tag. A manual run never waits for the API: an
+# older site talks to a newer API, which keeps /api/v1 backward compatible.
+#
+# Only where the repository variable PAGES_DEPLOY is "true", so a fork stays
+# green without Pages.
+name: web-deploy
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to deploy, e.g. v0.3.1
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy, e.g. v0.3.1
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  # The job that installs and runs the dependency tree holds a read-only token
+  # and no secret. !cancelled(): when ci.yml calls this file, a skip in the
+  # caller's needs chain (the PR-only jobs, a skipped wait-api) must not skip
+  # the deploy.
+  build-web-prod:
+    if: ${{ !cancelled() && vars.PAGES_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # A manual run deploys only a published release, checked before checkout.
+      - name: The tag is a release version
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the tag must look like v1.2.3"
+            exit 1
+          fi
+      - name: The tag is a published release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) \
+            || { echo "::error::$TAG is not a release"; exit 1; }
+          [ "$draft" = "false" ] || { echo "::error::$TAG is a draft release"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - name: SITE_URL and PUBLIC_API_URL are https origins
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          SYNC: ${{ vars.SYNC }}
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+        run: |
+          case "$SITE_URL" in https://*) ;; *) echo "::error::SITE_URL must be an https:// origin to deploy"; exit 1 ;; esac
+          if [ "$SYNC" = "true" ]; then
+            case "$PUBLIC_API_URL" in https://*) ;; *) echo "::error::PUBLIC_API_URL must be an https:// origin when SYNC is true"; exit 1 ;; esac
+          fi
+      - run: bun run build
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist/
+
+  # Publishes the build: no secret, no checkout, no install.
+  deploy-web:
+    needs: build-web-prod
+    if: ${{ !cancelled() && needs.build-web-prod.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: deploy-web
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

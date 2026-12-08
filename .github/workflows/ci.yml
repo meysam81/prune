@@ -3,6 +3,8 @@ name: ci
 on:
   pull_request:
     branches: [main]
+    # edited: fixing the PR title re-runs the title check
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   schedule:
@@ -40,6 +42,102 @@ jobs:
         with:
           advanced-security: "false"
 
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ./go.mod
+      - name: Check formatting
+        run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+      - name: Check go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.15.0
+          args: ./cmd/... ./internal/...
+      - name: go vet
+        run: go vet ./cmd/... ./internal/...
+      - name: Test
+        run: go test -race -count=1 ./cmd/... ./internal/...
+      - name: govulncheck
+        env:
+          # renovate: go=golang.org/x/vuln
+          GOVULNCHECK_VERSION: v1.9.0
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" ./cmd/... ./internal/...
+
+  # The release config, built as a snapshot (no publish, no signing) and
+  # checked the way a release is, so a broken .goreleaser.yaml or binary fails
+  # here instead of on the release.
+  goreleaser-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ./go.mod
+          # The same build as the release, so the same rule: no cache.
+          cache: false
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          syft-version: v1.57.2
+      - name: Install goreleaser
+        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+        with:
+          version: "v2.20.3"
+          install-only: true
+      # The runner image has no just; Ubuntu's own package runs the recipe.
+      - name: Install just
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends just
+      - name: Snapshot build and release check
+        run: just release-check
+
+  # The image builds here only when its inputs change; the release pushes it.
+  build-image:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the image when its inputs change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA" HEAD)
+          if grep -qxE 'Dockerfile|\.dockerignore|go\.mod' <<<"$changed"; then
+            docker build --tag prune:ci .
+          else
+            echo "no image change"
+          fi
+
   # The job that installs and runs the dependency tree holds a read-only token
   # and no secret.
   web:
@@ -63,46 +161,44 @@ jobs:
       - run: bun run lint
       - run: bun run check:tokens
       - run: bun run test
-      - name: SITE_URL is an https origin
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PAGES_DEPLOY == 'true'
-        env:
-          SITE_URL: ${{ vars.SITE_URL }}
-        run: |
-          case "$SITE_URL" in https://*) ;; *) echo "::error::SITE_URL must be an https:// origin to deploy"; exit 1 ;; esac
       - run: bun run build
         env:
           SITE_URL: ${{ vars.SITE_URL || 'http://localhost:4321' }}
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PAGES_DEPLOY == 'true'
-        with:
-          path: dist/
 
-  # Publishes the site with GitHub Pages: no secret, no checkout, no install.
-  # Only a push to main reaches it, and only where the repository variable
-  # PAGES_DEPLOY is "true", so a fork's run stays green without Pages.
-  deploy-web:
-    needs: [ci-gate, web]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PAGES_DEPLOY == 'true'
+  pr-title:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    concurrency:
-      group: deploy-web
-      cancel-in-progress: false
+    timeout-minutes: 5
     permissions:
-      pages: write
-      id-token: write
+      pull-requests: read
     steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # release-please reads the squash commit: the PR title, or for a one-commit
+      # PR that commit's own message (commitlint checks it locally)
+      - name: Conventional PR title
+        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependency review
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+
+  # Every job's result in one status; release-please runs only after it passes.
   ci-gate:
     if: always()
-    needs: [hygiene, web]
+    needs: [hygiene, go, goreleaser-check, web, build-image, pr-title, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -114,3 +210,122 @@ jobs:
           for r in $RESULTS; do
             case "$r" in success|skipped) ;; *) echo "a required job ended with: $r"; exit 1 ;; esac
           done
+
+  # Two steps: the action tags first and updates the release PR second, and one
+  # failure anywhere fails the step. If tagging succeeded and the PR update
+  # then failed, every release job would be skipped and a re-run would find the
+  # tag and release nothing. The first step only tags and carries the outputs
+  # the release jobs read; the second only updates the release PR and may fail,
+  # since the next push to main refreshes it.
+  release-please:
+    needs: [ci-gate]
+    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'meysam81/prune' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release_created: ${{ steps.release-please.outputs.release_created }}
+      tag_name: ${{ steps.release-please.outputs.tag_name }}
+      version: ${{ steps.release-please.outputs.version }}
+      sha: ${{ steps.release-please.outputs.sha }}
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - id: release-please
+        name: Release please (tag the release)
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
+      - name: Release please (update the release PR)
+        continue-on-error: true
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+
+  # Its own workflow file on purpose: the keyless signature names that file as
+  # the signer. See .github/workflows/release.yml. `!cancelled()`: pr-title is
+  # skipped on a push, and without a status function that skip reaches this job
+  # through the needs chain and skips the release.
+  release:
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && github.repository == 'meysam81/prune' }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml # zizmor: ignore[self-repository] the signer identity is this exact path
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+
+  # The API image from the release tag, signed keyless, with its SBOM and
+  # provenance in the pushed index. The vX.Y.Z tag names the release; the sha
+  # tag is for traceability. Platforms: the action's default, linux/amd64 and
+  # linux/arm64.
+  build-image-prod:
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && github.repository == 'meysam81/prune' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      DOCKER_BUILD_SUMMARY: "false"
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+    steps:
+      - name: Build, sign and push the image
+        uses: meysam81/build-docker@6d4a370d0cf22b35eb467698607b351532b2b163 # v1.7.4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          build-args: |
+            VERSION=${{ needs.release-please.outputs.version }}
+          cosign: true
+          # mode=max records the build args (no secrets here).
+          sbom: "true"
+          provenance: mode=max
+          persist-credentials: "false"
+          image-name: ghcr.io/${{ github.repository }}
+          image-extra-tags: |
+            ghcr.io/${{ github.repository }}:${{ needs.release-please.outputs.tag_name }}
+            ghcr.io/${{ github.repository }}:${{ needs.release-please.outputs.sha }}
+
+  # The site deploys once the API serves the release it was built against.
+  # Without PUBLIC_API_URL there is no API to wait for, and this job is skipped.
+  wait-api:
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && vars.PAGES_DEPLOY == 'true' && vars.PUBLIC_API_URL != '' && github.repository == 'meysam81/prune' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the release tag (for the script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - name: Wait until the API reports the release
+        env:
+          API_URL: ${{ vars.PUBLIC_API_URL }}
+          WANT_TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: bash scripts/wait-api.sh
+
+  # The release's site: .github/workflows/web-deploy.yml, which a manual run
+  # also uses to redeploy an earlier release. A skipped wait-api (no
+  # PUBLIC_API_URL) must not skip the deploy; a failed one does.
+  deploy-web:
+    needs: [release-please, wait-api]
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && (needs.wait-api.result == 'success' || needs.wait-api.result == 'skipped') }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/web-deploy.yml # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
