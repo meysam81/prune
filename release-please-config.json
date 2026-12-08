@@ -27,32 +27,39 @@
     },
     {
       "section": "Chores",
-      "type": "chore"
+      "type": "chore",
+      "hidden": true
     },
     {
       "section": "CI",
-      "type": "ci"
+      "type": "ci",
+      "hidden": true
     },
     {
       "section": "Documentation",
-      "type": "docs"
+      "type": "docs",
+      "hidden": true
     },
     {
       "section": "Refactoring",
-      "type": "refactor"
+      "type": "refactor",
+      "hidden": true
     },
     {
       "section": "Tests",
-      "type": "test"
+      "type": "test",
+      "hidden": true
     },
     {
       "section": "Styling",
-      "type": "style"
+      "type": "style",
+      "hidden": true
     }
   ],
   "packages": {
     ".": {
       "include-component-in-tag": false,
+      "initial-version": "0.1.0",
       "release-type": "go"
     }
   }
