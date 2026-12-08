@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { KEYS } from "../../board/lib/kv";
-import { toDoc, type BoardDoc } from "../../board/lib/model";
+import { SCHEMA_VERSION, toDoc, type BoardDoc } from "../../board/lib/model";
 import { boardOf, makeTask, memoryKV } from "../../board/lib/test-fixtures";
 import { ApiError } from "../../lib/api";
 import type { AltchaJob } from "../altcha/client";
@@ -577,7 +577,7 @@ describe("join with a kit", () => {
     server.rollback(
       a.keys.boardId,
       await sealBoard({
-        doc: { schemaVersion: 3 } as unknown as BoardDoc,
+        doc: { schemaVersion: SCHEMA_VERSION + 1 } as unknown as BoardDoc,
         dek: a.keys.dek,
         boardId: a.keys.boardId,
         ver: 2,
@@ -937,6 +937,21 @@ describe("every flow runs under the flow lock", () => {
       },
     );
     expect(out).toMatchObject({ kind: "joined" });
+  });
+
+  test("a cycle in this tab is skipped while a flow runs, though no record exists", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    await rig({ server, secret: 2 });
+    let release!: () => void;
+    const ask = new Promise<boolean>((res) => (release = () => res(true)));
+    const flow = a.engine.joinWithKit(await testSecret(2), { confirmSwitch: () => ask });
+    await tick();
+    a.seen.length = 0;
+    await a.engine.syncNow();
+    expect(a.seen).toEqual([]);
+    release();
+    expect(await flow).toMatchObject({ kind: "joined" });
   });
 
   test("turn off", async () => {

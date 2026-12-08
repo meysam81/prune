@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { KEYS, type KV } from "../../board/lib/kv";
-import { toDoc, type BoardDoc } from "../../board/lib/model";
+import { SCHEMA_VERSION, toDoc, type BoardDoc } from "../../board/lib/model";
 import { boardOf, makeTask, memoryKV } from "../../board/lib/test-fixtures";
 import { ApiError } from "../../lib/api";
 import { sealBoard } from "../crypto/envelope";
@@ -13,6 +13,7 @@ import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
 import { createEngine } from "./engine";
 import { attach, bareRig, okJob, rig, type Rig } from "./rig";
+import { writeMarker } from "../marker";
 import { fakeTimers, newDevice, seedDevice, testSecret } from "./test-support";
 
 const kind = (r: Rig) => r.engine.status().kind;
@@ -183,7 +184,7 @@ describe("what the server holds", () => {
   test("a newer schemaVersion pauses with update and never pushes, even after an edit", async () => {
     const r = await rig();
     const newer = await sealBoard({
-      doc: { schemaVersion: 3 } as unknown as BoardDoc,
+      doc: { schemaVersion: SCHEMA_VERSION + 1 } as unknown as BoardDoc,
       dek: r.keys.dek,
       boardId: r.keys.boardId,
       ver: 2,
@@ -506,6 +507,132 @@ describe("m9 and m3: a vanished row and a far-off hold", () => {
     await r.engine.syncNow();
     expect(kind(r)).toBe("synced");
     expect(r.puts()).toBe(1);
+  });
+});
+
+describe("m12 and m13: gaps the first review found", () => {
+  test("a rollback to the very document the device holds still heals the server", async () => {
+    const r = await rig();
+    for (const t of ["a", "b"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+    }
+    const restored = await sealBoard({
+      doc: r.dev.port.doc(),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 1,
+    });
+    r.server.rollback(r.keys.boardId, restored);
+    r.server.log.length = 0;
+    await r.engine.syncNow();
+    expect(r.server.log).toEqual([{ method: "GET" }, { method: "PUT", baseVer: 1 }]);
+    expect(r.server.board(r.keys.boardId)!.ver).toBe(4);
+  });
+
+  test("the rollback notice is said once per page load, however often the server rolls back", async () => {
+    const r = await rig();
+    for (const t of ["a", "b", "c"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+    }
+    const old = (ver: number) =>
+      sealBoard({ doc: toDoc(boardOf([])), dek: r.keys.dek, boardId: r.keys.boardId, ver });
+    r.server.rollback(r.keys.boardId, await old(1));
+    await r.engine.syncNow();
+    r.dev.port.add("d");
+    await r.engine.syncNow();
+    r.server.rollback(r.keys.boardId, await old(2));
+    await r.engine.syncNow();
+    expect(r.notices).toEqual([{ kind: "rollback" }]);
+  });
+
+  test("five conflicts in a cycle are retried; the sixth ends it Syncing with a new cycle in 2 s", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const b = attach(newDevice(), server, a.keys);
+    await seedDevice(b.dev, server, await testSecret(0), { create: false });
+    let n = 0;
+    const racing = attach(a.dev, server, a.keys, {
+      before: async (m) => {
+        if (m !== "PUT") return;
+        b.dev.port.add(`b${n++}`);
+        await b.engine.syncNow();
+      },
+    });
+    a.dev.port.add("mine");
+    await racing.engine.syncNow();
+    expect(racing.seen.filter((s) => s.method === "PUT").map((s) => s.status)).toEqual([
+      409, 409, 409, 409, 409, 409,
+    ]);
+    expect(kind(racing)).toBe("syncing");
+    expect(racing.timers.scheduled()).toContain(2_000);
+  });
+
+  test("the backoff doubles from 5 s and stops at 60 s", async () => {
+    const r = await rig();
+    r.server.failNext(8, "network");
+    const delays: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      await r.engine.syncNow();
+      delays.push(Math.max(...r.timers.scheduled()));
+    }
+    expect(delays).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000]);
+  });
+
+  test("the pushHoldUntil storage event alone starts the push once the hold is gone", async () => {
+    const r = await rig();
+    r.dev.port.add("imported");
+    setHold(r.dev.kv, Date.now() + 12_000);
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(0);
+    clearHold(r.dev.kv);
+    r.engine.onStorage(KEYS.pushHold);
+    await vi.waitFor(() => expect(r.puts()).toBe(1));
+  });
+
+  test("an automatic cycle pauses clock without a request when the clock is known to be off", async () => {
+    const r = await rig();
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    r.dev.clock.learn(new Date(Date.now() + 2 * 86_400_000).toUTCString());
+    expect(r.dev.clock.disagrees()).toBe(true);
+    r.seen.length = 0;
+    r.engine.onOnline();
+    await new Promise((res) => setTimeout(res, 0));
+    expect(pausedReason(r)).toBe("clock");
+    expect(r.seen).toEqual([]);
+  });
+
+  test("a resume re-reads the record under the lock: a sibling that finished it is not repeated", async () => {
+    const server = createFakeServer();
+    const dev = newDevice();
+    const keys = await deriveBoardKeys(await testSecret(0));
+    await dev.store.saveKeys({
+      boardId: keys.boardId,
+      publicKey: keys.publicKey,
+      dek: keys.dek,
+      signKey: keys.signKey,
+    });
+    await dev.store.savePending({ kind: "create", boardId: keys.boardId });
+    writeMarker(dev.kv, { v: 1, boardId: keys.boardId, state: "on" });
+    const first = attach(dev, server, keys, { altcha: okJob });
+    await first.engine.start();
+    expect(await dev.store.loadPending()).toBeNull();
+    // The second tab read the record before the first finished it.
+    let stale = true;
+    const tab = newDevice(dev);
+    const store = {
+      ...dev.store,
+      loadPending: async () =>
+        stale
+          ? ((stale = false), { kind: "create", boardId: keys.boardId } as const)
+          : dev.store.loadPending(),
+    };
+    const second = attach({ ...tab, store }, server, keys, { altcha: okJob });
+    await second.engine.start();
+    expect(server.log.filter((l) => l.method === "PUT" && l.baseVer === 0)).toHaveLength(1);
+    expect(kind(second)).toBe("synced");
   });
 });
 

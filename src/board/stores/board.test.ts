@@ -4,6 +4,7 @@ import { KEYS, damagedKey, type KV } from "../lib/kv";
 import { MSG } from "../lib/messages";
 import {
   INBOX_ID,
+  SCHEMA_VERSION,
   iso,
   toDoc,
   type BoardDoc,
@@ -779,7 +780,7 @@ describe("sync hooks", () => {
 
   test("mergeRemote failures: readonly, full, blocked", () => {
     const ro = storage({
-      [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), schemaVersion: 99 }),
+      [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), schemaVersion: SCHEMA_VERSION + 97 }),
     });
     expect(tab(ro.kv).mergeRemote(remoteWith("r"))).toEqual({ kind: "failed", reason: "readonly" });
 

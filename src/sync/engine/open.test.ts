@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { boardOf, makeTask } from "../../board/lib/test-fixtures";
-import { toDoc, type BoardDoc } from "../../board/lib/model";
+import { SCHEMA_VERSION, toDoc, type BoardDoc } from "../../board/lib/model";
 import { b64u, unb64u } from "../crypto/bytes";
 import { sealBoard } from "../crypto/envelope";
 import { deriveBoardKeys } from "../crypto/keys";
@@ -37,7 +37,9 @@ describe("openRemote", () => {
   });
 
   test("schemaVersion 3 asks for an update without consulting the schema", async () => {
-    expect(await openRemote(await seal({ schemaVersion: 3, junk: 1 }), await keys)).toEqual({
+    expect(
+      await openRemote(await seal({ schemaVersion: SCHEMA_VERSION + 1, junk: 1 }), await keys),
+    ).toEqual({
       ok: false,
       reason: "update",
     });
