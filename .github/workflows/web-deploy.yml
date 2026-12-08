@@ -70,17 +70,29 @@ jobs:
           no-cache: true
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      # PUBLIC_API_URL alone turns sync on in the build, so it is checked
-      # whenever it is set; SYNC "true" requires it.
+      # Origins only: https, a lowercase host, an optional port; no path,
+      # query, fragment, user info or whitespace. SITE_URL may end in "/"
+      # (src/build-env.ts accepts it). PUBLIC_API_URL alone turns sync on in
+      # the build, so it is checked whenever it is set; SYNC "true" requires it.
+      # LC_ALL=C: the regex ranges are ASCII.
       - name: SITE_URL and PUBLIC_API_URL are https origins
         env:
+          LC_ALL: C
           SITE_URL: ${{ vars.SITE_URL }}
           SYNC: ${{ vars.SYNC }}
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
-          case "$SITE_URL" in https://*) ;; *) echo "::error::SITE_URL must be an https:// origin to deploy"; exit 1 ;; esac
+          origin='^https://[a-z0-9.-]+(:[0-9]{1,5})?$'
+          site='^https://[a-z0-9.-]+(:[0-9]{1,5})?/?$'
+          if ! [[ "$SITE_URL" =~ $site ]]; then
+            echo "::error::SITE_URL must be an https:// origin to deploy"
+            exit 1
+          fi
           if [ -n "$PUBLIC_API_URL" ]; then
-            case "$PUBLIC_API_URL" in https://*) ;; *) echo "::error::PUBLIC_API_URL must be an https:// origin"; exit 1 ;; esac
+            if ! [[ "$PUBLIC_API_URL" =~ $origin ]]; then
+              echo "::error::PUBLIC_API_URL must be an https:// origin, with no path or trailing slash"
+              exit 1
+            fi
           elif [ "$SYNC" = "true" ]; then
             echo "::error::PUBLIC_API_URL must be set when SYNC is true"
             exit 1
