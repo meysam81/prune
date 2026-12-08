@@ -3,11 +3,13 @@ package server
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -90,58 +92,90 @@ func TestServeGracefulShutdown(t *testing.T) {
 	}
 }
 
-// A handler that never returns is cut off when the budget is spent: Serve
-// returns nil, and the request context of that handler has ended only then.
-// The budget is lowered and the clock is real: testing/synctest cannot drive
-// a real loopback socket (network waits are not durably blocking, the fake
-// clock never advances and the test hangs).
-func TestServeBoundedShutdown(t *testing.T) {
-	const budget = 300 * time.Millisecond
-	old := shutdownTimeout
-	shutdownTimeout = budget
-	t.Cleanup(func() { shutdownTimeout = old })
+// pipeListener is an in-memory listener: Accept receives one end of each
+// net.Pipe pair. Channel and pipe waits block durably, so testing/synctest
+// can advance its fake clock (a real loopback socket cannot).
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
 
-	ln := listen(t)
-	started := make(chan struct{})
-	ctxEnded := make(chan struct{})
-	stuck := make(chan struct{})
-	t.Cleanup(func() { close(stuck) })
-	h := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		close(started)
-		<-r.Context().Done()
-		close(ctxEnded)
-		<-stuck // never returns on its own
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, ln, h, logger.NopPtr()) }()
+func newPipeListener() *pipeListener {
+	return &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
 
-	go func() {
-		if resp, err := http.Get("http://" + ln.Addr().String() + "/"); err == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-	<-started
-	start := time.Now()
-	cancel()
-
+func (l *pipeListener) Accept() (net.Conn, error) {
 	select {
-	case <-ctxEnded:
-		t.Fatal("request context ended before the budget was spent")
-	case <-time.After(budget / 2):
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
 	}
-	select {
-	case err := <-done:
-		if err != nil {
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (*pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+// dial returns the client end of a new connection.
+func (l *pipeListener) dial() net.Conn {
+	client, server := net.Pipe()
+	l.conns <- server
+	return client
+}
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+// A handler that never returns is cut off when the budget is spent: Serve
+// returns nil after exactly ShutdownTimeout on the fake clock, and the
+// handler's request context ends only then.
+func TestServeBoundedShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ln := newPipeListener()
+		started := make(chan struct{})
+		ctxEnded := make(chan struct{})
+		stuck := make(chan struct{})
+		h := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			close(started)
+			<-r.Context().Done()
+			close(ctxEnded)
+			<-stuck // never returns on its own
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- Serve(ctx, ln, h, logger.NopPtr()) }()
+
+		client := ln.dial()
+		go func() { _, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")) }()
+		<-started
+		start := time.Now()
+		cancel()
+
+		time.Sleep(ShutdownTimeout - time.Second)
+		select {
+		case <-ctxEnded:
+			t.Fatal("request context ended before the budget was spent")
+		case err := <-done:
+			t.Fatalf("Serve returned %v before the budget was spent", err)
+		default:
+		}
+		if err := <-done; err != nil {
 			t.Fatalf("Serve = %v, want nil", err)
 		}
-	case <-time.After(budget + 2*time.Second):
-		t.Fatal("Serve did not return within the budget plus 2s")
-	}
-	if el := time.Since(start); el < budget {
-		t.Fatalf("Serve returned after %v, before the %v budget", el, budget)
-	}
-	<-ctxEnded
+		if el := time.Since(start); el < ShutdownTimeout || el > ShutdownTimeout+2*time.Second {
+			t.Fatalf("Serve returned after %v, want about %v", el, ShutdownTimeout)
+		}
+		<-ctxEnded
+		close(stuck)
+		_ = client.Close()
+	})
 }
 
 func TestServeReturnsListenerError(t *testing.T) {
@@ -152,22 +186,32 @@ func TestServeReturnsListenerError(t *testing.T) {
 	}
 }
 
-// The standard library's server errors reach the injected logger at warn
-// level, not stderr.
-func TestServerErrorLogUsesInjectedLogger(t *testing.T) {
+// The server Serve builds sends the standard library's server errors (here a
+// handler panic) to the injected logger at warn level, not to stderr.
+func TestServeErrorLogUsesInjectedLogger(t *testing.T) {
 	var mu sync.Mutex
 	var buf bytes.Buffer
-	l := zerolog.New(lockedWriter{&mu, &buf})
-	log := l
+	log := zerolog.New(lockedWriter{&mu, &buf})
 
-	std := stdLogger(&log)
-	std.Printf("http: Accept error: marker-%d", 42)
+	ln := newPipeListener()
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("marker-42") })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, ln, h, &log) }()
+
+	client := ln.dial()
+	go func() { _, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")) }()
+	_, _ = io.Copy(io.Discard, client) // the server closes the connection after the panic
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve = %v, want nil", err)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
 	out := buf.String()
 	if !strings.Contains(out, `"level":"warn"`) || !strings.Contains(out, "marker-42") {
-		t.Fatalf("log line = %q, want a warn line with the message", out)
+		t.Fatalf("log = %q, want a warn line carrying the panic", out)
 	}
 }
 

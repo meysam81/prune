@@ -18,9 +18,6 @@ import (
 // manager's stop timeout must be longer.
 const ShutdownTimeout = 10 * time.Second
 
-// shutdownTimeout is ShutdownTimeout; tests lower it.
-var shutdownTimeout = ShutdownTimeout
-
 // NewHTTPServer returns the hardened server: bounded header, read, write and
 // idle times, and a 16 KiB header cap. The caller sets the rest.
 func NewHTTPServer(h http.Handler) *http.Server {
@@ -65,7 +62,7 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler, l *logger.Logge
 	case <-ctx.Done():
 	}
 
-	soft, cancelSoft := context.WithTimeout(context.Background(), shutdownTimeout)
+	soft, cancelSoft := context.WithTimeout(context.Background(), ShutdownTimeout)
 	defer cancelSoft()
 	if err := srv.Shutdown(soft); err != nil {
 		l.Warn().Err(err).Msg("graceful shutdown timed out, closing connections")
