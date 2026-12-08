@@ -54,3 +54,20 @@ test("connectSrc names the API origin only when sync is on", () => {
   expect(connectSrc(null)).toBe("connect-src 'self'");
   expect(connectSrc("https://api.example.com")).toBe("connect-src 'self' https://api.example.com");
 });
+
+test.each([
+  "https://*.example.com",
+  "https://api.example.com;",
+  "https://api.example.com?",
+  "https://api.example.com#",
+  "https://%41.com",
+  "https://api.example.com ",
+])("rejects PUBLIC_API_URL %j as a CSP source", (raw) =>
+  expect(readPublicEnv({ PUBLIC_API_URL: raw }, "build")).toEqual({
+    apiUrl: null,
+    errors: [ERR_API],
+  }),
+);
+
+test("rejects a SITE_URL with a CSP-breaking character", () =>
+  expect(readSiteUrl("https://*.example.com", "build").errors).toEqual([ERR_SHAPE]));

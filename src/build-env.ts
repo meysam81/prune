@@ -7,7 +7,10 @@ const ERR_API_SHAPE =
 const ERR_SHAPE =
   "SITE_URL must be https://<host>, or http://localhost or http://127.0.0.1 with any port.";
 
+// The origin lands in the CSP and in the CSP-safe `connect-src` list, so only a plain
+// host (letters, digits, dots, hyphens) with an optional port is accepted.
 function parseOrigin(raw: string): string | null {
+  if (/[?#;*%\s]/.test(raw)) return null;
   let url: URL;
   try {
     url = new URL(raw);
@@ -17,7 +20,8 @@ function parseOrigin(raw: string): string | null {
   const local = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname);
   if (url.protocol !== "https:" && !local) return null;
   if (url.pathname !== "/" || url.search || url.hash || url.username || url.password) return null;
-  return url.origin;
+  if (!/^[a-z0-9.-]+$/.test(url.hostname)) return null;
+  return `${url.protocol}//${url.hostname}${url.port ? `:${url.port}` : ""}`;
 }
 
 export function readSiteUrl(
