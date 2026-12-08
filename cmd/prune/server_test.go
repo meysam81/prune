@@ -132,7 +132,20 @@ func TestServerRefusesWithoutDigest(t *testing.T) {
 			orig := digestFn
 			digestFn = fn
 			t.Cleanup(func() { digestFn = orig })
-			err := runServer(t.Context(), "1.2.3", nil)
+			// A regression that serves anyway must fail here, not hang: an
+			// ephemeral port and a bounded context end it.
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Error(err)
+				}
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			err = runServer(ctx, "1.2.3", ln)
 			if err == nil || !strings.Contains(err.Error(), "executable digest") {
 				t.Fatalf("err = %v", err)
 			}
