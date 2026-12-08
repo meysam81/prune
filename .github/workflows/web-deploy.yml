@@ -3,8 +3,9 @@
 # ci.yml calls it once release-please has created a release (and, when the
 # repository variable PUBLIC_API_URL is set, once the API reports that
 # release). Run it by hand to redeploy an earlier release: Actions, web-deploy,
-# Run workflow, the previous tag. A manual run never waits for the API: an
-# older site talks to a newer API, which keeps /api/v1 backward compatible.
+# Run workflow, the previous tag (it must be on main). A manual run never
+# waits for the API: an older site talks to a newer API, which keeps /api/v1
+# backward compatible.
 #
 # Only where the repository variable PAGES_DEPLOY is "true", so a fork stays
 # green without Pages.
@@ -38,7 +39,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # A manual run deploys only a published release, checked before checkout.
+      # A manual run deploys only a published release (checked before
+      # checkout) whose tag is on main (checked after it).
       - name: The tag is a release version
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -61,7 +63,18 @@ jobs:
         with:
           # Fully qualified: checkout resolves a bare name to a branch first.
           ref: refs/tags/${{ inputs.tag }}
+          # Full history and every branch, so the next step can see main.
+          fetch-depth: 0
           persist-credentials: false
+      # A manual run redeploys only a tag on main, never an unmerged commit
+      # someone tagged. Fails closed when main was not fetched.
+      - name: The tag is on main
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null \
+            || { echo "::error::main was not fetched, so the tag cannot be checked"; exit 1; }
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main \
+            || { echo "::error::the tag is not on main"; exit 1; }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: package.json
