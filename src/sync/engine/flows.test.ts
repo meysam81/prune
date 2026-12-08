@@ -555,6 +555,19 @@ describe("join with a kit", () => {
     expect(await c.engine.joinWithKit(await testSecret(2))).toMatchObject({ kind: "joined" });
   });
 
+  test("a stopped device that enters its own kit gets its keys back (B1)", async () => {
+    const r = await rig({ altcha: okJob });
+    await r.dev.store.deleteBoard(r.keys.boardId);
+    await r.engine.syncNow();
+    expect(status(r)).toEqual({ kind: "stopped" });
+    expect(await r.engine.joinWithKit(await testSecret(0))).toEqual({
+      kind: "joined",
+      merged: false,
+    });
+    expect(await r.dev.store.loadKeys(r.keys.boardId)).not.toBeNull();
+    expect(status(r)).toEqual({ kind: "synced" });
+  });
+
   test("a newer schemaVersion is problem update and stores nothing", async () => {
     const server = createFakeServer();
     const a = await rig({ server });

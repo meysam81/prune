@@ -416,7 +416,9 @@ export function createFlows(ctx: FlowCtx): Flows {
           throw err;
         }
         const marker = readMarker(kv);
-        if (marker?.boardId === keys.boardId) return { kind: "same" };
+        const sameBoard = marker?.boardId === keys.boardId;
+        // A stopped device (marker, no keys) that types its own kit gets its keys back.
+        if (sameBoard && (await store.loadKeys(keys.boardId)) !== null) return { kind: "same" };
         let got;
         try {
           got = await deps.transport(keys).get(null);
@@ -429,15 +431,21 @@ export function createFlows(ctx: FlowCtx): Flows {
         if (got.kind !== "ok") return { kind: "offline" };
         const opened = await openRemote(got.env, keys);
         if (!opened.ok) return { kind: "problem", reason: opened.reason };
-        if (marker && o.confirmSwitch && !(await o.confirmSwitch())) return { kind: "declined" };
+        if (marker && !sameBoard && o.confirmSwitch && !(await o.confirmSwitch()))
+          return { kind: "declined" };
         await store.saveKeys(keys);
-        const taken = await takeRemote({ store, port }, keys, null, got.env);
+        const taken = await takeRemote(
+          { store, port },
+          keys,
+          await store.loadState(keys.boardId),
+          got.env,
+        );
         if (taken.kind !== "ok") {
           await store.deleteBoard(keys.boardId);
           return { kind: "problem", reason: "unreadable" };
         }
         markerFor(keys.boardId);
-        if (marker) await store.deleteBoard(marker.boardId);
+        if (marker && !sameBoard) await store.deleteBoard(marker.boardId);
         ctx.markReplaced(false);
         return { kind: "joined", merged: taken.changed };
       });
