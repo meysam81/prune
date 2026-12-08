@@ -100,7 +100,7 @@ export const useBoardStore = defineStore("board", () => {
   let toastSeq = 0;
 
   // Never deep-reactive: `commit` structuredClones the board, which throws on a Vue proxy.
-  const board = shallowRef<Board>({ projects: new Map(), tasks: new Map() });
+  const board = shallowRef<Board>({ projects: new Map(), tasks: new Map(), purged: new Map() });
   const prefs = ref<Prefs>({ ...DEFAULT_PREFS });
   const readonly = ref<{ reason: ReadonlyReason; download: string | null } | null>(null);
   const storageFull = ref(false);
@@ -341,7 +341,7 @@ export const useBoardStore = defineStore("board", () => {
   }
 
   function purgeDeleted(): void {
-    apply((d) => void ops.purgeDeleted(d));
+    apply((d, at) => void ops.purgeDeleted(d, at));
   }
 
   function downloadDamaged(key: string): { filename: string; text: string } | null {

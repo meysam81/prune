@@ -8,6 +8,7 @@ import {
   type Board,
   type Prefs,
 } from "./model";
+import { MIGRATIONS, migrateDoc, type Migration } from "./migrations";
 import { ensureInbox } from "./ops";
 import { boardDocSchema, parseBoardDoc, parsePrefs, salvageBoardDoc } from "./schema";
 
@@ -19,10 +20,8 @@ export type LoadResult =
 export type CommitResult =
   | { ok: true; board: Board; raw: string }
   | { ok: false; reason: "full" | "blocked" | "invalid" | "reload" };
-export type Migration = (doc: unknown) => unknown;
 
-/** `MIGRATIONS[v]` turns a version-v doc into a version-(v + 1) doc. */
-export const MIGRATIONS: Record<number, Migration> = {};
+export { MIGRATIONS, type Migration };
 
 function isQuota(e: unknown): boolean {
   return (
@@ -48,6 +47,18 @@ const copyFailed = (board: Board, raw: string): LoadResult => ({
   download: raw,
 });
 
+/** An older doc brought to the current version in memory; anything else as it is. */
+function upgraded(v: unknown): unknown {
+  const old =
+    typeof v === "object" && v !== null ? (v as Record<string, unknown>).schemaVersion : 0;
+  if (typeof old !== "number" || old >= SCHEMA_VERSION) return v;
+  try {
+    return migrateDoc(v, old);
+  } catch {
+    return v;
+  }
+}
+
 /** Storage refuses writes: show what parses; offer the text when the screen can't show it. */
 function blocked(kv: KV, now: number): LoadResult {
   let raw: string | null = null;
@@ -56,7 +67,7 @@ function blocked(kv: KV, now: number): LoadResult {
   } catch {
     // best effort: nothing readable
   }
-  const doc = raw === null ? null : parseBoardDoc(parseJson(raw));
+  const doc = raw === null ? null : parseBoardDoc(upgraded(parseJson(raw)));
   return {
     kind: "readonly",
     reason: "blocked",

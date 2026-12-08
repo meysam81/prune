@@ -25,6 +25,7 @@ interface ExportFile {
   exportedAt: string;
   projects: Project[];
   tasks: Task[];
+  purged?: unknown;
 }
 
 /** The exported file as an object, so each case changes one thing. */
@@ -55,13 +56,15 @@ describe("exportDoc", () => {
       "exportedAt",
       "projects",
       "tasks",
+      "purged",
     ]);
     expect(parsed).toEqual({
       app: "prune",
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: iso(NOW),
       projects: [...b.projects.values()],
       tasks: [...b.tasks.values()],
+      purged: [],
     });
     expect(parsed.tasks.find((t) => t.id === B)?.deletedAt).toBe(iso(T0 + HOUR));
     expect(json).toBe(JSON.stringify(parsed, null, 2));
@@ -71,6 +74,17 @@ describe("exportDoc", () => {
     const b = board();
     const { json } = exportDoc(b, NOW);
     expect(parseImport(json, bytes(json), NOW)).toEqual({ ok: true, doc: toDoc(b) });
+  });
+
+  test("a board with two purge entries exports them", () => {
+    const b = board();
+    b.purged.set("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", iso(T0 + HOUR));
+    b.purged.set("ffffffff-ffff-4fff-8fff-ffffffffffff", iso(T0 + 2 * HOUR));
+    const { json } = exportDoc(b, NOW);
+    expect((JSON.parse(json) as ExportFile).purged).toEqual([
+      { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", at: iso(T0 + HOUR) },
+      { id: "ffffffff-ffff-4fff-8fff-ffffffffffff", at: iso(T0 + 2 * HOUR) },
+    ]);
   });
 });
 
@@ -103,13 +117,25 @@ describe("parseImport", () => {
   });
 
   test("a newer schemaVersion gets the newer-version message, whatever its shape", () => {
-    expect(importFile({ ...file(), schemaVersion: 2 })).toEqual({ ok: false, error: MSG.newer });
-    expect(importFile({ app: "prune", schemaVersion: 2 })).toEqual({
+    expect(importFile({ ...file(), schemaVersion: 3 })).toEqual({ ok: false, error: MSG.newer });
+    expect(importFile({ app: "prune", schemaVersion: 3 })).toEqual({
       ok: false,
       error: MSG.newer,
     });
     // Not a prune file at all, so not a newer prune file either.
-    expect(importFile({ schemaVersion: 2 })).toEqual({ ok: false, error: MSG.importInvalid });
+    expect(importFile({ schemaVersion: 3 })).toEqual({ ok: false, error: MSG.importInvalid });
+  });
+
+  test("a v1 file is migrated: v2 doc with an empty purge list", () => {
+    const { purged: _purged, ...v1 } = file();
+    const r = importFile({ ...v1, schemaVersion: 1 });
+    expect(r).toMatchObject({ ok: true, doc: { schemaVersion: 2, purged: [] } });
+  });
+
+  test("a v2 file's purge list is dropped: an import never removes local records", () => {
+    const entry = { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", at: iso(T0 + HOUR) };
+    const r = importFile({ ...file(), purged: [entry] });
+    expect(r).toMatchObject({ ok: true, doc: { purged: [] } });
   });
 
   test.each<[string, (f: ExportFile) => void]>([

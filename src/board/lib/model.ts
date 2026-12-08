@@ -25,10 +25,17 @@ export interface Project {
   deletedAt: Timestamp | null;
 }
 
+/** A record removed for good: `at` is later than the purged record's `updatedAt`. */
+export interface PurgeEntry {
+  id: string;
+  at: Timestamp;
+}
+
 export interface BoardDoc {
-  schemaVersion: 1;
+  schemaVersion: 2;
   projects: Project[];
   tasks: Task[];
+  purged: PurgeEntry[];
 }
 
 /** Device-local, never exported or synced. */
@@ -42,10 +49,11 @@ export interface Prefs {
 export interface Board {
   projects: Map<string, Project>;
   tasks: Map<string, Task>;
+  purged: Map<string, Timestamp>;
 }
 
 export const INBOX_ID = "inbox";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const STATUSES = ["todo", "doing", "done"] as const;
 
 export const LIMITS = {
@@ -70,6 +78,7 @@ export function toBoard(doc: BoardDoc): Board {
   return {
     projects: new Map(doc.projects.map((p) => [p.id, p])),
     tasks: new Map(doc.tasks.map((t) => [t.id, t])),
+    purged: new Map(doc.purged.map((e) => [e.id, e.at])),
   };
 }
 
@@ -79,6 +88,7 @@ export function toDoc(b: Board): BoardDoc {
     schemaVersion: SCHEMA_VERSION,
     projects: [...b.projects.values()],
     tasks: [...b.tasks.values()],
+    purged: [...b.purged].map(([id, at]) => ({ id, at })),
   };
 }
 
@@ -91,5 +101,5 @@ export function newBoard(now: number): Board {
     updatedAt: t,
     deletedAt: null,
   };
-  return { projects: new Map([[INBOX_ID, inbox]]), tasks: new Map() };
+  return { projects: new Map([[INBOX_ID, inbox]]), tasks: new Map(), purged: new Map() };
 }

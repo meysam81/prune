@@ -281,7 +281,7 @@ describe("storage failures", () => {
 
   test("a blocked board without an Inbox record keeps the Inbox view and label", () => {
     const work = makeProject({ id: P, name: "Work" });
-    const noInbox = JSON.stringify({ schemaVersion: 1, projects: [work], tasks: [] });
+    const noInbox = JSON.stringify({ schemaVersion: 2, projects: [work], tasks: [], purged: [] });
     const { kv, failWith } = storage({
       [KEYS.board]: noInbox,
       [KEYS.prefs]: prefsText({ view: INBOX_ID }),
@@ -316,7 +316,7 @@ describe("storage failures", () => {
 });
 
 describe("read-only", () => {
-  const V2 = JSON.stringify({ schemaVersion: 2, projects: [], tasks: [], marker: "v2" });
+  const V2 = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
 
   test("a newer stored board: no edits, Export returns the stored text and keeps the reminder", () => {
     const { kv } = storage({ [KEYS.board]: V2 });
@@ -480,6 +480,17 @@ describe("tasks", () => {
     expect(s.pendingPurge).toEqual({ tasks: 0, projects: 0 });
     expect(stored(kv).tasks.map((t) => t.id)).toEqual([Y]);
     expect(stored(kv).projects.map((p) => p.id)).toEqual([INBOX_ID]);
+    expect(
+      stored(kv)
+        .purged.map((e) => e.id)
+        .sort(),
+    ).toEqual([X, P].sort());
+  });
+
+  test("the purge confirmation says an edit from another device brings a record back", () => {
+    expect(
+      MSG.confirmPurge(2, 1).endsWith("A task edited on another device after this comes back."),
+    ).toBe(true);
   });
 });
 

@@ -69,6 +69,7 @@ export function merge(draft: Board, incoming: BoardDoc): MergeResult {
   const names: Board = {
     projects: new Map([...draft.projects].filter(([id]) => !pending.has(id))),
     tasks: draft.tasks,
+    purged: draft.purged,
   };
   for (const p of won) {
     const after = { ...p };

@@ -6,7 +6,7 @@ import { DAY, HOUR, T0, makeProject, makeTask } from "./test-fixtures";
 function validDoc(): BoardDoc {
   const proj = makeProject({ name: "Work" });
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     projects: [makeProject({ id: INBOX_ID, name: "Inbox" }), proj],
     tasks: [
       makeTask({ projectId: proj.id, status: "todo" }),
@@ -19,6 +19,7 @@ function validDoc(): BoardDoc {
         priority: 3,
       }),
     ],
+    purged: [],
   };
 }
 
@@ -141,5 +142,30 @@ describe("toBoard / toDoc", () => {
     const d = validDoc();
     expect(toDoc(toBoard(d))).toEqual(d);
     expect(JSON.stringify(toDoc(toBoard(d)))).toBe(JSON.stringify(toDoc(toBoard(d))));
+  });
+});
+
+describe("purge entries", () => {
+  const E = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const entry = { id: E, at: iso(T0 + HOUR) };
+
+  test("a valid entry parses", () => {
+    expect(parseBoardDoc({ ...validDoc(), purged: [entry] })?.purged).toEqual([entry]);
+  });
+
+  test.each([
+    ["duplicate ids", [entry, { ...entry, at: iso(T0 + DAY) }]],
+    ["the Inbox id", [{ id: INBOX_ID, at: iso(T0) }]],
+    ["a bad timestamp", [{ id: E, at: "yesterday" }]],
+    ["an extra key", [{ ...entry, extra: 1 }]],
+  ])("rejects %s", (_, purged) => {
+    expect(parseBoardDoc({ ...validDoc(), purged })).toBeNull();
+  });
+
+  test("salvage keeps a valid entry and drops a malformed one", () => {
+    const bad = { id: INBOX_ID, at: iso(T0) };
+    const r = salvageBoardDoc({ ...validDoc(), purged: [entry, bad] });
+    expect(r?.doc.purged).toEqual([entry]);
+    expect(r?.dropped).toBe(1);
   });
 });
