@@ -86,7 +86,8 @@ function sha256(data: Uint8Array): Uint8Array {
   return out;
 }
 
-function hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array {
+/** Synchronous HMAC-SHA-256 (RFC 2104). */
+export function hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array {
   const block = new Uint8Array(64);
   block.set(key.length > 64 ? sha256(key) : key);
   const pad = (x: number) => block.map((b) => b ^ x);
@@ -128,7 +129,7 @@ function requestedInput(publicKey: unknown, id?: string): Uint8Array | null {
  * A deterministic fake authenticator. Its PRF output is
  * HMAC-SHA-256(secret, input) for a per-credential secret; `create` honours
  * `extensions.prf.eval` only when `prf` is true; `get` returns the same
- * output for the same input. Install `credentials` with `installWebAuthn`.
+ * output for the same input. `prf` defaults to true. Install `credentials` with `installWebAuthn`.
  */
 export function fakePasskey(opts: { prf?: boolean } = {}): {
   credentials: { create: Mock; get: Mock };

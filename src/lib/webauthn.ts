@@ -1,10 +1,11 @@
-// ponytail: copied from dmarcguard-pro; extract into a shared package when a third
-// product needs it (spec 9.5).
+// ponytail: copied from the owner's other app; extract into a shared package when a third
+// app needs it (spec 9.5).
 // WebAuthn in the browser, with no dependency: feature detection, the two
 // ceremonies, and the base64url codec they fall back to where the browser has
 // no JSON helpers (PublicKeyCredential.parse*OptionsFromJSON, toJSON). The
 // options arrive as the server wrote them (binary fields in base64url) and the
-// credential goes back as toJSON() writes it; nothing here judges either. A
+// credential goes back as toJSON() writes it; the only changes are the PRF input added to the options
+// and the PRF output kept out of the credential's JSON. A
 // dismissed or aborted prompt is not a failure: the ceremonies answer null and
 // the caller says so calmly, without telling the server anything.
 
@@ -24,8 +25,9 @@ export interface Capabilities {
 }
 
 /**
- * The browser's credential: its JSON form for the server, and the PRF result
- * read from the live credential (the JSON form may have lost it).
+ * The browser's credential: its JSON form for the server, already stripped of
+ * any PRF output and HMAC secrets, and the PRF result read from the live
+ * credential (the JSON form may have lost it).
  */
 export interface Credential2 {
   json: unknown;
@@ -41,13 +43,9 @@ export interface Ran {
 
 type Json = Record<string, unknown>;
 
-/** The wire's `{flowId, options}`, with a known mediation. */
-export function toBegun(wire: { flowId: string; options: unknown; mediation?: string }): Begun {
-  return {
-    flowId: wire.flowId,
-    options: wire.options,
-    mediation: wire.mediation === "conditional" ? "conditional" : "",
-  };
+/** The wire's `{flowId, options}`; the caller sets the mediation. */
+export function toBegun(wire: { flowId: string; options: unknown }): Begun {
+  return { flowId: wire.flowId, options: wire.options, mediation: "" };
 }
 
 function pkc(): typeof PublicKeyCredential | undefined {
@@ -296,8 +294,9 @@ function readPrf(cred: PublicKeyCredential): {
   }
   const first = prf?.results?.first;
   let bytes: Uint8Array | null = null;
-  if (first instanceof ArrayBuffer) bytes = new Uint8Array(first.slice(0));
-  else if (ArrayBuffer.isView(first)) {
+  if (Object.prototype.toString.call(first) === "[object ArrayBuffer]") {
+    bytes = new Uint8Array((first as ArrayBuffer).slice(0));
+  } else if (ArrayBuffer.isView(first)) {
     bytes = new Uint8Array(
       first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength),
     );
@@ -344,7 +343,7 @@ async function settle(pending: Promise<Credential | null>): Promise<Credential2 
     if (!cred) return null;
     const live = cred as PublicKeyCredential;
     const { prf, prfEnabled } = readPrf(live);
-    return { json: credentialJSON(live), prf, prfEnabled };
+    return { json: stripPrf(credentialJSON(live)), prf, prfEnabled };
   } catch (err) {
     if (isCancelled(err)) return null;
     throw err;

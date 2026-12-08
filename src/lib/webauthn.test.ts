@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, test, expect, vi, afterEach } from "vitest";
 import {
   abortBackground,
   capabilities,
@@ -19,7 +19,7 @@ import {
   withPrfInput,
   type Begun,
 } from "./webauthn";
-import { fakePasskey, installWebAuthn } from "./webauthn.test-helpers";
+import { fakePasskey, hmacSha256, installWebAuthn } from "./webauthn.test-helpers";
 
 const bytes = (...b: number[]) => new Uint8Array(b);
 const domError = (name: string) => new DOMException("x", name);
@@ -61,7 +61,7 @@ const begun = (options: unknown, mediation: "" | "conditional" = ""): Begun => (
 });
 
 describe("base64url codec", () => {
-  it("round-trips bytes, padding lengths and the URL-safe alphabet", () => {
+  test("round-trips bytes, padding lengths and the URL-safe alphabet", () => {
     for (const input of [
       bytes(),
       bytes(0),
@@ -77,12 +77,12 @@ describe("base64url codec", () => {
     expect(encodeBase64url(bytes(251, 255, 191))).toBe("-_-_");
   });
 
-  it("reads padded and standard base64 too", () => {
+  test("reads padded and standard base64 too", () => {
     expect(new Uint8Array(decodeBase64url("AAE="))).toEqual(bytes(0, 1));
     expect(new Uint8Array(decodeBase64url("+/+/"))).toEqual(bytes(251, 255, 191));
   });
 
-  it("encodes an ArrayBuffer and a view of part of one", () => {
+  test("encodes an ArrayBuffer and a view of part of one", () => {
     const buf = bytes(9, 0, 1, 9).buffer;
     expect(encodeBase64url(buf)).toBe("CQABCQ");
     expect(encodeBase64url(new Uint8Array(buf, 1, 2))).toBe("AAE");
@@ -90,19 +90,17 @@ describe("base64url codec", () => {
 });
 
 describe("toBegun", () => {
-  it("maps the wire and keeps only a known mediation", () => {
-    expect(toBegun({ flowId: "f", options: { a: 1 }, mediation: "conditional" })).toEqual({
+  test("maps the wire and leaves mediation to the caller", () => {
+    expect(toBegun({ flowId: "f", options: { a: 1 } })).toEqual({
       flowId: "f",
       options: { a: 1 },
-      mediation: "conditional",
+      mediation: "",
     });
-    expect(toBegun({ flowId: "f", options: {}, mediation: "" }).mediation).toBe("");
-    expect(toBegun({ flowId: "f", options: {}, mediation: "silent" }).mediation).toBe("");
   });
 });
 
 describe("isCancelled", () => {
-  it("is true for a dismissed or aborted prompt only", () => {
+  test("is true for a dismissed or aborted prompt only", () => {
     expect(isCancelled(domError("NotAllowedError"))).toBe(true);
     expect(isCancelled(domError("AbortError"))).toBe(true);
     expect(isCancelled(domError("InvalidStateError"))).toBe(false);
@@ -110,14 +108,14 @@ describe("isCancelled", () => {
     expect(isCancelled(null)).toBe(false);
   });
 
-  it("names an authenticator that is already registered", () => {
+  test("names an authenticator that is already registered", () => {
     expect(isAlreadyRegistered(domError("InvalidStateError"))).toBe(true);
     expect(isAlreadyRegistered(domError("NotAllowedError"))).toBe(false);
   });
 });
 
 describe("support and capabilities", () => {
-  it("reports nothing without WebAuthn", async () => {
+  test("reports nothing without WebAuthn", async () => {
     expect(isSupported()).toBe(false);
     await expect(capabilities()).resolves.toEqual({
       webauthn: false,
@@ -127,7 +125,7 @@ describe("support and capabilities", () => {
     });
   });
 
-  it("reads getClientCapabilities when present", async () => {
+  test("reads getClientCapabilities when present", async () => {
     install(
       {
         getClientCapabilities: () =>
@@ -148,7 +146,7 @@ describe("support and capabilities", () => {
     });
   });
 
-  it("falls back to isConditionalMediationAvailable and the signal method", async () => {
+  test("falls back to isConditionalMediationAvailable and the signal method", async () => {
     install(
       {
         isConditionalMediationAvailable: () => Promise.resolve(true),
@@ -164,7 +162,7 @@ describe("support and capabilities", () => {
     });
   });
 
-  it("falls back when getClientCapabilities throws", async () => {
+  test("falls back when getClientCapabilities throws", async () => {
     install(
       { getClientCapabilities: () => Promise.reject(new Error("nope")) },
       { create: vi.fn(), get: vi.fn() },
@@ -177,7 +175,7 @@ describe("support and capabilities", () => {
 });
 
 describe("createCredential", () => {
-  it("uses the browser's JSON parser and the credential's toJSON when present", async () => {
+  test("uses the browser's JSON parser and the credential's toJSON when present", async () => {
     const parsed = { parsed: true };
     const parseCreationOptionsFromJSON = vi.fn(() => parsed);
     const json = { id: "c1", type: "public-key" };
@@ -193,7 +191,7 @@ describe("createCredential", () => {
     expect(create).toHaveBeenCalledWith({ publicKey: parsed });
   });
 
-  it("passes the conditional mediation and the signal only when given", async () => {
+  test("passes the conditional mediation and the signal only when given", async () => {
     const create = vi.fn().mockResolvedValue({ toJSON: () => ({}) });
     install({ parseCreationOptionsFromJSON: (o: unknown) => o }, { create });
     const signal = new AbortController().signal;
@@ -206,7 +204,7 @@ describe("createCredential", () => {
     });
   });
 
-  it("decodes the options and encodes the response itself without the JSON helpers", async () => {
+  test("decodes the options and encodes the response itself without the JSON helpers", async () => {
     const create = vi.fn().mockResolvedValue({
       id: "AQI",
       rawId: bytes(1, 2).buffer,
@@ -245,7 +243,7 @@ describe("createCredential", () => {
     });
   });
 
-  it("is null when the person dismisses the prompt", async () => {
+  test("is null when the person dismisses the prompt", async () => {
     install(
       { parseCreationOptionsFromJSON: (o: unknown) => o },
       { create: vi.fn().mockRejectedValue(domError("NotAllowedError")) },
@@ -253,7 +251,7 @@ describe("createCredential", () => {
     await expect(createCredential(begun(CREATION))).resolves.toBeNull();
   });
 
-  it("throws any other browser refusal", async () => {
+  test("throws any other browser refusal", async () => {
     install(
       { parseCreationOptionsFromJSON: (o: unknown) => o },
       { create: vi.fn().mockRejectedValue(domError("InvalidStateError")) },
@@ -265,7 +263,7 @@ describe("createCredential", () => {
 });
 
 describe("getCredential", () => {
-  it("uses parseRequestOptionsFromJSON when present", async () => {
+  test("uses parseRequestOptionsFromJSON when present", async () => {
     const parseRequestOptionsFromJSON = vi.fn(() => ({ parsed: 1 }));
     const get = vi.fn().mockResolvedValue({ toJSON: () => ({ id: "a" }) });
     install({ parseRequestOptionsFromJSON }, { get });
@@ -277,7 +275,7 @@ describe("getCredential", () => {
     expect(get).toHaveBeenCalledWith({ publicKey: { parsed: 1 } });
   });
 
-  it("decodes and encodes an assertion without the JSON helpers", async () => {
+  test("decodes and encodes an assertion without the JSON helpers", async () => {
     const get = vi.fn().mockResolvedValue({
       id: "Ag",
       rawId: bytes(2).buffer,
@@ -312,7 +310,7 @@ describe("getCredential", () => {
     });
   });
 
-  it("is null on an aborted prompt", async () => {
+  test("is null on an aborted prompt", async () => {
     install(
       { parseRequestOptionsFromJSON: (o: unknown) => o },
       { get: vi.fn().mockRejectedValue(domError("AbortError")) },
@@ -322,7 +320,7 @@ describe("getCredential", () => {
 });
 
 describe("ceremony", () => {
-  it("keeps the options after a cancel and reuses them without asking the server again", async () => {
+  test("keeps the options after a cancel and reuses them without asking the server again", async () => {
     const get = vi
       .fn()
       .mockRejectedValueOnce(domError("NotAllowedError"))
@@ -344,7 +342,7 @@ describe("ceremony", () => {
     expect(begin).toHaveBeenCalledTimes(2);
   });
 
-  it("asks again once the kept options are near their timeout, or after forget", async () => {
+  test("asks again once the kept options are near their timeout, or after forget", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const get = vi.fn().mockRejectedValue(domError("NotAllowedError"));
     install({ parseRequestOptionsFromJSON: (o: unknown) => o }, { get });
@@ -361,13 +359,13 @@ describe("ceremony", () => {
     expect(begin).toHaveBeenCalledTimes(3);
   });
 
-  it("names when begun options stop being usable: a margin before their timeout", () => {
+  test("names when begun options stop being usable: a margin before their timeout", () => {
     expect(usableUntil(begun({ ...REQUEST, timeout: 60_000 }), 1_000)).toBe(46_000);
     // No timeout named: the server's default flow life.
     expect(usableUntil(begun({ challenge: "AA" }), 0)).toBe(45_000);
   });
 
-  it("drops the options on an abort, unless told an abort leaves the flow unused", async () => {
+  test("drops the options on an abort, unless told an abort leaves the flow unused", async () => {
     const get = vi.fn().mockRejectedValue(domError("AbortError"));
     install({ parseRequestOptionsFromJSON: (o: unknown) => o }, { get });
     const begin = vi.fn().mockResolvedValue(begun(REQUEST));
@@ -386,7 +384,7 @@ describe("ceremony", () => {
     expect(begin).toHaveBeenCalledTimes(3);
   });
 
-  it("names when its kept options stop being usable, 0 when none or stale", async () => {
+  test("names when its kept options stop being usable, 0 when none or stale", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
     const get = vi.fn().mockRejectedValue(domError("NotAllowedError"));
@@ -399,7 +397,7 @@ describe("ceremony", () => {
     expect(c.keptUntil()).toBe(0);
   });
 
-  it("runs create for a registration", async () => {
+  test("runs create for a registration", async () => {
     const create = vi.fn().mockResolvedValue({ toJSON: () => ({ id: "n" }) });
     install({ parseCreationOptionsFromJSON: (o: unknown) => o }, { create });
     const out = await ceremony("create").run(() => Promise.resolve(begun(CREATION)));
@@ -427,7 +425,7 @@ describe("createInBackground", () => {
 
   afterEach(() => abortBackground());
 
-  it("always asks without a prompt", async () => {
+  test("always asks without a prompt", async () => {
     const create = vi.fn().mockResolvedValue(null);
     install({ parseCreationOptionsFromJSON: (o: unknown) => o }, { create });
     await createInBackground(BG);
@@ -435,7 +433,7 @@ describe("createInBackground", () => {
     expect(create.mock.calls[0][0].signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("gives way to a ceremony the person starts, create or get", async () => {
+  test("gives way to a ceremony the person starts, create or get", async () => {
     for (const modal of [() => createCredential(MODAL), () => getCredential(MODAL)]) {
       const create = vi.fn((req: CredentialCreationOptions & { mediation?: string }) =>
         req.mediation === "conditional" ? waitsForAbort(req) : Promise.resolve(null),
@@ -455,7 +453,7 @@ describe("createInBackground", () => {
     }
   });
 
-  it("is not ended by the sign-in page's own conditional request", async () => {
+  test("is not ended by the sign-in page's own conditional request", async () => {
     let aborted = false;
     const create = vi.fn(
       (req: CredentialCreationOptions) =>
@@ -478,7 +476,7 @@ describe("createInBackground", () => {
 });
 
 describe("signalCurrentUserDetails", () => {
-  it("tells the manager the person's new name", () => {
+  test("tells the manager the person's new name", () => {
     const signal = vi.fn().mockResolvedValue(undefined);
     install({ signalCurrentUserDetails: signal }, {});
     signalCurrentUserDetails("prune.example", "aGFuZGxl", "a@b.io", "Ada");
@@ -490,7 +488,7 @@ describe("signalCurrentUserDetails", () => {
     });
   });
 
-  it("does nothing without the API, an RP ID or a user handle, and never throws", async () => {
+  test("does nothing without the API, an RP ID or a user handle, and never throws", async () => {
     const signal = vi.fn().mockRejectedValue(new Error("refused"));
     install({ signalCurrentUserDetails: signal }, {});
     signalCurrentUserDetails("", "aGFuZGxl", "a@b.io", "Ada");
@@ -509,7 +507,7 @@ describe("PRF", () => {
   const input = new Uint8Array(32).fill(7);
   const prfInputB64 = encodeBase64url(input);
 
-  it("withPrfInput sets the input and keeps other extensions, without mutating", () => {
+  test("withPrfInput sets the input and keeps other extensions, without mutating", () => {
     const options = { ...REQUEST, extensions: { credProps: true } };
     const out = withPrfInput(options, input) as typeof options & {
       extensions: Record<string, unknown>;
@@ -524,16 +522,7 @@ describe("PRF", () => {
     });
   });
 
-  it("withPrfInput carries SHA-256 of the PRF label", async () => {
-    const label = new TextEncoder().encode("prune/v1/prf");
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", label));
-    const out = withPrfInput(REQUEST, digest) as {
-      extensions: { prf: { eval: { first: string } } };
-    };
-    expect(new Uint8Array(decodeBase64url(out.extensions.prf.eval.first))).toEqual(digest);
-  });
-
-  it("decodes the PRF input to bytes where the browser has no JSON parser", async () => {
+  test("decodes the PRF input to bytes where the browser has no JSON parser", async () => {
     const get = vi.fn().mockResolvedValue(null);
     const create = vi.fn().mockResolvedValue(null);
     install({}, { get, create });
@@ -558,26 +547,94 @@ describe("PRF", () => {
     expect(new Uint8Array(created.eval.first)).toEqual(input);
   });
 
-  it("getCredential returns the authenticator's PRF output, and stripPrf drops it", async () => {
+  test("getCredential returns the authenticator's PRF output; its json carries none", async () => {
     const key = fakePasskey();
-    const container = installWebAuthn(key.credentials);
-    expect(container.get).toBe(key.credentials.get);
+    installWebAuthn(key.credentials);
 
     const got = await getCredential(begun(withPrfInput(REQUEST, input)));
     expect(got?.prf).toEqual(key.prfFor(input));
     expect(got?.prfEnabled).toBe(true);
 
     const json = got?.json as { clientExtensionResults: Record<string, unknown> };
-    json.clientExtensionResults.credProps = { rk: true };
-    const stripped = stripPrf(json) as typeof json;
-    expect("prf" in stripped.clientExtensionResults).toBe(false);
-    expect(stripped.clientExtensionResults.credProps).toEqual({ rk: true });
-    expect(stripped).toMatchObject({ id: key.credentialId, type: "public-key" });
-    // The argument is untouched.
-    expect("prf" in json.clientExtensionResults).toBe(true);
+    expect("prf" in json.clientExtensionResults).toBe(false);
+    expect(json).toMatchObject({ id: key.credentialId, type: "public-key" });
   });
 
-  it("returns the same output for the same input, and another for another", async () => {
+  test("the json keeps other extension results and drops the HMAC secrets", async () => {
+    const create = vi.fn().mockResolvedValue({
+      toJSON: () => ({
+        id: "c",
+        clientExtensionResults: {
+          credProps: { rk: true },
+          prf: { enabled: true, results: { first: "AA" } },
+          hmacCreateSecret: true,
+          hmacGetSecret: { output1: "AA" },
+        },
+      }),
+    });
+    install({ parseCreationOptionsFromJSON: (o: unknown) => o }, { create });
+    const made = await createCredential(begun(CREATION));
+    expect(made?.json).toEqual({
+      id: "c",
+      clientExtensionResults: { credProps: { rk: true } },
+    });
+  });
+
+  test("the hand-built json (no toJSON) carries no PRF output either", async () => {
+    const first = new Uint8Array(32).fill(5).buffer;
+    const get = vi.fn().mockResolvedValue({
+      id: "Ag",
+      rawId: bytes(2).buffer,
+      type: "public-key",
+      response: {
+        clientDataJSON: bytes(5).buffer,
+        authenticatorData: bytes(6).buffer,
+        signature: bytes(7).buffer,
+      },
+      getClientExtensionResults: () => ({
+        credProps: { rk: true },
+        prf: { results: { first } },
+      }),
+    });
+    install({}, { get });
+    const got = await getCredential(begun(REQUEST));
+    expect(got?.prf).toEqual(new Uint8Array(first));
+    expect(got?.json).toMatchObject({ clientExtensionResults: { credProps: { rk: true } } });
+    const json = got?.json as { clientExtensionResults: object };
+    expect("prf" in json.clientExtensionResults).toBe(false);
+  });
+
+  test("an enabled PRF with no result gives no bytes but prfEnabled", async () => {
+    const create = vi.fn().mockResolvedValue({
+      toJSON: () => ({ id: "c", clientExtensionResults: { prf: { enabled: true } } }),
+      getClientExtensionResults: () => ({ prf: { enabled: true } }),
+    });
+    install({ parseCreationOptionsFromJSON: (o: unknown) => o }, { create });
+    const made = await createCredential(begun(CREATION));
+    expect(made?.prf).toBeNull();
+    expect(made?.prfEnabled).toBe(true);
+  });
+
+  test("the PRF salt is SHA-256 of the label, in base64url", async () => {
+    const digest = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode("prune/v1/prf")),
+    );
+    const out = withPrfInput(REQUEST, digest) as {
+      extensions: { prf: { eval: { first: string } } };
+    };
+    expect(out.extensions.prf.eval.first).toBe("19F0m70zY9yt71UCrQL6xBiOABjTUZyv43tgmU-2IPI");
+  });
+
+  test("the fake's HMAC-SHA-256 matches RFC 4231 test case 2", () => {
+    const enc = new TextEncoder();
+    const hex = Array.from(
+      hmacSha256(enc.encode("Jefe"), enc.encode("what do ya want for nothing?")),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    expect(hex).toBe("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+  });
+
+  test("returns the same output for the same input, and another for another", async () => {
     const key = fakePasskey();
     installWebAuthn(key.credentials);
     const a = await getCredential(begun(withPrfInput(REQUEST, input)));
@@ -587,7 +644,7 @@ describe("PRF", () => {
     expect(c?.prf).not.toEqual(a?.prf);
   });
 
-  it("create reads the PRF result of a capable authenticator", async () => {
+  test("create reads the PRF result of a capable authenticator", async () => {
     const key = fakePasskey();
     installWebAuthn(key.credentials);
     const made = await createCredential(begun(withPrfInput(CREATION, input)));
@@ -595,14 +652,14 @@ describe("PRF", () => {
     expect(made?.prfEnabled).toBe(true);
   });
 
-  it("create with a PRF-less authenticator has no PRF", async () => {
+  test("create with a PRF-less authenticator has no PRF", async () => {
     installWebAuthn(fakePasskey({ prf: false }).credentials);
     const made = await createCredential(begun(withPrfInput(CREATION, input)));
     expect(made?.prf).toBeNull();
     expect(made?.prfEnabled).toBe(false);
   });
 
-  it("reads the PRF from the live credential when toJSON drops it", async () => {
+  test("reads the PRF from the live credential when toJSON drops it", async () => {
     const first = new Uint8Array(32).fill(3).buffer;
     const create = vi.fn().mockResolvedValue({
       toJSON: () => ({ id: "c", clientExtensionResults: {} }),
@@ -616,7 +673,7 @@ describe("PRF", () => {
     expect(made?.prfEnabled).toBe(true);
   });
 
-  it("stripPrf removes PRF output and the HMAC secrets, and nothing else", () => {
+  test("stripPrf removes PRF output and the HMAC secrets, and nothing else", () => {
     const json = {
       id: "c",
       clientExtensionResults: {
@@ -638,7 +695,7 @@ describe("PRF", () => {
 });
 
 describe("signalUnknownCredential", () => {
-  it("tells the browser the credential is gone", () => {
+  test("tells the browser the credential is gone", () => {
     const signal = vi.fn().mockResolvedValue(undefined);
     install({ signalUnknownCredential: signal }, {});
     signalUnknownCredential("prune.example", "Y3JlZA");
@@ -648,7 +705,7 @@ describe("signalUnknownCredential", () => {
     });
   });
 
-  it("is a no-op without the API and swallows a failing one", async () => {
+  test("is a no-op without the API and swallows a failing one", async () => {
     install({}, {});
     expect(() => signalUnknownCredential("prune.example", "x")).not.toThrow();
     install({ signalUnknownCredential: vi.fn().mockRejectedValue(new Error("no")) }, {});
