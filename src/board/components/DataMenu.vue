@@ -34,7 +34,7 @@ async function onPick(e: Event): Promise<void> {
 
 function purge(): void {
   const { tasks, projects } = store.pendingPurge;
-  // plan 04 passes the sync-on signal here
+  // Sync is not wired in yet: the sentence about other devices stays off until it is.
   if (window.confirm(MSG.confirmPurge(tasks, projects, false))) store.purgeDeleted();
 }
 

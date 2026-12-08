@@ -169,7 +169,7 @@ describe("mergeSync laws have teeth (mutants must fail)", () => {
   });
 });
 
-// ---- Named cases (the reviewer's cases.ts) ----
+// ---- Named cases (purge against edit, revive, clock skew) ----
 
 const t = (n: number) => iso(BASE + n);
 const T1 = "00000000-0000-4000-8000-000000000004";

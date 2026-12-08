@@ -46,7 +46,7 @@ export function liveProjects(b: Board): Project[] {
     );
 }
 
-/** Deleted tasks included: completion history survives deletion (spec 7). */
+/** Deleted tasks included: completion history survives deletion. */
 export function completedInView(b: Board, view: string): Task[] {
   return [...b.tasks.values()].filter((t) => t.completedAt !== null && inView(b, t, view));
 }

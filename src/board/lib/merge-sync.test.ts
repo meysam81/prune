@@ -132,7 +132,7 @@ describe("mergeSync", () => {
     expect(r.purged).toEqual([{ id: X, at: iso(T0 + 2 * HOUR) }]);
   });
 
-  test("M-3: an edit made after the delete but before the purge survives the sync", () => {
+  test("an edit made after the delete but before the purge survives the sync", () => {
     const base = boardOf([makeTask({ id: X })]);
     const d0 = structuredClone(base);
     const d2 = structuredClone(base);
@@ -222,7 +222,7 @@ const m1Docs = (): [BoardDoc, BoardDoc, BoardDoc] => [
 ];
 
 describe("mergeSync regressions (review findings)", () => {
-  test("M-1: a task deleted on one device stays deleted whatever the merge order, three devices", () => {
+  test("a task deleted on one device stays deleted whatever the merge order, three devices", () => {
     const [a, b, c] = m1Docs();
     const texts = allOrders([a, b, c]);
     texts.push(canonicalDoc(mergeSync(a, mergeSync(b, c))));
@@ -232,7 +232,7 @@ describe("mergeSync regressions (review findings)", () => {
     for (const rec of [...r.projects, ...r.tasks]) expect(rec.updatedAt).not.toBe(ts(4));
   });
 
-  test("M-2: a live project is not lost to a fold, whatever the merge order", () => {
+  test("a live project is not lost to a fold, whatever the merge order", () => {
     const a = docR([
       inboxAt(2, 2),
       { id: R2, name: "Work", createdAt: ts(1), updatedAt: ts(1), deletedAt: null },
@@ -250,7 +250,7 @@ describe("mergeSync regressions (review findings)", () => {
     expect(r.purged).toEqual([{ id: R2, at: ts(2) }]);
   });
 
-  test("M-4: grouping does not matter: (a,b),c equals a,(b,c) on the M-1 documents", () => {
+  test("grouping does not matter: (a,b),c equals a,(b,c) on the three-device documents", () => {
     const [a, b, c] = m1Docs();
     expect(canonicalDoc(mergeSync(mergeSync(a, b), c))).toBe(
       canonicalDoc(mergeSync(a, mergeSync(b, c))),

@@ -6,7 +6,7 @@ import { localDate } from "./time";
 
 export type ImportResult = { ok: true; doc: BoardDoc } | { ok: false; error: string };
 
-/** How far ahead of this device's clock a file's timestamps may be (spec 5.5). */
+/** How far ahead of this device's clock a file's timestamps may be. */
 const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
 
 export function exportDoc(b: Board, now: number): { filename: string; json: string } {

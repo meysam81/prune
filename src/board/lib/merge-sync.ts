@@ -23,7 +23,7 @@ const byId = (a: { id: string }, b: { id: string }): number =>
 
 /**
  * The document as one string: records and purge entries sorted by id, keys by name,
- * so equal content gives equal text whatever the Map order (spec 8.3).
+ * so equal content gives equal text whatever the Map order.
  */
 export function canonicalDoc(doc: BoardDoc): string {
   const rows = (rs: Rec[]) => [...rs].sort(byId).map(canonical).join(",");
@@ -67,7 +67,7 @@ function applyPurges(
 }
 
 /**
- * The sync merge (spec 8.6): per record last write wins, then the purge rule. It
+ * The sync merge: per record last write wins, then the purge rule. It
  * writes no timestamp and creates no record, so it is commutative, associative
  * and idempotent: devices holding the same records converge on the same document.
  */
@@ -112,7 +112,7 @@ export interface ImportMerge extends MergeResult {
 
 /**
  * M1's `merge()`, after one step: an incoming record whose id this board purged
- * comes back later than its purge entry, which is dropped (spec 8.2 step 2).
+ * comes back later than its purge entry, which is dropped.
  */
 export function mergeImport(draft: Board, incoming: BoardDoc, now: number): ImportMerge {
   const back = <T extends Rec>(r: T): T => {

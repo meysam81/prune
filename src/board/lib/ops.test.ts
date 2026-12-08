@@ -45,7 +45,7 @@ describe("stamp", () => {
     expect(stamp(iso(MAX_TIMESTAMP_MS - 1), T0)).toBe(iso(MAX_TIMESTAMP_MS));
   });
 
-  test("M-5: editing, deleting and purging a year-9999 record leaves a schema-valid board", () => {
+  test("editing, deleting and purging a year-9999 record leaves a schema-valid board", () => {
     const last = "9999-12-31T23:59:59.999Z";
     const t = makeTask({ updatedAt: last });
     const b = boardOf([t]);

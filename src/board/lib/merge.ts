@@ -53,7 +53,7 @@ function write<T extends Rec>(
   out.undo.push({ kind, id: after.id, before, after: { ...after } });
 }
 
-/** Spec 5.5 steps 2-3, applied to `draft`: projects first, then tasks. */
+/** The import merge applied to `draft`: projects first, then tasks. */
 export function merge(draft: Board, incoming: BoardDoc): MergeResult {
   const out: MergeResult = { added: 0, updated: 0, undo: [] };
 
@@ -84,7 +84,7 @@ export function merge(draft: Board, incoming: BoardDoc): MergeResult {
   return out;
 }
 
-/** Reverts only records still exactly as the import left them (spec 19). */
+/** Reverts only records still exactly as the import left them. */
 export function undoMerge(draft: Board, undo: UndoRecord[]): void {
   for (const u of undo) {
     // `kind` pairs each record with its own map.
