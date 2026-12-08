@@ -222,15 +222,10 @@ export function createEngine(deps: EngineDeps): SyncEngine {
         return;
       }
       if (++conflicts > MAX_CONFLICTS) endForRace();
-      let env = put.board;
-      if (env === null) {
-        const fetched = await transport.get(null);
-        if (fetched.kind === "notFound")
-          pause(replacedBoard === keys.boardId ? "replaced" : "gone");
-        if (fetched.kind !== "ok") continue;
-        env = fetched.env;
-      }
-      if ((await take(env)) === "reload") endForRace();
+      // Plan 03: an update conflict always carries the current board. One without it is a
+      // contract breach, not something to recover from silently.
+      if (put.board === null) pause("error");
+      if ((await take(put.board)) === "reload") endForRace();
     }
   }
 
@@ -334,7 +329,10 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   /** Timers, events and local changes: a sticky pause stays until the user acts. */
   function autoSync(): void {
     if (status.kind === "paused" && STICKY.includes(status.reason)) return;
-    const wait = notBefore - Date.now();
+    let wait = notBefore - Date.now();
+    // A wait is never longer than MAX_RETRY_AFTER_MS, so more left than that means the clock
+    // jumped back: forget it rather than stall for days.
+    if (wait > MAX_RETRY_AFTER_MS) wait = notBefore = 0;
     if (wait > 0) {
       schedule(wait);
       return;

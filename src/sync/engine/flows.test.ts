@@ -869,6 +869,8 @@ describe("re-upload, turn off, delete", () => {
     const cycle = r.engine.syncNow();
     await new Promise((res) => setTimeout(res, 0));
     const off = r.engine.turnOff();
+    await new Promise((res) => setTimeout(res, 50));
+    expect(readMarker(r.dev.kv)).not.toBeNull(); // the flow waits for the cycle
     release();
     await Promise.all([cycle, off]);
     expect(status(r)).toEqual({ kind: "off" });

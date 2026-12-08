@@ -254,7 +254,7 @@ describe("failures", () => {
       r.engine.onOnline();
       r.engine.onStorage(KEYS.board);
       r.engine.onStorage(KEYS.pushHold);
-      await new Promise((res) => setTimeout(res, 0));
+      await new Promise((res) => setTimeout(res, 50));
       expect(r.seen).toEqual([]);
       vi.setSystemTime(Date.now() + 121_000);
       r.timers.fireAll();
@@ -599,7 +599,7 @@ describe("m12 and m13: gaps the first review found", () => {
     expect(r.dev.clock.disagrees()).toBe(true);
     r.seen.length = 0;
     r.engine.onOnline();
-    await new Promise((res) => setTimeout(res, 0));
+    await new Promise((res) => setTimeout(res, 50));
     expect(pausedReason(r)).toBe("clock");
     expect(r.seen).toEqual([]);
   });
@@ -636,6 +636,119 @@ describe("m12 and m13: gaps the first review found", () => {
   });
 });
 
+describe("closure round: not-before, arming, If-None-Match, contract breach", () => {
+  test("N17: the wait ends with the next good cycle, so later edits go out at once", async () => {
+    const r = await rig();
+    r.server.failNext(1, "rate", 120);
+    await r.engine.syncNow(); // asked to wait
+    await r.engine.syncNow(); // the user's Sync now succeeds
+    expect(kind(r)).toBe("synced");
+    r.dev.port.add("later");
+    r.engine.onVisible();
+    await vi.waitFor(() => expect(r.puts()).toBe(1));
+  });
+
+  test("N1: after the clock jumps back, the wait an automatic trigger honours is at most 300 s", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const r = await rig();
+      r.server.failNext(1, "rate", 300);
+      await r.engine.syncNow();
+      r.dev.port.add("x");
+      vi.setSystemTime(Date.now() - 60 * 86_400_000);
+      r.seen.length = 0;
+      r.engine.onVisible();
+      await vi.waitFor(() => expect(r.puts()).toBe(1));
+      expect(Math.max(...r.timers.scheduled(), 0)).toBeLessThanOrEqual(300_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("N19: start, turn on, start, start leaves one change listener and one push per edit", async () => {
+    let listeners = 0;
+    const r = bareRig({
+      altcha: okJob,
+      port: (dev) => ({
+        ...dev.port,
+        onChange(cb) {
+          listeners++;
+          const off = dev.port.onChange(cb);
+          return () => {
+            listeners--;
+            off();
+          };
+        },
+      }),
+    });
+    await r.engine.start();
+    await r.engine.turnOn(await testSecret(0), okJob());
+    await r.engine.start();
+    await r.engine.start();
+    expect(listeners).toBe(1);
+    r.dev.port.add("one");
+    r.timers.fireAll();
+    await vi.waitFor(() => expect(r.puts()).toBe(2)); // the create, then the edit
+    await new Promise((res) => setTimeout(res, 50));
+    expect(r.puts()).toBe(2);
+  });
+
+  test("M10: later pulls send the last server version, not the highest seen", async () => {
+    const r = await rig();
+    for (const t of ["a", "b", "c"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+    }
+    const old = await sealBoard({
+      doc: r.dev.port.doc(),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, old);
+    r.server.failNext(1, "network", null, "PUT"); // the heal does not get through
+    await r.engine.syncNow();
+    expect((await state(r))!.lastServerVer).toBe(2);
+    expect((await state(r))!.maxSeenVer).toBe(4);
+    r.seen.length = 0;
+    await r.engine.syncNow();
+    expect(r.seen[0]).toEqual({ method: "GET", status: 304 });
+  });
+
+  test("an update 409 that carries no board breaks the contract and pauses error", async () => {
+    const server = createFakeServer();
+    const dev = newDevice();
+    const { keys } = await seedDevice(dev, server, await testSecret(0), { create: true });
+    const engine = createEngine({
+      store: dev.store,
+      kv: dev.kv,
+      clock: dev.clock,
+      port: dev.port,
+      lock: dev.lock,
+      transport: (k) =>
+        createBoardTransport({
+          clock: dev.clock,
+          keys: k,
+          request: async (method, path, init) => {
+            if (method === "PUT")
+              throw new ApiError(409, "conflict", { code: "conflict", message: "x" });
+            return server.request(method, path, init);
+          },
+        }),
+      altcha: () => {
+        throw new Error("unused");
+      },
+      notify: () => {},
+      isVisible: () => true,
+      timers: fakeTimers(),
+    });
+    dev.port.add("x");
+    await engine.syncNow();
+    expect(engine.status()).toEqual({ kind: "paused", reason: "error" });
+    void keys;
+  });
+});
+
 describe("a sticky pause", () => {
   test("automatic triggers send nothing; start() runs again", async () => {
     const r = await rig();
@@ -650,7 +763,7 @@ describe("a sticky pause", () => {
     r.engine.onVisible();
     r.engine.onOnline();
     r.engine.onStorage(KEYS.pushHold);
-    await new Promise((res) => setTimeout(res, 0));
+    await new Promise((res) => setTimeout(res, 50));
     expect(r.seen).toEqual([]);
     expect(pausedReason(r)).toBe("gone");
   });
@@ -682,7 +795,7 @@ describe("a sticky pause", () => {
     expect(pausedReason(r)).toBe("clock");
     r.seen.length = 0;
     r.engine.onOnline();
-    await new Promise((res) => setTimeout(res, 0));
+    await new Promise((res) => setTimeout(res, 50));
     expect(r.seen).toEqual([]);
   });
 });
