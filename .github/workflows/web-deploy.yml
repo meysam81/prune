@@ -70,6 +70,8 @@ jobs:
           no-cache: true
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
+      # PUBLIC_API_URL alone turns sync on in the build, so it is checked
+      # whenever it is set; SYNC "true" requires it.
       - name: SITE_URL and PUBLIC_API_URL are https origins
         env:
           SITE_URL: ${{ vars.SITE_URL }}
@@ -77,8 +79,11 @@ jobs:
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
           case "$SITE_URL" in https://*) ;; *) echo "::error::SITE_URL must be an https:// origin to deploy"; exit 1 ;; esac
-          if [ "$SYNC" = "true" ]; then
-            case "$PUBLIC_API_URL" in https://*) ;; *) echo "::error::PUBLIC_API_URL must be an https:// origin when SYNC is true"; exit 1 ;; esac
+          if [ -n "$PUBLIC_API_URL" ]; then
+            case "$PUBLIC_API_URL" in https://*) ;; *) echo "::error::PUBLIC_API_URL must be an https:// origin"; exit 1 ;; esac
+          elif [ "$SYNC" = "true" ]; then
+            echo "::error::PUBLIC_API_URL must be set when SYNC is true"
+            exit 1
           fi
       - run: bun run build
         env:
