@@ -20,6 +20,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The image must not run as root.
+user=$(docker image inspect --format '{{.Config.User}}' "$image")
+[ "$user" = "65532:65532" ] || fail "the image runs as '$user', want 65532:65532"
+
 docker volume create "$vol" >/dev/null
 docker run -d --name "$name" -p 127.0.0.1:0:8080 -v "$vol:/data" "$image" >/dev/null \
   || fail "the image did not start"
