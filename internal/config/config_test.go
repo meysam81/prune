@@ -9,6 +9,7 @@ func TestConfigDefaults(t *testing.T) {
 	t.Setenv("PRUNE_LISTEN", "")
 	t.Setenv("PRUNE_LOG_LEVEL", "")
 	t.Setenv("NO_COLOR", "")
+	t.Setenv("PRUNE_DB_PATH", "/data/prune.db")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -39,6 +40,7 @@ func TestConfigValidate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("PRUNE_LISTEN", tt.listen)
 			t.Setenv("PRUNE_LOG_LEVEL", tt.level)
+			t.Setenv("PRUNE_DB_PATH", "/data/prune.db")
 			c, err := Load()
 			if err != nil {
 				t.Fatal(err)
@@ -83,5 +85,131 @@ func TestParseEnvNeverEchoesTheValue(t *testing.T) {
 	err = parseEnv(&both)
 	if err == nil || strings.Contains(err.Error(), "s3cr3t") || len(strings.Split(err.Error(), "\n")) != 2 {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// validated loads the environment with a valid database path plus the given
+// overrides and returns Validate's messages.
+func validated(t *testing.T, kv map[string]string) (*Config, []string) {
+	t.Helper()
+	for _, k := range []string{"PRUNE_DB_PATH", "PRUNE_WEB_ORIGIN", "PRUNE_TRUSTED_PROXIES", "PRUNE_MAX_BOARDS", "PRUNE_ALTCHA_COST"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("PRUNE_DB_PATH", "/data/prune.db")
+	for k, v := range kv {
+		t.Setenv(k, v)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, c.Validate()
+}
+
+func TestValidateDBPath(t *testing.T) {
+	for _, tt := range []struct {
+		path string
+		ok   bool
+	}{
+		{"", false}, {"file:x.db", false}, {"FILE:x", false}, {":memory:", false}, {"/data/", false},
+		{"/data/prune.db", true}, {"prune.db", true},
+	} {
+		_, errs := validated(t, map[string]string{"PRUNE_DB_PATH": tt.path})
+		if (len(errs) == 0) != tt.ok {
+			t.Errorf("path %q: errs = %v", tt.path, errs)
+		}
+	}
+}
+
+func TestValidateWebOrigin(t *testing.T) {
+	for _, tt := range []struct {
+		v  string
+		ok bool
+	}{
+		{"https://prune.day", true}, {"https://app.example.com:8443", true}, {"http://localhost", true},
+		{"http://localhost:4321", true}, {"", true},
+		{"http://prune.day", false}, {"https://prune.day/", false}, {"https://prune.day/x", false},
+		{"https://u@prune.day", false}, {"https://prune.day?x=1", false}, {"ftp://x", false},
+		{"http://localhost.evil.com", false}, {"localhost:80", false}, {"https://prune.day#f", false},
+	} {
+		_, errs := validated(t, map[string]string{"PRUNE_WEB_ORIGIN": tt.v})
+		if (len(errs) == 0) != tt.ok {
+			t.Errorf("origin %q: errs = %v", tt.v, errs)
+		}
+	}
+}
+
+func TestValidateTrustedProxies(t *testing.T) {
+	for _, tt := range []struct {
+		v  string
+		ok bool
+	}{
+		{"127.0.0.0/8,::1/128", true}, {"", true}, {"127.0.0.1", false}, {"10.0.0.0/8,", false}, {"nonsense", false},
+	} {
+		c, errs := validated(t, map[string]string{"PRUNE_TRUSTED_PROXIES": tt.v})
+		if (len(errs) == 0) != tt.ok {
+			t.Errorf("proxies %q: errs = %v", tt.v, errs)
+		}
+		if tt.ok && tt.v != "" && len(c.TrustedPrefixes()) != 2 {
+			t.Errorf("prefixes = %v", c.TrustedPrefixes())
+		}
+	}
+}
+
+func TestValidateMaxBoards(t *testing.T) {
+	for v, ok := range map[string]bool{"0": false, "-1": false, "1": true, "2000": true} {
+		_, errs := validated(t, map[string]string{"PRUNE_MAX_BOARDS": v})
+		if (len(errs) == 0) != ok {
+			t.Errorf("max boards %s: errs = %v", v, errs)
+		}
+	}
+}
+
+func TestValidateAltchaCost(t *testing.T) {
+	for v, ok := range map[string]bool{
+		"-1": false, "1": false, "999": false, "50001": false, "10000000": false,
+		"0": true, "1000": true, "5000": true, "50000": true,
+	} {
+		_, errs := validated(t, map[string]string{"PRUNE_ALTCHA_COST": v})
+		if (len(errs) == 0) != ok {
+			t.Errorf("altcha cost %s: errs = %v", v, errs)
+		}
+	}
+}
+
+func TestDefaultsAfterLoad(t *testing.T) {
+	c, errs := validated(t, nil)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if c.MaxBoards != 2000 || c.AltchaCost != 0 || c.EffectiveAltchaCost() != DefaultAltchaCost {
+		t.Fatalf("defaults: %+v", c)
+	}
+	c.AltchaCost = 7000
+	if c.EffectiveAltchaCost() != 7000 {
+		t.Fatal("explicit cost must win")
+	}
+}
+
+func TestErrorsNeverEchoValues(t *testing.T) {
+	for _, name := range []string{"PRUNE_DB_PATH", "PRUNE_WEB_ORIGIN", "PRUNE_TRUSTED_PROXIES"} {
+		_, errs := validated(t, map[string]string{name: "file:SENTINEL/"})
+		if len(errs) == 0 {
+			t.Fatalf("%s: sentinel accepted", name)
+		}
+		if strings.Contains(strings.Join(errs, "|"), "SENTINEL") {
+			t.Errorf("%s: error echoes the value: %v", name, errs)
+		}
+	}
+}
+
+func TestEnvParseErrorsNeverEchoValues(t *testing.T) {
+	for _, name := range []string{"PRUNE_MAX_BOARDS", "PRUNE_ALTCHA_COST"} {
+		t.Setenv(name, "SENTINEL")
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "SENTINEL") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		t.Setenv(name, "")
 	}
 }
