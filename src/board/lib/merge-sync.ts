@@ -1,4 +1,4 @@
-import { canonical, incomingWins, merge, type MergeResult } from "./merge";
+import { canonical, incomingWins, merge, undoMerge, type MergeResult } from "./merge";
 import {
   INBOX_ID,
   SCHEMA_VERSION,
@@ -12,7 +12,7 @@ import {
   type Task,
   type Timestamp,
 } from "./model";
-import { deleteProject, deleteTask, stamp } from "./ops";
+import { stamp } from "./ops";
 
 type Rec = Task | Project;
 
@@ -198,11 +198,16 @@ export function mergeSyncInto(draft: Board, remote: BoardDoc): boolean {
   return true;
 }
 
+/** M1's merge result, plus the purge entries the import dropped, so Undo can put them back. */
+export interface ImportMerge extends MergeResult {
+  unpurged: PurgeEntry[];
+}
+
 /**
  * M1's `merge()`, after one step: an incoming record whose id this board purged
  * comes back later than its purge entry, which is dropped (spec 8.2 step 2).
  */
-export function mergeImport(draft: Board, incoming: BoardDoc, now: number): MergeResult {
+export function mergeImport(draft: Board, incoming: BoardDoc, now: number): ImportMerge {
   const back = <T extends Rec>(r: T): T => {
     const at = draft.purged.get(r.id);
     if (at === undefined) return r;
@@ -213,32 +218,28 @@ export function mergeImport(draft: Board, incoming: BoardDoc, now: number): Merg
     projects: incoming.projects.map(back),
     tasks: incoming.tasks.map(back),
   };
-  for (const r of [...doc.projects, ...doc.tasks]) draft.purged.delete(r.id);
-  return merge(draft, doc);
+  const unpurged: PurgeEntry[] = [];
+  for (const r of [...doc.projects, ...doc.tasks]) {
+    const at = draft.purged.get(r.id);
+    if (at === undefined) continue;
+    unpurged.push({ id: r.id, at });
+    draft.purged.delete(r.id);
+  }
+  return { ...merge(draft, doc), unpurged };
 }
 
 /**
- * Undo as a forward change, so it outlives a push: a record still as the import
- * left it is deleted the way the app deletes it (if the import added it) or
- * restored, both later than the imported copy. Never a purge: the file's source
- * device may hold the same records, and a purge entry would remove them there.
- * A record edited since is left alone.
+ * Reverts this device to its state before the import, for every record still as
+ * the import left it (M1's `undoMerge`): an added record goes, an overwritten one
+ * is back with its own timestamps, and a purge entry the import dropped returns.
+ * A record edited since is left alone. It writes no tombstone and no new purge
+ * entry, so it is safe only because the sync engine holds pushes, in every tab,
+ * while an import's Undo toast is open: an undone import never reaches the server
+ * or another device.
  */
-export function undoImport(draft: Board, r: MergeResult, now: number): void {
-  // Tasks first: deleting a project moves its live tasks to the Inbox, which would
-  // make an imported task differ from `after` and leave it live.
-  const tasksFirst = [
-    ...r.undo.filter((u) => u.kind === "task"),
-    ...r.undo.filter((u) => u.kind === "project"),
-  ];
-  for (const u of tasksFirst) {
-    // `kind` pairs each record with its own map.
-    const map: Map<string, Rec> = u.kind === "task" ? draft.tasks : draft.projects;
-    const current = map.get(u.id);
-    if (!current || canonical(current) !== canonical(u.after)) continue;
-    // `current.updatedAt` is `after.updatedAt`, so each branch stamps later than the import.
-    if (u.before !== null) map.set(u.id, { ...u.before, updatedAt: stamp(u.after.updatedAt, now) });
-    else if (u.kind === "task") deleteTask(draft, u.id, now);
-    else deleteProject(draft, u.id, now);
+export function undoImport(draft: Board, r: ImportMerge): void {
+  undoMerge(draft, r.undo);
+  for (const e of r.unpurged) {
+    if (!draft.tasks.has(e.id) && !draft.projects.has(e.id)) draft.purged.set(e.id, e.at);
   }
 }

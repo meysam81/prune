@@ -1,12 +1,10 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { KEYS, damagedKey, type KV } from "../lib/kv";
-import { mergeSyncInto } from "../lib/merge-sync";
 import { MSG } from "../lib/messages";
 import {
   INBOX_ID,
   iso,
-  toBoard,
   toDoc,
   type BoardDoc,
   type Prefs,
@@ -545,7 +543,7 @@ describe("import", () => {
     expect(s.board.tasks.size).toBe(0);
   });
 
-  test("a valid import writes once, toasts the counts, and its Undo deletes the task", () => {
+  test("a valid import writes once, toasts the counts, and its Undo removes the task", () => {
     const { kv } = storage();
     const s = tab(kv);
     const set = vi.spyOn(kv, "set");
@@ -554,34 +552,31 @@ describe("import", () => {
     expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
     expect(s.columns.todo.map((t) => t.id)).toEqual([X]);
     s.toasts[0]!.undo!();
-    expect(s.columns.todo).toEqual([]);
-    // Deleted, not removed: it stays recoverable, and no purge entry is written.
-    expect(stored(kv).tasks.map((t) => [t.id, t.deletedAt])).toEqual([[X, iso(T0 + 1)]]);
+    expect(s.board.tasks.has(X)).toBe(false);
+    // This device only: no tombstone, no purge entry.
+    expect(stored(kv).tasks).toEqual([]);
     expect(stored(kv).purged).toEqual([]);
   });
 
-  test("a purged record comes back on import; Undo deletes it again, and a sync keeps it deleted", () => {
+  test("a purged record comes back on import; Undo restores the old entry, and a re-import adds it again", () => {
     const { kv } = storage({
       [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), purged: [{ id: X, at: iso(T0) }] }),
     });
     const s = tab(kv);
+    const before = stored(kv);
     clock = T0 + HOUR;
     expect(s.importData(file, file.length)).toBeNull();
     expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
     expect(stored(kv).tasks.map((t) => [t.id, t.updatedAt])).toEqual([[X, iso(T0 + HOUR)]]);
     expect(stored(kv).purged).toEqual([]);
-    // The push after the import sends this document.
-    const pushed = stored(kv);
 
     clock = T0 + 2 * HOUR;
     s.toasts[0]!.undo!();
-    expect(s.columns.todo).toEqual([]);
-    expect(stored(kv).tasks.map((t) => [t.id, t.deletedAt])).toEqual([[X, iso(T0 + 2 * HOUR)]]);
-    expect(stored(kv).purged).toEqual([]);
+    expect(stored(kv)).toEqual(before);
 
-    const draft = toBoard(stored(kv));
-    expect(mergeSyncInto(draft, pushed)).toBe(false);
-    expect(toDoc(draft)).toEqual(stored(kv));
+    expect(s.importData(file, file.length)).toBeNull();
+    expect(s.toasts.at(-1)!.text).toBe("Imported: 1 added, 0 updated.");
+    expect(s.board.tasks.has(X)).toBe(true);
   });
 
   test("the import toast lasts 10000 ms", () => {

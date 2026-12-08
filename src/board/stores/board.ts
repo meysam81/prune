@@ -1,8 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, toRaw } from "vue";
 import { DAMAGED_PREFIX, KEYS, browserKV, listDamaged, type KV } from "../lib/kv";
-import type { MergeResult } from "../lib/merge";
-import { mergeImport, undoImport } from "../lib/merge-sync";
+import { mergeImport, undoImport, type ImportMerge } from "../lib/merge-sync";
 import { MSG } from "../lib/messages";
 import {
   DEFAULT_PREFS,
@@ -326,19 +325,14 @@ export const useBoardStore = defineStore("board", () => {
     return out;
   }
 
-  /**
-   * `bytes` is the file's size (`File.size`). The merge is one commit; its Undo is
-   * another, a forward change, so a sync between the two cannot bring the import back.
-   */
+  /** `bytes` is the file's size (`File.size`). The merge is one commit; its Undo is another. */
   function importData(text: string, bytes: number): string | null {
     const parsed = parseImport(text, bytes, now());
     if (!parsed.ok) return parsed.error;
-    let result: MergeResult = { added: 0, updated: 0, undo: [] };
+    let result: ImportMerge = { added: 0, updated: 0, undo: [], unpurged: [] };
     if (!apply((d, at) => void (result = mergeImport(d, parsed.doc, at)))) return MSG.saveFailed;
     const done = result;
-    toast(MSG.imported(done.added, done.updated), IMPORT_UNDO_MS, (d, at) =>
-      undoImport(d, done, at),
-    );
+    toast(MSG.imported(done.added, done.updated), IMPORT_UNDO_MS, (d) => undoImport(d, done));
     return null;
   }
 
