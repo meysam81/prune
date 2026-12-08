@@ -12,7 +12,7 @@ import (
 // the message.
 type Code string
 
-// Codes of the API error table (spec 6.3), in the spec's order.
+// Codes of the API error table, in the order the API documents them.
 const (
 	CodeInvalid              Code = "invalid"
 	CodeAltcha               Code = "altcha"
@@ -58,7 +58,7 @@ func Write(w http.ResponseWriter, status int, code Code, msg string) {
 // writeFailure is the panic value of a response write that failed. The
 // status line may already be out, so nothing can answer the client; the
 // recovering middleware logs it and closes the request.
-type writeFailure struct{ err error } //nolint:errname // the plan fixes this name
+type writeFailure struct{ err error } //nolint:errname // a panic value, not an error type callers match on
 
 func (f writeFailure) Error() string { return "response write failed" }
 

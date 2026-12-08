@@ -22,7 +22,7 @@ type Deps struct {
 	Digest string
 	// APIMiddleware, when set, is the first middleware of the /api/v1
 	// subtree: it wraps every response there, 404, 405, 413, 500 and
-	// preflights included (CORS, spec 6.4).
+	// preflights included (CORS).
 	APIMiddleware func(http.Handler) http.Handler
 	// Web serves the site on every GET and HEAD outside /api (nil: no site).
 	Web http.Handler
