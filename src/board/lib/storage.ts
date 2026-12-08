@@ -168,49 +168,66 @@ export function loadBoard(
   return damaged(kv, raw, board, salvage.dropped, now);
 }
 
+/** Attempts in total, the first included. */
+const COMMIT_ATTEMPTS = 3;
+
 export function commit(
   kv: KV,
   last: { board: Board; raw: string | null },
   change: Change,
   now: number,
 ): CommitResult {
-  // 1-2. Apply the change to what storage holds now, never to a stale copy.
   let stored: string | null;
   try {
     stored = kv.get(KEYS.board);
   } catch {
     return { ok: false, reason: "blocked" };
   }
-  let base: Board;
-  if (stored === last.raw) {
-    // ponytail: clones the whole board per change; fine up to tens of thousands of tasks
-    base = structuredClone(last.board);
-  } else if (stored === null) {
-    base = newBoard();
-  } else {
-    const doc = parseBoardDoc(parseJson(stored));
-    if (!doc) return { ok: false, reason: "reload" };
-    base = toBoard(doc);
-  }
-  ensureInbox(base, now);
+  for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
+    // 1-2. Apply the change to what storage holds now, never to a stale copy.
+    let base: Board;
+    if (stored === last.raw) {
+      // ponytail: clones the whole board per change; fine up to tens of thousands of tasks
+      base = structuredClone(last.board);
+    } else if (stored === null) {
+      base = newBoard();
+    } else {
+      const doc = parseBoardDoc(parseJson(stored));
+      if (!doc) return { ok: false, reason: "reload" };
+      base = toBoard(doc);
+    }
+    ensureInbox(base, now);
 
-  // 3. Apply, then validate.
-  try {
-    change(base, now);
-  } catch {
-    return { ok: false, reason: "invalid" };
-  }
-  const doc = toDoc(base);
-  if (!boardDocSchema.safeParse(doc).success) return { ok: false, reason: "invalid" };
+    // 3. Apply, then validate.
+    try {
+      change(base, now);
+    } catch {
+      return { ok: false, reason: "invalid" };
+    }
+    const doc = toDoc(base);
+    if (!boardDocSchema.safeParse(doc).success) return { ok: false, reason: "invalid" };
 
-  // 4. Write.
-  const raw = JSON.stringify(doc);
-  try {
-    kv.set(KEYS.board, raw);
-  } catch (e) {
-    return { ok: false, reason: isQuota(e) ? "full" : "blocked" };
+    // 4. Re-read right before writing; another tab that wrote meanwhile gets this change redone on top.
+    // localStorage has no compare-and-set, so this shrinks the window but does not close it.
+    const raw = JSON.stringify(doc);
+    let again: string | null;
+    try {
+      again = kv.get(KEYS.board);
+    } catch {
+      return { ok: false, reason: "blocked" };
+    }
+    if (again !== stored) {
+      stored = again;
+      continue;
+    }
+    try {
+      kv.set(KEYS.board, raw);
+    } catch (e) {
+      return { ok: false, reason: isQuota(e) ? "full" : "blocked" };
+    }
+    return { ok: true, board: base, raw };
   }
-  return { ok: true, board: base, raw };
+  return { ok: false, reason: "reload" };
 }
 
 export function loadPrefs(kv: KV): Prefs {

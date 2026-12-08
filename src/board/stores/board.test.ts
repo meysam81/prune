@@ -495,6 +495,29 @@ describe("tasks", () => {
   });
 });
 
+describe("a lost race", () => {
+  test("shows a notice and reloads, so the edit is not dropped silently", () => {
+    const base = storage({ [KEYS.board]: boardText([]) }).kv;
+    let racing = false;
+    const kv: TestKV = {
+      ...base,
+      get(k) {
+        if (racing && k === KEYS.board) {
+          base.set(KEYS.board, boardText([makeTask({ id: uuid(), title: "from another tab" })]));
+        }
+        return base.get(k);
+      },
+    };
+    const s = tab(kv);
+    racing = true;
+    expect(s.addTask("mine", null)).toBe(false);
+    expect(s.toasts.map((t) => t.text)).toEqual([MSG.conflict]);
+    expect(titles([...s.board.tasks.values()])).toEqual(["from another tab"]);
+    vi.advanceTimersByTime(5000);
+    expect(s.toasts).toEqual([]);
+  });
+});
+
 describe("projects", () => {
   test("two live projects with the same name are listed, either can be renamed away and deleted", () => {
     const { kv } = storage({

@@ -219,7 +219,10 @@ export const useBoardStore = defineStore("board", () => {
     if (r.reason === "full") storageFull.value = true;
     else if (r.reason === "blocked") readonly.value = { reason: "blocked", download: null };
     else if (r.reason === "invalid") toast(MSG.saveFailed, NOTICE_MS);
-    else onStorage({ key: KEYS.board });
+    else {
+      onStorage({ key: KEYS.board });
+      toast(MSG.conflict, NOTICE_MS);
+    }
     return false;
   }
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { KEYS, backupKey, damagedKey, listDamaged, type KV } from "./kv";
 import { DEFAULT_PREFS, EPOCH, INBOX_ID, iso, toDoc, type BoardDoc, type Task } from "./model";
 import { addTask, editTask } from "./ops";
@@ -328,7 +328,86 @@ describe("loadBoard", () => {
   });
 });
 
+/** Another tab: on board read number N (1-based), `other(N)` may first replace the stored text. */
+function racing(other: (n: number) => string | null) {
+  const base = memoryKV();
+  let reads = 0;
+  const kv: KV & { dump(): Record<string, string>; reads(): number } = {
+    ...base,
+    get(k) {
+      if (k === KEYS.board) {
+        reads++;
+        const text = other(reads);
+        if (text !== null) base.set(KEYS.board, text);
+      }
+      return base.get(k);
+    },
+    reads: () => reads,
+  };
+  return { kv, base };
+}
+
+let rid = 0;
+const freshTask = () =>
+  makeTask({ id: `00000000-0000-4000-8000-${String(++rid).padStart(12, "0")}`, title: "other" });
+
 describe("commit", () => {
+  test("another tab writes between the read and the write: both changes survive and change runs again", () => {
+    const { kv, base } = racing((n) => (n === 2 ? docText([makeTask({ id: Y })]) : null));
+    base.set(KEYS.board, docText([]));
+    const last = loaded(base);
+    const change = vi.fn(add(X, "x"));
+    const r = commit(kv, last, change, T0 + 1);
+    expect(r.ok).toBe(true);
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(storedDoc(base).tasks.map((t) => t.id).sort()).toEqual([X, Y]);
+  });
+
+  test("no concurrent write: change runs once and the board is read twice", () => {
+    const { kv, base } = racing(() => null);
+    base.set(KEYS.board, docText([]));
+    const change = vi.fn(add(X, "x"));
+    expect(commit(kv, loaded(base), change, T0 + 1).ok).toBe(true);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(kv.reads()).toBe(2);
+  });
+
+  test("another tab writes on every read: reload after three attempts, nothing of ours written", () => {
+    let lastOther = "";
+    const { kv, base } = racing((n) => (n >= 2 ? (lastOther = docText([freshTask()])) : null));
+    base.set(KEYS.board, docText([]));
+    const change = vi.fn(add(X, "x"));
+    expect(commit(kv, loaded(base), change, T0 + 1)).toEqual({ ok: false, reason: "reload" });
+    expect(change).toHaveBeenCalledTimes(3);
+    expect(base.dump()[KEYS.board]).toBe(lastOther);
+    expect(storedDoc(base).tasks.some((t) => t.id === X)).toBe(false);
+  });
+
+  test("the second read throwing is blocked, storage unchanged", () => {
+    const raw = docText([]);
+    const base = memoryKV();
+    base.set(KEYS.board, raw);
+    let reads = 0;
+    const kv: KV = {
+      ...base,
+      get(k) {
+        if (k === KEYS.board && ++reads === 2) throw new Error("denied");
+        return base.get(k);
+      },
+    };
+    expect(commit(kv, loaded(base), add(X, "x"), T0 + 1)).toEqual({ ok: false, reason: "blocked" });
+    expect(base.dump()[KEYS.board]).toBe(raw);
+  });
+
+  test("change gets a fresh base on each attempt", () => {
+    const { kv, base } = racing((n) => (n === 2 ? docText([freshTask()]) : null));
+    base.set(KEYS.board, docText([]));
+    const drafts: unknown[] = [];
+    commit(kv, loaded(base), (d) => void drafts.push(d), T0 + 1);
+    expect(drafts).toHaveLength(2);
+    expect(drafts[0]).not.toBe(drafts[1]);
+  });
+
   test("two tabs: a stale tab's commit lands on top of the other tab's write", () => {
     const { kv } = store({ [KEYS.board]: docText([]) });
     const a = loaded(kv);
