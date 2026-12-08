@@ -16,7 +16,7 @@ just e2e     # build, then the Playwright tests
 | Variable         | Used by | Meaning                                                                                                                                                                                   |
 | ---------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SITE_URL`       | build   | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`. |
-| `PUBLIC_API_URL` | build   | Origin of the sync API, `https://<host>` (or `http://localhost` / `http://127.0.0.1` with any port). Unset or empty keeps sync off. Adds the origin to the CSP `connect-src`.             |
+| `PUBLIC_API_URL` | build   | Sync API: an absolute `https://<host>` origin (or `http://localhost` / `http://127.0.0.1` with any port), the literal `same-origin`, or unset/empty to keep sync off. Read from the process environment only (`.env` files are ignored). An origin is added to the CSP `connect-src`. |
 
 ## Launch
 

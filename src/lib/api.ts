@@ -1,4 +1,5 @@
 import ky, { HTTPError } from "ky";
+import { apiBase } from "../build-env";
 import { config } from "../config";
 
 const API_CODES = [
@@ -122,4 +123,4 @@ export function createRequest(apiUrl: string | null) {
   };
 }
 
-export const request = createRequest(config.apiUrl);
+export const request = createRequest(apiBase(config.api));

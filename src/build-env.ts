@@ -3,7 +3,7 @@ export type BuildCommand = "dev" | "build" | "preview" | "sync";
 const DEV_SITE_URL = "http://localhost:4321";
 const ERR_REQUIRED = "SITE_URL is required for a build.";
 const ERR_API_SHAPE =
-  "PUBLIC_API_URL must be https://<host>, or http://localhost or http://127.0.0.1 with any port.";
+  "PUBLIC_API_URL must be https://<host>, same-origin, or http://localhost or http://127.0.0.1 with any port.";
 const ERR_SHAPE =
   "SITE_URL must be https://<host>, or http://localhost or http://127.0.0.1 with any port.";
 
@@ -33,21 +33,35 @@ export function readSiteUrl(
       ? { siteUrl: DEV_SITE_URL, errors: [ERR_REQUIRED] }
       : { siteUrl: DEV_SITE_URL, errors: [] };
   }
-  const origin = parseOrigin(raw);
+  const origin = parseOrigin(raw.trim());
   return origin ? { siteUrl: origin, errors: [] } : { siteUrl: DEV_SITE_URL, errors: [ERR_SHAPE] };
 }
 
-export function readPublicEnv(
-  env: Record<string, string | undefined>,
-  // Same signature as readSiteUrl's command; the API origin is optional in every mode.
-  _command: BuildCommand,
-): { apiUrl: string | null; errors: string[] } {
-  const raw = env.PUBLIC_API_URL;
-  if (!raw) return { apiUrl: null, errors: [] };
+export type ApiTarget =
+  | { mode: "off" }
+  | { mode: "same-origin" }
+  | { mode: "origin"; origin: string };
+
+const OFF: ApiTarget = { mode: "off" };
+
+export function readPublicEnv(env: Record<string, string | undefined>): {
+  api: ApiTarget;
+  errors: string[];
+} {
+  const raw = env.PUBLIC_API_URL?.trim();
+  if (!raw) return { api: OFF, errors: [] };
+  if (raw === "same-origin") return { api: { mode: "same-origin" }, errors: [] };
   const origin = parseOrigin(raw);
-  return origin ? { apiUrl: origin, errors: [] } : { apiUrl: null, errors: [ERR_API_SHAPE] };
+  return origin
+    ? { api: { mode: "origin", origin }, errors: [] }
+    : { api: OFF, errors: [ERR_API_SHAPE] };
 }
 
-export function connectSrc(apiUrl: string | null): string {
-  return apiUrl ? `connect-src 'self' ${apiUrl}` : "connect-src 'self'";
+export function connectSrc(api: ApiTarget): string {
+  return api.mode === "origin" ? `connect-src 'self' ${api.origin}` : "connect-src 'self'";
+}
+
+/** null: sync off; "": same origin (relative URLs); otherwise the origin. */
+export function apiBase(api: ApiTarget): string | null {
+  return api.mode === "off" ? null : api.mode === "same-origin" ? "" : api.origin;
 }
