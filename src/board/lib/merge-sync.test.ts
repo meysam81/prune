@@ -3,6 +3,7 @@ import { canonicalDoc, mergeImport, mergeSync, mergeSyncInto, undoImport } from 
 import {
   INBOX_ID,
   iso,
+  newBoard,
   toDoc,
   type BoardDoc,
   type Project,
@@ -291,6 +292,31 @@ describe("mergeSync regressions (review findings)", () => {
     expect(mergeSync(noInbox(), noInbox()).projects).toEqual([]);
     const dead: Project = { ...inboxAt(1, 2), deletedAt: ts(2) };
     expect(projectIn(both(docR([dead]), docR([dead])), INBOX_ID)).toEqual(dead);
+  });
+});
+
+describe("Inbox from different devices", () => {
+  test("a fresh device merged with the server's document equals the server's document, so it does not push", () => {
+    const server = docOf([makeTask({ id: X })]);
+    const local = toDoc(newBoard());
+    expect(canonicalDoc(mergeSync(local, server))).toBe(canonicalDoc(server));
+    expect(canonicalDoc(mergeSync(server, local))).toBe(canonicalDoc(server));
+  });
+
+  test("two Inboxes with different createdAt merge by last write wins, in both orders", () => {
+    const inbox = (c: number, u: number): Project =>
+      makeProject({ id: INBOX_ID, name: "Inbox", createdAt: iso(c), updatedAt: iso(u) });
+    const epoch = docOf([], [inbox(0, 0)]);
+    const early = docOf([], [inbox(T0, T0)]);
+    const late = docOf([], [inbox(T0 - HOUR, T0 + HOUR)]);
+    expect(both(epoch, early).projects).toEqual(early.projects);
+    expect(both(early, late).projects).toEqual(late.projects);
+    // Equal updatedAt, different createdAt: the greater canonical JSON wins, whichever side holds it.
+    const a = docOf([], [inbox(T0 - 5, T0)]);
+    const b = docOf([], [inbox(T0 - 2, T0)]);
+    const winner = canonicalDoc(mergeSync(a, b));
+    expect(canonicalDoc(mergeSync(b, a))).toBe(winner);
+    expect([canonicalDoc(a), canonicalDoc(b)]).toContain(winner);
   });
 });
 

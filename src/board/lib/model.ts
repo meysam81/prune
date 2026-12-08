@@ -92,14 +92,13 @@ export function toDoc(b: Board): BoardDoc {
   };
 }
 
-export function newBoard(now: number): Board {
-  const t = iso(now);
-  const inbox: Project = {
-    id: INBOX_ID,
-    name: "Inbox",
-    createdAt: t,
-    updatedAt: t,
-    deletedAt: null,
-  };
-  return { projects: new Map([[INBOX_ID, inbox]]), tasks: new Map(), purged: new Map() };
+/** The timestamp of a board nobody has written yet: every device's new Inbox carries it, so any real write beats it. */
+export const EPOCH: Timestamp = "1970-01-01T00:00:00.000Z";
+
+export function newInbox(): Project {
+  return { id: INBOX_ID, name: "Inbox", createdAt: EPOCH, updatedAt: EPOCH, deletedAt: null };
+}
+
+export function newBoard(): Board {
+  return { projects: new Map([[INBOX_ID, newInbox()]]), tasks: new Map(), purged: new Map() };
 }

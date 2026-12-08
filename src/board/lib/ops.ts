@@ -3,6 +3,7 @@ import {
   INBOX_ID,
   LIMITS,
   iso,
+  newInbox,
   type Board,
   type Priority,
   type Project,
@@ -199,8 +200,9 @@ export function uniqueName(b: Board, name: string, exceptId?: string): string {
 export function ensureInbox(b: Board, now: number): void {
   const inbox = b.projects.get(INBOX_ID);
   if (!inbox) {
-    addProject(b, { id: INBOX_ID, name: "Inbox" }, now);
+    b.projects.set(INBOX_ID, newInbox());
   } else if (inbox.deletedAt !== null) {
+    // A deleted Inbox record is shown live; reviving it is a local write.
     inbox.deletedAt = null;
     inbox.updatedAt = stamp(inbox.updatedAt, now);
   }

@@ -60,7 +60,7 @@ function upgraded(v: unknown): unknown {
 }
 
 /** Storage refuses writes: show what parses; offer the text when the screen can't show it. */
-function blocked(kv: KV, now: number): LoadResult {
+function blocked(kv: KV): LoadResult {
   let raw: string | null = null;
   try {
     raw = kv.get(KEYS.board);
@@ -71,7 +71,7 @@ function blocked(kv: KV, now: number): LoadResult {
   return {
     kind: "readonly",
     reason: "blocked",
-    board: doc ? toBoard(doc) : newBoard(now),
+    board: doc ? toBoard(doc) : newBoard(),
     download: doc ? null : raw,
   };
 }
@@ -98,7 +98,7 @@ export function loadBoard(
     kv.set(KEYS.probe, "1");
     kv.remove(KEYS.probe);
   } catch (e) {
-    if (!isQuota(e)) return blocked(kv, now);
+    if (!isQuota(e)) return blocked(kv);
   }
 
   // 2. Missing: a new board, first written by the first commit.
@@ -106,21 +106,21 @@ export function loadBoard(
   try {
     raw = kv.get(KEYS.board);
   } catch {
-    return blocked(kv, now);
+    return blocked(kv);
   }
-  if (raw === null) return { kind: "ok", board: newBoard(now), raw: null, salvaged: 0 };
+  if (raw === null) return { kind: "ok", board: newBoard(), raw: null, salvaged: 0 };
 
   // 3. Not an object with a numeric schemaVersion.
   const value = parseJson(raw);
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return damaged(kv, raw, newBoard(now), 0, now);
+    return damaged(kv, raw, newBoard(), 0, now);
   }
   const old: unknown = (value as Record<string, unknown>).schemaVersion;
-  if (typeof old !== "number") return damaged(kv, raw, newBoard(now), 0, now);
+  if (typeof old !== "number") return damaged(kv, raw, newBoard(), 0, now);
 
   // 4. Newer: read-only, nothing written.
   if (old > SCHEMA_VERSION) {
-    return { kind: "readonly", reason: "newer", board: newBoard(now), download: raw };
+    return { kind: "readonly", reason: "newer", board: newBoard(), download: raw };
   }
 
   // 5. Older: every step must exist before the backup is written.
@@ -130,18 +130,18 @@ export function loadBoard(
     const steps: Migration[] = [];
     for (let v = old; v < SCHEMA_VERSION; v++) {
       const step = migrations[v];
-      if (!step) return damaged(kv, raw, newBoard(now), 0, now);
+      if (!step) return damaged(kv, raw, newBoard(), 0, now);
       steps.push(step);
     }
     try {
       kv.set(backupKey(old), raw);
     } catch {
-      return copyFailed(newBoard(now), raw);
+      return copyFailed(newBoard(), raw);
     }
     try {
       doc = steps.reduce((d, step) => step(d), doc);
     } catch {
-      return damaged(kv, raw, newBoard(now), 0, now);
+      return damaged(kv, raw, newBoard(), 0, now);
     }
   }
 
@@ -162,7 +162,7 @@ export function loadBoard(
 
   // 7. Keep every record that passes; quarantine the original text.
   const salvage = salvageBoardDoc(doc);
-  if (!salvage) return damaged(kv, raw, newBoard(now), 0, now);
+  if (!salvage) return damaged(kv, raw, newBoard(), 0, now);
   const board = toBoard(salvage.doc);
   ensureInbox(board, now);
   return damaged(kv, raw, board, salvage.dropped, now);
@@ -186,7 +186,7 @@ export function commit(
     // ponytail: clones the whole board per change; fine up to tens of thousands of tasks
     base = structuredClone(last.board);
   } else if (stored === null) {
-    base = newBoard(now);
+    base = newBoard();
   } else {
     const doc = parseBoardDoc(parseJson(stored));
     if (!doc) return { ok: false, reason: "reload" };

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { KEYS, backupKey, damagedKey, listDamaged, type KV } from "./kv";
-import { DEFAULT_PREFS, INBOX_ID, iso, toDoc, type BoardDoc, type Task } from "./model";
+import { DEFAULT_PREFS, EPOCH, INBOX_ID, iso, toDoc, type BoardDoc, type Task } from "./model";
 import { addTask, editTask } from "./ops";
 import { parseBoardDoc } from "./schema";
 import { MIGRATIONS } from "./migrations";
@@ -76,8 +76,19 @@ describe("loadBoard", () => {
     const r = loadBoard(kv, T0);
     expect(r).toMatchObject({ kind: "ok", raw: null, salvaged: 0 });
     expect([...r.board.projects.keys()]).toEqual([INBOX_ID]);
+    expect(r.board.projects.get(INBOX_ID)).toMatchObject({ createdAt: EPOCH, updatedAt: EPOCH });
     expect(r.board.tasks.size).toBe(0);
     expect(kv.dump()).toEqual({});
+  });
+
+  test("a stored board with a non-epoch Inbox loads byte for byte and writes nothing", () => {
+    const raw = docText([makeTask({ id: X })]);
+    const { kv } = store({ [KEYS.board]: raw });
+    const before = kv.dump();
+    const r = loadBoard(kv, T0 + DAY);
+    expect(r).toMatchObject({ kind: "ok", raw });
+    expect(JSON.stringify(toDoc(r.board))).toBe(raw);
+    expect(kv.dump()).toEqual(before);
   });
 
   test("a valid doc: ok, raw is the stored text, nothing written", () => {
@@ -94,7 +105,11 @@ describe("loadBoard", () => {
     const { kv } = store({ [KEYS.board]: raw });
     const r = loadBoard(kv, T0);
     expect(r).toMatchObject({ kind: "ok", raw, salvaged: 0 });
-    expect(r.board.projects.get(INBOX_ID)?.deletedAt).toBeNull();
+    expect(r.board.projects.get(INBOX_ID)).toMatchObject({
+      deletedAt: null,
+      createdAt: EPOCH,
+      updatedAt: EPOCH,
+    });
     expect([...r.board.tasks.keys()]).toEqual([X]);
     expect(kv.dump()).toEqual({ [KEYS.board]: raw });
   });

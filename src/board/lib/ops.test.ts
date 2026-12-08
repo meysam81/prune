@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { MSG } from "./messages";
-import { INBOX_ID, iso, toDoc, type Board } from "./model";
+import { INBOX_ID, iso, newInbox, toDoc, type Board } from "./model";
 import {
   addProject,
   addTask,
@@ -429,7 +429,7 @@ describe("ensureInbox", () => {
   test("adds Inbox to a board without one", () => {
     const b: Board = { projects: new Map(), tasks: new Map(), purged: new Map() };
     ensureInbox(b, T0);
-    expect(b.projects.get(INBOX_ID)).toMatchObject({ name: "Inbox", deletedAt: null });
+    expect(b.projects.get(INBOX_ID)).toEqual(newInbox());
     valid(b);
   });
 
