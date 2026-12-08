@@ -101,18 +101,17 @@ jobs:
         uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           syft-version: v1.57.2
-      - name: Install goreleaser
+      - name: Snapshot build
         uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
         with:
           version: "v2.20.3"
-          install-only: true
-      # The runner image has no just; Ubuntu's own package runs the recipe.
-      - name: Install just
+          args: release --snapshot --clean --skip=sign
+      # The two scripts `just release-check` runs: the host's binary, laid out
+      # as a downloaded release, checked the way a release is.
+      - name: Check the snapshot binary
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends just
-      - name: Snapshot build and release check
-        run: just release-check
+          scripts/stage-release-assets.sh .goreleaser-dist "$RUNNER_TEMP/release-check"
+          scripts/check-release-binary.sh "$RUNNER_TEMP/release-check"
 
   # The image builds here only when its inputs change; the release pushes it.
   build-image:

@@ -79,19 +79,15 @@ jobs:
             checksums.txt
           sha256sum --ignore-missing -c checksums.txt
       # goreleaser keeps the raw binaries in per-target directories, so the
-      # step above matched only the SBOMs. Lay this host's binary out under its
-      # asset name beside the verified checksums.txt (as `just release-check`
-      # does) and check it: it matches its signed checksum, reports the tag's
-      # version and boots with a /readyz digest equal to that checksum. The
-      # copies live outside .goreleaser-dist, which the attest step reads.
+      # step above matched only the SBOMs. Stage the binaries under their asset
+      # names beside the verified checksums.txt (as `just release-check` does)
+      # and check this host's one: it matches its signed checksum, reports the
+      # tag's version and boots with a /readyz digest equal to that checksum.
+      # The copies live outside .goreleaser-dist, which the attest step reads.
       - name: Check the shipped binary
         run: |
-          stage="$RUNNER_TEMP/release-check"
-          mkdir -p "$stage"
-          jq -r '.[] | select(.type == "Binary" and (.name | startswith("prune_"))) | "\(.path) \(.name)"' \
-            .goreleaser-dist/artifacts.json | while read -r path name; do cp "$path" "$stage/$name"; done
-          cp .goreleaser-dist/checksums.txt "$stage/"
-          scripts/check-release-binary.sh "$stage"
+          scripts/stage-release-assets.sh .goreleaser-dist "$RUNNER_TEMP/release-check"
+          scripts/check-release-binary.sh "$RUNNER_TEMP/release-check"
       # `gh attestation verify <file> --repo meysam81/prune` proves a file was
       # built by this workflow from this repository.
       - name: Attest build provenance

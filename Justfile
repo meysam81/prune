@@ -41,9 +41,5 @@ release-check:
     goreleaser release --snapshot --clean --skip=sign
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
-    # GoReleaser uploads raw binaries under their asset names but keeps them
-    # in per-target directories; lay them out as a downloaded release.
-    jq -r '.[] | select(.type == "Binary" and (.name | startswith("prune_"))) | "\(.path) \(.name)"' \
-        .goreleaser-dist/artifacts.json | while read -r path name; do cp "$path" "$stage/$name"; done
-    cp .goreleaser-dist/checksums.txt "$stage/"
+    scripts/stage-release-assets.sh .goreleaser-dist "$stage"
     scripts/check-release-binary.sh "$stage"
