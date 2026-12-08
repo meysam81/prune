@@ -10,7 +10,7 @@ import {
   type ImportMerge,
 } from "../lib/merge-sync";
 import { MSG } from "../lib/messages";
-import { clearHold, setHold } from "../../sync/hold";
+import { IMPORT_HOLD_MS, clearHold, setHold } from "../../sync/hold";
 import { readMarker } from "../../sync/marker";
 import {
   DEFAULT_PREFS,
@@ -57,8 +57,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDO_MS = 5000;
 const IMPORT_UNDO_MS = 10_000;
 const NOTICE_MS = 5000;
-/** The 10 s Undo toast of an import plus a 2 s margin: pushes wait this long. */
-const IMPORT_HOLD_MS = 12_000;
 const REMINDER_AFTER_MS = 7 * DAY_MS;
 
 const unavailable = (): never => {
@@ -215,7 +213,13 @@ export const useBoardStore = defineStore("board", () => {
     load();
   }
 
-  function toast(text: string, ms: number, undoChange?: Change, focus = false): void {
+  function toast(
+    text: string,
+    ms: number,
+    undoChange?: Change,
+    focus = false,
+    afterUndo?: () => void,
+  ): void {
     const id = ++toastSeq;
     let pending = undoChange ?? null;
     const dismiss = () => {
@@ -227,7 +231,7 @@ export const useBoardStore = defineStore("board", () => {
       const undo = () => {
         const change = pending;
         dismiss();
-        if (change) apply(change);
+        if (change && apply(change)) afterUndo?.();
       };
       toasts.value.push(focus ? { id, text, undo, focus } : { id, text, undo });
     } else {
@@ -397,10 +401,14 @@ export const useBoardStore = defineStore("board", () => {
       return MSG.saveFailed;
     }
     const done = result;
-    toast(MSG.imported(done.added, done.updated), IMPORT_UNDO_MS, (d) => {
-      clearHold(kv);
-      undoImport(d, done);
-    });
+    // The hold goes only once the Undo is saved: a lost Undo leaves the import, and the hold with it.
+    toast(
+      MSG.imported(done.added, done.updated),
+      IMPORT_UNDO_MS,
+      (d) => undoImport(d, done),
+      false,
+      () => clearHold(kv),
+    );
     return null;
   }
 

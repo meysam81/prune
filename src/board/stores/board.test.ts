@@ -700,6 +700,8 @@ describe("damaged data", () => {
   });
 });
 
+const kv_has = (kv: KV, key: string) => kv.get(key) !== null;
+
 describe("import hold", () => {
   const file = exportDoc(boardOf([makeTask({ id: X, title: "from file" })]), T0).json;
   const syncOn = (kv: KV) => writeMarker(kv, { v: 1, boardId: "0".repeat(26), state: "on" });
@@ -717,6 +719,26 @@ describe("import hold", () => {
     kv.set(KEYS.pushHold, "123");
     undo();
     expect(kv.get(KEYS.pushHold)).toBe("123");
+  });
+
+  test("an Undo that loses every race leaves the import and its hold", () => {
+    const base = storage();
+    syncOn(base.kv);
+    const s = tab(base.kv);
+    expect(s.importData(file, file.length)).toBeNull();
+    const undo = s.toasts[0]!.undo!;
+    let racing = true;
+    let n = 0;
+    const get = base.kv.get.bind(base.kv);
+    base.kv.get = (k: string) => {
+      if (racing && k === KEYS.board) {
+        base.kv.set(KEYS.board, boardText([makeTask({ id: uuid(), title: `race${++n}` })]));
+      }
+      return get(k);
+    };
+    undo();
+    racing = false;
+    expect(kv_has(base.kv, KEYS.pushHold)).toBe(true);
   });
 
   test("an import that cannot be saved leaves no hold", () => {
