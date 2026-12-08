@@ -2,3 +2,4 @@ bun.lock
 dist/
 .astro/
 LICENSE
+.goreleaser-dist/

@@ -10,3 +10,8 @@ docs/.claude/
 .claude/
 .envrc
 .direnv/
+/prune
+/.goreleaser-dist/
+*.db
+*.db-*
+.env
