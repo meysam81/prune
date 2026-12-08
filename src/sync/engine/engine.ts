@@ -60,6 +60,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
    * share a number, so a `304` for a version this device saw earlier proves nothing.
    */
   let fresh = true;
+  /** Set when the server asked us to wait (429, 503): automatic triggers keep to it. */
+  let notBefore = 0;
 
   function setStatus(s: SyncStatus): void {
     if (
@@ -218,12 +220,16 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       return;
     }
     const retryAfter = err.retryAfter === null ? 0 : err.retryAfter * 1000;
-    const wait = () => schedule(Math.min(MAX_RETRY_AFTER_MS, Math.max(backoff(), retryAfter)));
+    const wait = (): number => {
+      const ms = Math.min(MAX_RETRY_AFTER_MS, Math.max(backoff(), retryAfter));
+      schedule(ms);
+      return ms;
+    };
     switch (err.code) {
       case "rate_limited":
       case "unavailable":
         setStatus({ kind: "syncing" });
-        wait();
+        notBefore = Date.now() + wait();
         return;
       case "network":
       case "unreadable":
@@ -277,6 +283,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       if (status.kind !== "synced") setStatus({ kind: "syncing" });
       await sync(keys, deps.transport(keys));
       failures = 0;
+      notBefore = 0;
       setStatus({ kind: "synced" });
     } catch (err) {
       fail(err);
@@ -306,6 +313,11 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   /** Timers, events and local changes: a sticky pause stays until the user acts. */
   function autoSync(): void {
     if (status.kind === "paused" && STICKY.includes(status.reason)) return;
+    const wait = notBefore - Date.now();
+    if (wait > 0) {
+      schedule(wait);
+      return;
+    }
     void runCycle(true);
   }
 

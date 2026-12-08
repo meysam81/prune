@@ -265,6 +265,43 @@ describe("failures", () => {
     }
   });
 
+  test("Retry-After is waited out: no automatic request inside it, one after it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const r = await rig();
+      r.server.failNext(1, "rate", 120);
+      r.dev.port.add("a");
+      await r.engine.syncNow();
+      expect(r.timers.scheduled()).toContain(120_000);
+      r.seen.length = 0;
+      r.dev.port.add("b");
+      r.timers.fireAll(); // the debounce and the retry timer, long before 120 s
+      r.engine.onVisible();
+      r.engine.onOnline();
+      r.engine.onStorage(KEYS.board);
+      r.engine.onStorage(KEYS.pushHold);
+      await new Promise((res) => setTimeout(res, 0));
+      expect(r.seen).toEqual([]);
+      vi.setSystemTime(Date.now() + 121_000);
+      r.timers.fireAll();
+      await vi.waitFor(() => expect(r.seen.length).toBeGreaterThan(0));
+      await r.engine.syncNow();
+      expect(titlesOf(await serverDoc(r))).toEqual(["a", "b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a user's Sync now bypasses the wait", async () => {
+    const r = await rig();
+    r.server.failNext(1, "rate", 120);
+    await r.engine.syncNow();
+    r.seen.length = 0;
+    await r.engine.syncNow();
+    expect(r.seen.length).toBeGreaterThan(0);
+    expect(kind(r)).toBe("synced");
+  });
+
   test("a Retry-After above the cap is capped at 300 s", async () => {
     const r = await rig();
     r.server.failNext(1, "rate", 3600);
