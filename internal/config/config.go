@@ -154,10 +154,10 @@ func (c *Config) Validate() (errs []string) {
 		errs = append(errs, msg)
 	}
 	if !validWebOrigin(c.WebOrigin) {
-		errs = append(errs, "PRUNE_WEB_ORIGIN must be an https origin or http://localhost[:port]")
+		errs = append(errs, "PRUNE_WEB_ORIGIN must be an https origin or http://localhost[:port], with a port from 1 to 65535 when given")
 	}
 	if !validProxies(c.TrustedProxies) {
-		errs = append(errs, "PRUNE_TRUSTED_PROXIES must be a comma-separated list of CIDRs")
+		errs = append(errs, "PRUNE_TRUSTED_PROXIES must be a comma-separated list of CIDRs, none of length zero")
 	}
 	if c.MaxBoards < 1 {
 		errs = append(errs, "PRUNE_MAX_BOARDS must be at least 1")
@@ -188,6 +188,14 @@ func validWebOrigin(v string) bool {
 	if err != nil || v != strings.ToLower(v) || u.Host == "" || u.Scheme+"://"+u.Host != v {
 		return false
 	}
+	if strings.HasSuffix(u.Host, ":") { // a colon with no port
+		return false
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
 	switch u.Scheme {
 	case "https":
 		return true
@@ -199,7 +207,8 @@ func validWebOrigin(v string) bool {
 
 func validProxies(list []string) bool {
 	for _, s := range list {
-		if _, err := netip.ParsePrefix(s); err != nil {
+		// A zero-length prefix would trust every X-Forwarded-For.
+		if p, err := netip.ParsePrefix(s); err != nil || p.Bits() == 0 {
 			return false
 		}
 	}

@@ -64,6 +64,11 @@ func (s *Store) Reap(ctx context.Context, today int64) (ReapResult, error) {
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
+	// Ceiling: TRUNCATE waits for readers, and the pool's one connection waits
+	// with it, up to the 5 s busy timeout, while another process (the hourly
+	// backup) holds a read transaction. A request can therefore wait up to
+	// 5 s, at most once per housekeeping pass and only while an outside reader
+	// is active. Accepted, not redesigned.
 	var busy, logFrames, checkpointed int
 	if err := s.conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed); err != nil {
 		return res, fmt.Errorf("storage: checkpoint: %w", err)

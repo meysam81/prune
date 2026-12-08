@@ -131,7 +131,8 @@ func TestValidateWebOrigin(t *testing.T) {
 		{"http://localhost:4321", true}, {"", true},
 		{"http://prune.day", false}, {"https://prune.day/", false}, {"https://prune.day/x", false},
 		{"https://u@prune.day", false}, {"https://prune.day?x=1", false}, {"ftp://x", false},
-		{"http://localhost.evil.com", false}, {"localhost:80", false}, {"https://prune.day#f", false},
+		{"http://localhost.evil.com", false},
+		{"https://prune.day:", false}, {"https://prune.day:0", false}, {"https://prune.day:65536", false}, {"http://localhost:", false}, {"https://prune.day:443", true}, {"localhost:80", false}, {"https://prune.day#f", false},
 	} {
 		_, errs := validated(t, map[string]string{"PRUNE_WEB_ORIGIN": tt.v})
 		if (len(errs) == 0) != tt.ok {
@@ -145,7 +146,7 @@ func TestValidateTrustedProxies(t *testing.T) {
 		v  string
 		ok bool
 	}{
-		{"127.0.0.0/8,::1/128", true}, {"", true}, {"127.0.0.1", false}, {"10.0.0.0/8,", false}, {"nonsense", false},
+		{"127.0.0.0/8,::1/128", true}, {"", true}, {"127.0.0.1", false}, {"0.0.0.0/0", false}, {"::/0", false}, {"10.0.0.0/8,0.0.0.0/0", false}, {"10.0.0.0/8,", false}, {"nonsense", false},
 	} {
 		c, errs := validated(t, map[string]string{"PRUNE_TRUSTED_PROXIES": tt.v})
 		if (len(errs) == 0) != tt.ok {
