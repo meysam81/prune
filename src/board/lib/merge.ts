@@ -28,7 +28,7 @@ export function canonical(r: Rec): string {
  * Decided on the file's record as written: absent locally, or the later
  * `updatedAt`, or on a tie the greater canonical JSON, so every device agrees.
  */
-function incomingWins(local: Rec | undefined, incoming: Rec): boolean {
+export function incomingWins(local: Rec | undefined, incoming: Rec): boolean {
   if (!local) return true;
   const a = Date.parse(incoming.updatedAt);
   const b = Date.parse(local.updatedAt);

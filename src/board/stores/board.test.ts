@@ -1,17 +1,19 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { KEYS, damagedKey, type KV } from "../lib/kv";
+import { mergeSyncInto } from "../lib/merge-sync";
 import { MSG } from "../lib/messages";
 import {
   INBOX_ID,
   iso,
+  toBoard,
   toDoc,
   type BoardDoc,
   type Prefs,
   type Project,
   type Task,
 } from "../lib/model";
-import { DAY, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
+import { DAY, HOUR, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
 
@@ -554,6 +556,29 @@ describe("import", () => {
     s.toasts[0]!.undo!();
     expect(s.board.tasks.has(X)).toBe(false);
     expect(stored(kv).tasks).toEqual([]);
+  });
+
+  test("a purged record comes back on import; Undo purges it again, and a sync keeps it gone", () => {
+    const { kv } = storage({
+      [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), purged: [{ id: X, at: iso(T0) }] }),
+    });
+    const s = tab(kv);
+    clock = T0 + HOUR;
+    expect(s.importData(file, file.length)).toBeNull();
+    expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
+    expect(stored(kv).tasks.map((t) => [t.id, t.updatedAt])).toEqual([[X, iso(T0 + HOUR)]]);
+    expect(stored(kv).purged).toEqual([]);
+    // The push after the import sends this document.
+    const pushed = stored(kv);
+
+    clock = T0 + 2 * HOUR;
+    s.toasts[0]!.undo!();
+    expect(s.board.tasks.has(X)).toBe(false);
+    expect(stored(kv).purged).toEqual([{ id: X, at: iso(T0 + 2 * HOUR) }]);
+
+    const draft = toBoard(stored(kv));
+    expect(mergeSyncInto(draft, pushed)).toBe(false);
+    expect(toDoc(draft)).toEqual(stored(kv));
   });
 
   test("the import toast lasts 10000 ms", () => {
