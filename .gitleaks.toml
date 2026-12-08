@@ -1,0 +1,12 @@
+title = "prune gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public test vectors that read as keys"
+
+paths = [
+  # A frozen ALTCHA proof-of-work vector (nonce, salt, signature, derived key).
+  '''^src/sync/altcha/fixture\.json$''',
+]
