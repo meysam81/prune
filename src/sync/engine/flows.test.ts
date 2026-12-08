@@ -274,7 +274,7 @@ const refusals: {
 }[] = [
   {
     name: "507 full",
-    arrange: (s) => ((hooks.beforePut = () => s.r.server.failNext(1, "full")), null),
+    arrange: (s) => ((hooks.beforePut = () => s.r.server.failNext(1, "full", 2, "PUT")), null),
     expected: { kind: "full" },
   },
   {
@@ -398,8 +398,16 @@ describe("refusals leave nothing behind", () => {
       ) => Promise<Partial<Parameters<typeof attachBare>[2]>>;
       refusal: CreateRefusal["kind"];
     }[] = [
-      { name: "full", prepare: async (s) => (s.failNext(1, "full"), {}), refusal: "full" },
-      { name: "rate", prepare: async (s) => (s.failNext(1, "rate"), {}), refusal: "rate" },
+      {
+        name: "full",
+        prepare: async (s) => (s.failNext(1, "full", 2, "PUT"), {}),
+        refusal: "full",
+      },
+      {
+        name: "rate",
+        prepare: async (s) => (s.failNext(1, "rate", 2, "PUT"), {}),
+        refusal: "rate",
+      },
       {
         name: "slow",
         prepare: async () => ({ altcha: () => failingJob(new AltchaError("deadline")) }),
@@ -967,5 +975,230 @@ describe("every flow runs under the flow lock", () => {
       async () => expect(r.server.board(r.keys.boardId)).toBeUndefined(),
     );
     expect(out).toEqual({ kind: "ok" });
+  });
+});
+
+describe("review fixes: clock, probes, guards and results", () => {
+  const tick = () => new Promise((res) => setTimeout(res, 40));
+
+  test("m1: a create with the clock a day off pauses clock and keeps the record", async () => {
+    const r = bareRig({ altcha: okJob });
+    r.server.setSkew(2 * 86_400_000);
+    expect(await r.engine.turnOn(await testSecret(0), okJob())).toEqual({ kind: "offline" });
+    expect(status(r)).toEqual({ kind: "paused", reason: "clock" });
+    expect(await r.dev.store.loadPending()).not.toBeNull();
+    r.server.setSkew(0);
+    await r.engine.start();
+    expect(status(r)).toEqual({ kind: "synced" });
+    expect(await r.dev.store.loadPending()).toBeNull();
+  });
+
+  test("m2: a resumed create looks for the board before solving, and never solves for an existing one", async () => {
+    const server = createFakeServer();
+    const first = await rig({ server });
+    first.dev.port.add("there");
+    await first.engine.syncNow();
+    const dev = newDevice();
+    const keys = await strandedCreate(dev, 0);
+    let solves = 0;
+    const counting = () => (solves++, okJob());
+    let refuse = true;
+    const r = attachBare(dev, server, {
+      altcha: counting,
+      port: (d) => ({
+        ...d.port,
+        mergeRemote: (doc) =>
+          refuse ? { kind: "failed", reason: "full" } : d.port.mergeRemote(doc),
+      }),
+    });
+    for (let i = 0; i < 3; i++) await r.engine.start();
+    expect(solves).toBe(0);
+    expect(await dev.store.loadPending()).not.toBeNull();
+    refuse = false;
+    await r.engine.start();
+    expect(solves).toBe(0);
+    expect(await dev.store.loadPending()).toBeNull();
+    expect(dev.port.doc().tasks.map((t) => t.title)).toEqual(["there"]);
+    expect(status(r)).toEqual({ kind: "synced" });
+    void keys;
+  });
+
+  test("m2: with no board yet the resume solves once", async () => {
+    const dev = newDevice();
+    await strandedCreate(dev, 0);
+    let solves = 0;
+    const r = attachBare(dev, createFakeServer(), { altcha: () => (solves++, okJob()) });
+    await r.engine.start();
+    expect(solves).toBe(1);
+    expect(await dev.store.loadPending()).toBeNull();
+  });
+
+  test("m4: replaced belongs to its board: after the marker moves, a 404 is gone", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server, altcha: okJob });
+    const b = attachBare(newDevice(a.dev), server, { altcha: okJob });
+    const c = bareRig({ server, altcha: okJob });
+    await seedDevice(c.dev, server, await testSecret(0), { create: false });
+    await c.engine.replaceKit(await testSecret(3), okJob());
+    expect(await b.engine.replaceKit(await testSecret(1), okJob())).toEqual({
+      kind: "replacedElsewhere",
+    });
+    expect(status(b)).toEqual({ kind: "paused", reason: "replaced" });
+    const seven = await rig({ server, secret: 7 });
+    expect(await a.engine.joinWithKit(await testSecret(7))).toMatchObject({ kind: "joined" });
+    server.drop(seven.keys.boardId);
+    await b.engine.syncNow();
+    expect(status(b)).toEqual({ kind: "paused", reason: "gone" });
+  });
+
+  test("m5: no second pending record: a stuck replace is not overwritten, turn on is refused while on", async () => {
+    const server = createFakeServer();
+    const r = await rig({ server, altcha: okJob });
+    server.failNext(1, "network", null, "DELETE");
+    expect(await r.engine.replaceKit(await testSecret(1), okJob())).toEqual({ kind: "offline" });
+    const stuck = await r.dev.store.loadPending();
+    expect(stuck).toMatchObject({ kind: "rotation", phase: "deleting-old" });
+    const second = await keysOf(2);
+    expect(await r.engine.replaceKit(await testSecret(2), okJob())).toEqual({ kind: "refused" });
+    expect(await r.dev.store.loadPending()).toEqual(stuck);
+    expect(await r.dev.store.loadKeys(second.boardId)).toBeNull();
+    expect(server.board(second.boardId)).toBeUndefined();
+    expect(await r.engine.turnOn(await testSecret(4), okJob())).toEqual({ kind: "refused" });
+    expect(await r.dev.store.loadPending()).toEqual(stuck);
+    // The stuck replace itself is still finished by the next start.
+    await r.engine.start();
+    expect(await r.dev.store.loadPending()).toBeNull();
+    expect(server.board(r.keys.boardId)).toBeUndefined();
+  });
+
+  test("m5: turn on while already on is refused and changes nothing", async () => {
+    const r = await rig({ altcha: okJob });
+    expect(await r.engine.turnOn(await testSecret(4), okJob())).toEqual({ kind: "refused" });
+    expect(readMarker(r.dev.kv)!.boardId).toBe(r.keys.boardId);
+    expect(await r.dev.store.loadKeys((await keysOf(4)).boardId)).toBeNull();
+  });
+
+  test("m6: turn off clears the record before the marker, so a failure cannot bring the board back", async () => {
+    let armed = false;
+    const dev = newDevice(undefined, {
+      store: memoryStore({
+        beforeWrite: (op) => {
+          if (armed && op === "deleteBoard") throw new Error("idb");
+        },
+      }),
+    });
+    await strandedCreate(dev, 0);
+    const r = attachBare(dev, createFakeServer(), { altcha: okJob });
+    armed = true;
+    await expect(r.engine.turnOff()).rejects.toThrow("idb");
+    armed = false;
+    expect(await dev.store.loadPending()).toBeNull();
+    await r.engine.start();
+    expect(r.server.log).toEqual([]);
+  });
+
+  test("m6: a cycle in another tab cannot bring the state back after turn off", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    let held = false;
+    a.dev.port.add("x");
+    const b = attachBare(newDevice(a.dev), server, {
+      before: async (m) => {
+        if (m === "GET" && !held) {
+          held = true;
+          await gate;
+        }
+      },
+    });
+    const cycle = b.engine.syncNow();
+    await tick();
+    await a.engine.turnOff();
+    release();
+    await cycle;
+    expect(await a.dev.store.loadState(a.keys.boardId)).toBeNull();
+    expect(server.log.filter((l) => l.method === "PUT")).toHaveLength(1);
+  });
+
+  test("m7: a cycle abandons its push when the marker moved to another board", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const other = await keysOf(5);
+    a.dev.port.add("x");
+    const b = attachBare(newDevice(a.dev), server, {
+      port: (d) => ({
+        ...d.port,
+        doc: () => {
+          writeMarker(d.kv, { v: 1, boardId: other.boardId, state: "on" });
+          return d.port.doc();
+        },
+      }),
+    });
+    const before = server.log.length;
+    await b.engine.syncNow();
+    expect(server.log.slice(before).filter((l) => l.method === "PUT")).toEqual([]);
+  });
+
+  test("m8: no flow rejects with an API or proof error", async () => {
+    // The adopting GET after a create race is rate limited.
+    const server = createFakeServer();
+    await rig({ server });
+    server.omitConflictBoard(true);
+    server.failNext(1, "rate", 3, "GET");
+    const b = bareRig({ server, altcha: okJob });
+    // The create PUT answers 409 without the board; the signed GET is then refused with 429.
+    expect(await b.engine.turnOn(await testSecret(0), okJob())).toEqual({ kind: "offline" });
+    expect(await b.dev.store.loadPending()).not.toBeNull();
+
+    // A create race lost to another key: the GET says 401, so the id is taken.
+    const s2 = createFakeServer();
+    s2.raceNextCreateWithOtherKey();
+    const c = bareRig({ server: s2 });
+    expect(await c.engine.turnOn(await testSecret(0), okJob())).toEqual({ kind: "restart" });
+    expect(await c.dev.store.loadKeys((await keysOf(0)).boardId)).toBeNull();
+    expect(await c.dev.store.loadPending()).toBeNull();
+
+    // A job that fails with something else is a refusal, not a rejection and not a loop.
+    const d = bareRig();
+    expect(await d.engine.turnOn(await testSecret(0), failingJob(new Error("boom")))).toEqual({
+      kind: "refused",
+    });
+    expect(await d.dev.store.loadPending()).toBeNull();
+    const dev = newDevice();
+    await strandedCreate(dev, 0);
+    const e = attachBare(dev, createFakeServer(), { altcha: () => failingJob(new Error("boom")) });
+    await e.engine.start();
+    expect(await dev.store.loadPending()).toBeNull();
+    expect(e.notices).toEqual([{ kind: "resume-refused", refusal: { kind: "refused" } }]);
+
+    // Joining while the server answers with a page that is not JSON is offline.
+    const f = bareRig({ server });
+    server.failNext(1, "html");
+    expect(await f.engine.joinWithKit(await testSecret(0))).toEqual({ kind: "offline" });
+  });
+
+  test("m11: a lost replace whose new board cannot be deleted keeps the keys and the record, and retries", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server, altcha: okJob });
+    const c = attachBare(newDevice(), server, { altcha: okJob });
+    await seedDevice(c.dev, server, await testSecret(0), { create: false });
+    await c.engine.replaceKit(await testSecret(3), okJob());
+    const mine = await keysOf(1);
+    let deletes = 0;
+    const lost = attachBare(a.dev, server, {
+      altcha: okJob,
+      before: (m) => {
+        if (m === "DELETE" && ++deletes === 2) server.failNext(1, "network", null, "DELETE");
+      },
+    });
+    expect(await lost.engine.replaceKit(await testSecret(1), okJob())).toEqual({ kind: "offline" });
+    expect(await a.dev.store.loadKeys(mine.boardId)).not.toBeNull();
+    expect(server.board(mine.boardId)).toBeDefined();
+    expect(await a.dev.store.loadPending()).toMatchObject({ phase: "dropping-new" });
+    await lost.engine.start();
+    expect(server.board(mine.boardId)).toBeUndefined();
+    expect(await a.dev.store.loadPending()).toBeNull();
+    expect(status(lost)).toEqual({ kind: "paused", reason: "replaced" });
   });
 });

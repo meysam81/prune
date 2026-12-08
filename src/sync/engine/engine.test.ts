@@ -490,6 +490,25 @@ describe("an import undone inside its hold", () => {
   });
 });
 
+describe("m9 and m3: a vanished row and a far-off hold", () => {
+  test("a 404 on an update PUT is confirmed with a GET and ends as gone, not error", async () => {
+    const r = await rig();
+    r.dev.port.add("x");
+    r.server.vanishOnNextUpdate();
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("gone");
+  });
+
+  test("a stored hold far in the future does not block pushes", async () => {
+    const r = await rig();
+    r.dev.port.add("x");
+    setHold(r.dev.kv, Date.now() + 1e12);
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    expect(r.puts()).toBe(1);
+  });
+});
+
 describe("a sticky pause", () => {
   test("automatic triggers send nothing; start() runs again", async () => {
     const r = await rig();
@@ -575,7 +594,8 @@ describe("pending records and flows", () => {
     r.dev.port.add("a");
     await r.engine.syncNow();
     expect(tryRun).toHaveBeenCalledTimes(1);
-    expect(r.puts()).toBe(0);
+    // The resume found the board, adopted it and cleared the record; the cycle went on.
+    expect(await r.dev.store.loadPending()).toBeNull();
   });
 
   test("when a sibling holds the lock no request is made", async () => {

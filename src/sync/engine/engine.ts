@@ -53,8 +53,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   let rollbackTold = false;
   /** Flows running in this tab; the periodic cycle skips while it is above zero. */
   let flowDepth = 0;
-  /** Another device replaced the kit (this tab's own replace lost): a 404 stays `replaced`. */
-  let replaced = false;
+  /** The board that another device replaced (this tab's own replace lost): its 404 is `replaced`. */
+  let replacedBoard: string | null = null;
   /**
    * The first pull after `start()` is unconditional: after a server restore two versions can
    * share a number, so a `304` for a version this device saw earlier proves nothing.
@@ -84,12 +84,18 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     return null;
   }
 
+  /** A browser wraps a delay above 2^31 - 1 ms, so a far-off time would fire at once. */
+  const MAX_DELAY_MS = 2 ** 31 - 1;
+
   function schedule(ms: number): void {
     next = clearTimer(next);
-    next = timers.set(() => {
-      next = null;
-      autoSync();
-    }, ms);
+    next = timers.set(
+      () => {
+        next = null;
+        autoSync();
+      },
+      Math.min(ms, MAX_DELAY_MS),
+    );
   }
 
   function armPoll(): void {
@@ -109,7 +115,13 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     let state: BoardState | null = await store.loadState(keys.boardId);
     let rollback = false;
 
+    /** Another tab turned sync off or moved it to another board: leave this board alone. */
+    function stillActive(): void {
+      if (readMarker(kv)?.boardId !== keys.boardId) throw new Halt();
+    }
+
     async function take(env: Envelope): Promise<"ok" | "reload"> {
+      stillActive();
       const t = await takeRemote({ store, port }, keys, state, env);
       if (t.kind === "problem") {
         if (t.reason === "update") {
@@ -148,7 +160,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     let ifNoneMatch = !fresh && state?.lastServerDoc ? state.lastServerVer : null;
     for (let attempt = 0; ; attempt++) {
       const out = await transport.get(ifNoneMatch);
-      if (out.kind === "notFound") pause(replaced ? "replaced" : "gone");
+      if (out.kind === "notFound") pause(replacedBoard === keys.boardId ? "replaced" : "gone");
       if (out.kind === "notModified" && state?.lastServerDoc) break;
       if (out.kind === "notModified") {
         ifNoneMatch = null;
@@ -172,6 +184,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       }
       const last = state!.lastServerDoc!;
       const snapshot = port.doc();
+      stillActive(); // right before the PUT, after everything that took time
       if (!force && canonicalDoc(mergeSync(snapshot, last)) === canonicalDoc(last)) return;
       force = false;
       setStatus({ kind: "syncing" });
@@ -187,13 +200,20 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       try {
         put = await transport.put({ baseVer: state!.lastServerVer, envelope });
       } catch (err) {
-        if (err instanceof ApiError && err.code === "invalid") {
+        if (err instanceof ApiError && (err.code === "invalid" || err.code === "not_found")) {
           const check = await transport.get(null);
-          return pause(check.kind === "notFound" ? (replaced ? "replaced" : "gone") : "error");
+          return pause(
+            check.kind === "notFound"
+              ? replacedBoard === keys.boardId
+                ? "replaced"
+                : "gone"
+              : "error",
+          );
         }
         throw err;
       }
       if (put.kind === "ok") {
+        stillActive();
         state = await store.advanceState(keys.boardId, {
           maxSeenVer: Math.max(state!.maxSeenVer, ver),
           lastServerVer: ver,
@@ -205,7 +225,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       let env = put.board;
       if (env === null) {
         const fetched = await transport.get(null);
-        if (fetched.kind === "notFound") pause(replaced ? "replaced" : "gone");
+        if (fetched.kind === "notFound")
+          pause(replacedBoard === keys.boardId ? "replaced" : "gone");
         if (fetched.kind !== "ok") continue;
         env = fetched.env;
       }
@@ -374,7 +395,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     syncNow,
     afterFlow,
     inFlow,
-    markReplaced: (on) => void (replaced = on),
+    markReplaced: (boardId) => void (replacedBoard = boardId),
     haltTimers() {
       next = clearTimer(next);
       debounce = clearTimer(debounce);
