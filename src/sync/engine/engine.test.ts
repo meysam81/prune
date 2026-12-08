@@ -106,33 +106,6 @@ describe("push and pull", () => {
     expect(a2.seen.filter((s) => s.method === "PUT").map((s) => s.status)).toEqual([409]);
     expect(kind(a2)).toBe("synced");
   });
-
-  test("a 409 without a board does a GET first", async () => {
-    const server = createFakeServer();
-    const a = await rig({ server });
-    const b = attach(newDevice(), server, a.keys);
-    await seedDevice(b.dev, server, await testSecret(0), { create: false });
-    b.dev.port.add("from b");
-    a.dev.port.add("from a");
-    let first = true;
-    const a2 = attach(a.dev, server, a.keys, {
-      before: async (m) => {
-        if (m === "PUT" && first) {
-          first = false;
-          server.omitConflictBoard(true);
-          await b.engine.syncNow();
-        }
-      },
-    });
-    await a2.engine.syncNow();
-    expect(a2.seen.map((s) => `${s.method} ${s.status}`)).toEqual([
-      "GET 200",
-      "PUT 409",
-      "GET 200",
-      "PUT 200",
-    ]);
-    expect(titlesOf(await serverDoc(a))).toEqual(["from a", "from b"]);
-  });
 });
 
 describe("a server that replays an older board", () => {

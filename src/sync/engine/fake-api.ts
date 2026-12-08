@@ -1,5 +1,8 @@
 // A fake of spec 6 for the engine's tests: it parses the Authorization header as strictly as
-// the server does, checks the clock window, verifies signatures, and answers as `request()` does.
+// the server does, checks the clock window, verifies signatures, validates the envelope and
+// `baseVer`, and answers as `request()` does. It leaves out what the end-to-end tests against
+// the real API cover: 415, 405, query strings, body size, the byte budget, the transfer gate,
+// the per-IP create limit and the board count.
 import { ApiError, type ApiResult, type RequestFn } from "../../lib/api";
 import { b64u, isId, unb64u, utf8, type Bytes } from "../crypto/bytes";
 import type { Envelope } from "../crypto/envelope";
@@ -16,10 +19,34 @@ export interface FakeServer {
   setSkew(ms: number): void;
   rollback(boardId: string, env: Envelope): void;
   drop(boardId: string): void;
-  failNext(n: number, kind: FailKind, retryAfter?: number | null): void;
+  /** The next `n` requests (of `method` when given) fail as `kind`; `retryAfter` defaults to 2. */
+  failNext(
+    n: number,
+    kind: FailKind,
+    retryAfter?: number | null,
+    method?: "GET" | "PUT" | "DELETE",
+  ): void;
+  /** A create that loses a race to an existing board answers 409 without the board. */
   omitConflictBoard(on: boolean): void;
+  /** The next update finds its row gone after the signature check: 404. */
+  vanishOnNextUpdate(): void;
+  /** The next create loses a race to a board under another key: 409 without board, then 401. */
+  raceNextCreateWithOtherKey(): void;
   board(boardId: string): Envelope | undefined;
   log: { method: string; baseVer?: number }[];
+}
+
+const MAX_PADDED = 512 * 1024;
+
+/** The bytes of canonical unpadded base64url, or null for anything else. */
+function canonical(s: unknown): Uint8Array | null {
+  if (typeof s !== "string" || !/^[A-Za-z0-9_-]*$/.test(s)) return null;
+  try {
+    const bytes = unb64u(s);
+    return b64u(bytes) === s ? bytes : null;
+  } catch {
+    return null;
+  }
 }
 
 const AUTH =
@@ -31,11 +58,14 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
   const spent = new Set<string>();
   let skew = 0;
   let omit = false;
-  let fails: { n: number; kind: FailKind; retryAfter: number | null } = {
-    n: 0,
-    kind: "network",
-    retryAfter: null,
-  };
+  let vanish = false;
+  let raceOtherKey = false;
+  let fails: {
+    n: number;
+    kind: FailKind;
+    retryAfter: number | null;
+    method: string | null;
+  } = { n: 0, kind: "network", retryAfter: null, method: null };
   const log: FakeServer["log"] = [];
   const serverNow = () => real() - skew;
   const date = () => new Date(serverNow()).toUTCString();
@@ -56,7 +86,7 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
     path: string,
     init: { body?: string; headers?: Record<string, string> } = {},
   ) => {
-    if (fails.n > 0) {
+    if (fails.n > 0 && (fails.method === null || fails.method === method)) {
       fails.n--;
       const { kind, retryAfter } = fails;
       if (kind === "network") throw new ApiError(0, "network");
@@ -116,15 +146,16 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
       throw err(400, "invalid");
     }
     const env = req.envelope;
-    if (
-      typeof req.baseVer !== "number" ||
-      !env ||
-      env.v !== 1 ||
-      !Number.isSafeInteger(env.ver) ||
-      env.ver < 1
-    )
+    if (!Number.isSafeInteger(req.baseVer) || (req.baseVer as number) < 0)
       throw err(400, "invalid");
-    log.push({ method, baseVer: req.baseVer });
+    const baseVer = req.baseVer as number;
+    if (!env || env.v !== 1 || !Number.isSafeInteger(env.ver) || env.ver < 1)
+      throw err(400, "invalid");
+    const n = canonical(env.n);
+    const ct = canonical(env.ct);
+    if (n === null || n.length !== 12 || ct === null || ct.length < 16) throw err(400, "invalid");
+    if (ct.length > MAX_PADDED + 16) throw err(413, "too_large");
+    log.push({ method, baseVer });
     const conflict = () =>
       new ApiError(
         409,
@@ -132,20 +163,32 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
         {
           code: "conflict",
           message: "conflict",
-          ...(omit || !row ? {} : { board: structuredClone(row.env) }),
+          ...(!row || (omit && baseVer === 0) ? {} : { board: structuredClone(row.env) }),
         },
         null,
         date(),
       );
+    if (row && vanish && baseVer > 0) {
+      vanish = false;
+      rows.delete(id);
+      throw err(404, "not_found");
+    }
     if (row) {
-      if (row.env.ver !== req.baseVer || env.ver <= req.baseVer) throw conflict();
+      if (row.env.ver !== baseVer || env.ver <= baseVer) throw conflict();
       row.env = structuredClone(env);
       return ok(200, { ver: env.ver } as T);
     }
-    if (req.baseVer !== 0) throw err(400, "invalid");
+    if (baseVer !== 0) throw err(400, "invalid");
     if (typeof req.altcha !== "string" || req.altcha === "" || spent.has(req.altcha))
       throw err(400, "altcha");
     spent.add(req.altcha);
+    if (raceOtherKey) {
+      raceOtherKey = false;
+      const other = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      const raw = new Uint8Array(await crypto.subtle.exportKey("raw", other.publicKey));
+      rows.set(id, { key: raw, env: structuredClone(env) });
+      throw new ApiError(409, "conflict", { code: "conflict", message: "conflict" }, null, date());
+    }
     rows.set(id, { key: pub, env: structuredClone(env) });
     return ok(201, { ver: env.ver } as T);
   };
@@ -155,8 +198,11 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
     setSkew: (ms) => void (skew = ms),
     rollback: (id, env) => void (rows.get(id)!.env = structuredClone(env)),
     drop: (id) => void rows.delete(id),
-    failNext: (n, kind, retryAfter = 2) => void (fails = { n, kind, retryAfter }),
+    failNext: (n, kind, retryAfter = 2, method) =>
+      void (fails = { n, kind, retryAfter, method: method ?? null }),
     omitConflictBoard: (on) => void (omit = on),
+    vanishOnNextUpdate: () => void (vanish = true),
+    raceNextCreateWithOtherKey: () => void (raceOtherKey = true),
     board: (id) => rows.get(id)?.env,
     log,
   };

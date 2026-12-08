@@ -52,8 +52,13 @@ describe("transport against the fake", () => {
     });
     const stale = await t.transport.put({ baseVer: 1, envelope: await t.env(3) });
     expect(stale).toMatchObject({ kind: "conflict", board: { ver: 2 } });
+    // Only a create race (baseVer 0 against an existing board) comes without the board.
     t.server.omitConflictBoard(true);
-    expect(await t.transport.put({ baseVer: 1, envelope: await t.env(3) })).toEqual({
+    expect(await t.transport.put({ baseVer: 1, envelope: await t.env(3) })).toMatchObject({
+      kind: "conflict",
+      board: { ver: 2 },
+    });
+    expect(await t.transport.put({ baseVer: 0, envelope: await t.env(3), altcha: "p2" })).toEqual({
       kind: "conflict",
       board: null,
     });

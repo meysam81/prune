@@ -65,7 +65,7 @@ describe("devices converge across crashes, lost responses and server restores", 
         rigs.push(mk(d, i));
       }
       rigs[0] = mk(first.dev, 0) as Rig;
-      rigs = rigs.map((r, i) => ({ ...mk(devs[i]!, i), keys: first.keys }) as Rig);
+      rigs = rigs.map((_r, i) => ({ ...mk(devs[i]!, i), keys: first.keys }) as Rig);
       const added: string[] = [];
       const history: Envelope[] = [];
       const snap = () => {
