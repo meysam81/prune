@@ -489,7 +489,9 @@ describe("tasks", () => {
 
   test("the purge confirmation says an edit from another device brings a record back only with sync on", () => {
     expect(
-      MSG.confirmPurge(2, 1, true).endsWith("A task edited on another device after this comes back."),
+      MSG.confirmPurge(2, 1, true).endsWith(
+        "A task edited on another device after this comes back.",
+      ),
     ).toBe(true);
     expect(MSG.confirmPurge(2, 1, false)).not.toContain("another device");
   });
@@ -532,7 +534,11 @@ describe("projects", () => {
     expect(s.liveProjects.map((p) => p.name)).toEqual(["Other", "Work"]);
     s.deleteProject(P);
     expect(s.liveProjects.map((p) => p.id)).toEqual([X]);
-    expect(stored(kv).tasks.map((t) => t.projectId).sort()).toEqual([INBOX_ID, X].sort());
+    expect(
+      stored(kv)
+        .tasks.map((t) => t.projectId)
+        .sort(),
+    ).toEqual([INBOX_ID, X].sort());
   });
 
   test("addProject validates, then creates the project and switches the view to it", () => {

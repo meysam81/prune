@@ -360,7 +360,11 @@ describe("commit", () => {
     const r = commit(kv, last, change, T0 + 1);
     expect(r.ok).toBe(true);
     expect(change).toHaveBeenCalledTimes(2);
-    expect(storedDoc(base).tasks.map((t) => t.id).sort()).toEqual([X, Y]);
+    expect(
+      storedDoc(base)
+        .tasks.map((t) => t.id)
+        .sort(),
+    ).toEqual([X, Y]);
   });
 
   test("no concurrent write: change runs once and the board is read twice", () => {

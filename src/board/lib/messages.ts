@@ -7,7 +7,8 @@ export const MSG = {
   nameTaken: "You already have a project with this name.",
   saveFailed: "That change couldn't be saved.",
   // DRAFT COPY: the owner reviews this wording.
-  conflict: "Your change collided with an edit from another tab, so it wasn't saved. Please try again.",
+  conflict:
+    "Your change collided with an edit from another tab, so it wasn't saved. Please try again.",
   storageFull:
     "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.",
   blocked: "This browser isn't letting prune save. Allow site data for this site, then reload.",

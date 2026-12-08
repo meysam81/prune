@@ -211,10 +211,7 @@ function allOrders(docs: BoardDoc[]): string[] {
 
 const m1Docs = (): [BoardDoc, BoardDoc, BoardDoc] => [
   docR(
-    [
-      inboxAt(2, 2),
-      { id: R3, name: "Cafe", createdAt: ts(0), updatedAt: ts(1), deletedAt: null },
-    ],
+    [inboxAt(2, 2), { id: R3, name: "Cafe", createdAt: ts(0), updatedAt: ts(1), deletedAt: null }],
     [taskR({ projectId: R3 })],
   ),
   docR([
