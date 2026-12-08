@@ -1,13 +1,24 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, toRaw } from "vue";
 import { DAMAGED_PREFIX, KEYS, browserKV, listDamaged, type KV } from "../lib/kv";
-import { mergeImport, undoImport, type ImportMerge } from "../lib/merge-sync";
+import {
+  canonicalDoc,
+  mergeImport,
+  mergeSync,
+  mergeSyncInto,
+  undoImport,
+  type ImportMerge,
+} from "../lib/merge-sync";
 import { MSG } from "../lib/messages";
+import { clearHold, setHold } from "../../sync/hold";
+import { readMarker } from "../../sync/marker";
 import {
   DEFAULT_PREFS,
   INBOX_ID,
   iso,
+  toDoc,
   type Board,
+  type BoardDoc,
   type Prefs,
   type Priority,
   type Status,
@@ -46,6 +57,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDO_MS = 5000;
 const IMPORT_UNDO_MS = 10_000;
 const NOTICE_MS = 5000;
+/** The 10 s Undo toast of an import plus a 2 s margin: pushes wait this long. */
+const IMPORT_HOLD_MS = 12_000;
 const REMINDER_AFTER_MS = 7 * DAY_MS;
 
 const unavailable = (): never => {
@@ -89,6 +102,15 @@ function hasRecords(b: Board): boolean {
   return b.tasks.size > 0 || [...b.projects.keys()].some((id) => id !== INBOX_ID);
 }
 
+/** What a sync merge reports; the engine decides what each failure means. */
+export type MergeOutcome =
+  | { kind: "changed" }
+  | { kind: "unchanged" }
+  | { kind: "failed"; reason: "reload" | "full" | "blocked" | "invalid" | "readonly" };
+
+type ApplyResult =
+  { ok: true } | { ok: false; reason: "full" | "blocked" | "invalid" | "reload" | "readonly" };
+
 export const useBoardStore = defineStore("board", () => {
   let kv: KV = blockedKV;
   let now: () => number = Date.now;
@@ -98,6 +120,7 @@ export const useBoardStore = defineStore("board", () => {
   let raw: string | null = null;
   let persistAsked = false;
   let toastSeq = 0;
+  const changeListeners = new Set<() => void>();
 
   // Never deep-reactive: `commit` structuredClones the board, which throws on a Vue proxy.
   const board = shallowRef<Board>({ projects: new Map(), tasks: new Map(), purged: new Map() });
@@ -165,7 +188,12 @@ export const useBoardStore = defineStore("board", () => {
     }
   }
 
-  function load(): void {
+  function notifyChange(): void {
+    for (const cb of changeListeners) cb();
+  }
+
+  function load(): boolean {
+    const before = raw;
     const r = loadBoard(kv, now());
     if (r.kind === "ok") {
       readonly.value = null;
@@ -175,6 +203,7 @@ export const useBoardStore = defineStore("board", () => {
       setBoard(r.board, null);
     }
     damaged.value = listDamagedSafe();
+    return before !== raw;
   }
 
   function init(deps: StoreDeps = {}): void {
@@ -208,22 +237,49 @@ export const useBoardStore = defineStore("board", () => {
   }
 
   /** The only way a change reaches storage; an Undo is a change too, never a snapshot write. */
-  function apply(change: Change): boolean {
-    if (readonly.value !== null) return false;
+  function applyResult(change: Change): ApplyResult {
+    if (readonly.value !== null) return { ok: false, reason: "readonly" };
     const r = commit(kv, { board: toRaw(board.value), raw }, change, now());
     if (r.ok) {
       storageFull.value = false;
       setBoard(r.board, r.raw);
-      return true;
+      notifyChange();
+      return { ok: true };
     }
     if (r.reason === "full") storageFull.value = true;
     else if (r.reason === "blocked") readonly.value = { reason: "blocked", download: null };
-    else if (r.reason === "invalid") toast(MSG.saveFailed, NOTICE_MS);
-    else {
-      onStorage({ key: KEYS.board });
-      toast(MSG.conflict, NOTICE_MS);
-    }
+    else if (r.reason === "reload") onStorage({ key: KEYS.board });
+    return { ok: false, reason: r.reason };
+  }
+
+  /** `applyResult` plus the user-facing toasts; a sync merge never goes through here. */
+  function apply(change: Change): boolean {
+    const r = applyResult(change);
+    if (r.ok) return true;
+    if (r.reason === "invalid") toast(MSG.saveFailed, NOTICE_MS);
+    else if (r.reason === "reload") toast(MSG.conflict, NOTICE_MS);
     return false;
+  }
+
+  /** The sync engine's way in: merge `remote` into the stored board, silently. */
+  function mergeRemote(remote: BoardDoc): MergeOutcome {
+    if (readonly.value !== null) return { kind: "failed", reason: "readonly" };
+    const local = toDoc(toRaw(board.value));
+    if (canonicalDoc(mergeSync(local, remote)) === canonicalDoc(local))
+      return { kind: "unchanged" };
+    let changed = false;
+    const r = applyResult((d) => void (changed = mergeSyncInto(d, remote)));
+    if (!r.ok) return { kind: "failed", reason: r.reason };
+    return { kind: changed ? "changed" : "unchanged" };
+  }
+
+  function docSnapshot(): BoardDoc {
+    return structuredClone(toDoc(toRaw(board.value)));
+  }
+
+  function onLocalChange(cb: () => void): () => void {
+    changeListeners.add(cb);
+    return () => void changeListeners.delete(cb);
   }
 
   function onStorage(e: { key: string | null }): void {
@@ -236,7 +292,7 @@ export const useBoardStore = defineStore("board", () => {
     }
     // Every load writes prune:probe, so other tabs hear probe events: only the board matters.
     if (e.key !== KEYS.board && e.key !== null) return;
-    load();
+    if (load()) notifyChange();
   }
 
   /** Asked once, on the first task ever; the answer is stored even when the browser declines. */
@@ -333,9 +389,18 @@ export const useBoardStore = defineStore("board", () => {
     const parsed = parseImport(text, bytes, now());
     if (!parsed.ok) return parsed.error;
     let result: ImportMerge = { added: 0, updated: 0, undo: [], unpurged: [] };
-    if (!apply((d, at) => void (result = mergeImport(d, parsed.doc, at)))) return MSG.saveFailed;
+    // Date.now(), not the store clock: the hold is compared across the tabs of one device.
+    const held = readMarker(kv) !== null;
+    if (held) setHold(kv, Date.now() + IMPORT_HOLD_MS);
+    if (!apply((d, at) => void (result = mergeImport(d, parsed.doc, at)))) {
+      if (held) clearHold(kv);
+      return MSG.saveFailed;
+    }
     const done = result;
-    toast(MSG.imported(done.added, done.updated), IMPORT_UNDO_MS, (d) => undoImport(d, done));
+    toast(MSG.imported(done.added, done.updated), IMPORT_UNDO_MS, (d) => {
+      clearHold(kv);
+      undoImport(d, done);
+    });
     return null;
   }
 
@@ -401,5 +466,8 @@ export const useBoardStore = defineStore("board", () => {
     downloadDamaged,
     deleteDamaged,
     readonlyDownload,
+    docSnapshot,
+    mergeRemote,
+    onLocalChange,
   };
 });

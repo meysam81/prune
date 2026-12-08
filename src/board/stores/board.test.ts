@@ -12,6 +12,7 @@ import {
   type Task,
 } from "../lib/model";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
+import { writeMarker } from "../../sync/marker";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
 
@@ -696,5 +697,125 @@ describe("damaged data", () => {
     b.onStorage({ key });
     expect(b.damaged).toEqual([]);
     expect(b.downloadedDamaged.has(key)).toBe(false);
+  });
+});
+
+describe("import hold", () => {
+  const file = exportDoc(boardOf([makeTask({ id: X, title: "from file" })]), T0).json;
+  const syncOn = (kv: KV) => writeMarker(kv, { v: 1, boardId: "0".repeat(26), state: "on" });
+
+  test("with sync on, an import holds pushes for 12 s and Undo releases the hold once", () => {
+    const { kv } = storage();
+    syncOn(kv);
+    const s = tab(kv);
+    expect(s.importData(file, file.length)).toBeNull();
+    expect(Number(kv.get(KEYS.pushHold))).toBeGreaterThanOrEqual(Date.now() + 12_000 - 50);
+    expect(Number(kv.get(KEYS.pushHold))).toBeLessThanOrEqual(Date.now() + 12_000 + 50);
+    const undo = s.toasts[0]!.undo!;
+    undo();
+    expect(kv.get(KEYS.pushHold)).toBeNull();
+    kv.set(KEYS.pushHold, "123");
+    undo();
+    expect(kv.get(KEYS.pushHold)).toBe("123");
+  });
+
+  test("an import that cannot be saved leaves no hold", () => {
+    const { kv, failWith } = storage();
+    syncOn(kv);
+    const s = tab(kv);
+    failWith(failSet(KEYS.board, quota));
+    expect(s.importData(file, file.length)).toBe(MSG.saveFailed);
+    expect(kv.get(KEYS.pushHold)).toBeNull();
+  });
+
+  test("without the sync marker no hold key is written", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    s.importData(file, file.length);
+    expect(kv.get(KEYS.pushHold)).toBeNull();
+  });
+});
+
+describe("sync hooks", () => {
+  const remoteWith = (title: string): BoardDoc => toDoc(boardOf([makeTask({ id: Y, title })]));
+
+  test("mergeRemote reports changed, notifies once, and unchanged writes nothing", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([makeTask({ id: X, title: "x" })]) });
+    const s = tab(kv);
+    const cb = vi.fn();
+    s.onLocalChange(cb);
+    expect(s.mergeRemote(remoteWith("r"))).toEqual({ kind: "changed" });
+    expect(titles(stored(kv).tasks)).toEqual(["r", "x"]);
+    expect(cb).toHaveBeenCalledTimes(1);
+    const before = kv.dump()[KEYS.board];
+    const set = vi.spyOn(kv, "set");
+    expect(s.mergeRemote(remoteWith("r"))).toEqual({ kind: "unchanged" });
+    expect(boardWrites(set)).toBe(0);
+    expect(kv.dump()[KEYS.board]).toBe(before);
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+
+  test("mergeRemote failures: readonly, full, blocked", () => {
+    const ro = storage({
+      [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), schemaVersion: 99 }),
+    });
+    expect(tab(ro.kv).mergeRemote(remoteWith("r"))).toEqual({ kind: "failed", reason: "readonly" });
+
+    const full = storage({ [KEYS.board]: boardText([]) });
+    const f = tab(full.kv);
+    full.failWith(failSet(KEYS.board, quota));
+    expect(f.mergeRemote(remoteWith("r"))).toEqual({ kind: "failed", reason: "full" });
+    expect(f.board.tasks.size).toBe(0);
+
+    const blocked = storage({ [KEYS.board]: boardText([]) });
+    const b = tab(blocked.kv);
+    blocked.failWith(failSet(KEYS.board, () => new DOMException("no", "SecurityError")));
+    expect(b.mergeRemote(remoteWith("r"))).toEqual({ kind: "failed", reason: "blocked" });
+  });
+
+  test("a lost race is reload without a toast; a user edit under it still toasts", () => {
+    const base = storage({ [KEYS.board]: boardText([]) }).kv;
+    let racing = false;
+    const kv: TestKV = {
+      ...base,
+      get(k) {
+        if (racing && k === KEYS.board) {
+          base.set(KEYS.board, boardText([makeTask({ id: uuid(), title: "from another tab" })]));
+        }
+        return base.get(k);
+      },
+    };
+    const s = tab(kv);
+    racing = true;
+    expect(s.mergeRemote(remoteWith("r"))).toEqual({ kind: "failed", reason: "reload" });
+    expect(s.toasts).toEqual([]);
+    expect(s.addTask("mine", null)).toBe(false);
+    expect(s.toasts.map((t) => t.text)).toEqual([MSG.conflict]);
+  });
+
+  test("onLocalChange fires for a local edit and a changed board from another tab, not for probes", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([]) });
+    const s = tab(kv);
+    const cb = vi.fn();
+    const off = s.onLocalChange(cb);
+    s.addTask("a", null);
+    expect(cb).toHaveBeenCalledTimes(1);
+    s.onStorage({ key: KEYS.probe });
+    expect(cb).toHaveBeenCalledTimes(1);
+    kv.set(KEYS.board, boardText([makeTask({ id: Y, title: "other" })]));
+    s.onStorage({ key: KEYS.board });
+    expect(cb).toHaveBeenCalledTimes(2);
+    off();
+    s.addTask("b", null);
+    expect(cb).toHaveBeenCalledTimes(2);
+  });
+
+  test("docSnapshot equals the board's document and shares nothing with it", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([makeTask({ id: X, title: "x" })]) });
+    const s = tab(kv);
+    const snap = s.docSnapshot();
+    expect(snap).toEqual(toDoc(s.board));
+    snap.tasks[0]!.title = "changed";
+    expect(s.board.tasks.get(X)!.title).toBe("x");
   });
 });
