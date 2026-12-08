@@ -34,7 +34,8 @@ async function onPick(e: Event): Promise<void> {
 
 function purge(): void {
   const { tasks, projects } = store.pendingPurge;
-  if (window.confirm(MSG.confirmPurge(tasks, projects))) store.purgeDeleted();
+  // plan 04 passes the sync-on signal here
+  if (window.confirm(MSG.confirmPurge(tasks, projects, false))) store.purgeDeleted();
 }
 
 const items = computed<MenuItem[]>(() => {

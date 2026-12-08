@@ -487,10 +487,11 @@ describe("tasks", () => {
     ).toEqual([X, P].sort());
   });
 
-  test("the purge confirmation says an edit from another device brings a record back", () => {
+  test("the purge confirmation says an edit from another device brings a record back only with sync on", () => {
     expect(
-      MSG.confirmPurge(2, 1).endsWith("A task edited on another device after this comes back."),
+      MSG.confirmPurge(2, 1, true).endsWith("A task edited on another device after this comes back."),
     ).toBe(true);
+    expect(MSG.confirmPurge(2, 1, false)).not.toContain("another device");
   });
 });
 

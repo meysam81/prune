@@ -157,7 +157,8 @@ test("removing deleted tasks permanently asks first and drops them from the expo
     void d.accept();
   });
   await btn(page, "Remove deleted tasks permanently…").click();
-  expect(message).toBe(MSG.confirmPurge(1, 0));
+  expect(message).toBe(MSG.confirmPurge(1, 0, false));
+  expect(message).not.toContain("another device");
 
   const after = await readFile(await (await exportFile(page)).path(), "utf8");
   expect(after).not.toContain("doomed task");

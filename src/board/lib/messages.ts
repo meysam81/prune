@@ -22,8 +22,8 @@ export const MSG = {
   deletedElsewhere: "This task was deleted in another tab.",
   confirmDeleteProject: (n: number, name: string) =>
     `Move ${n} ${n === 1 ? "task" : "tasks"} to Inbox and delete ${name}?`,
-  confirmPurge: (tasks: number, projects: number) =>
-    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them. A task edited on another device after this comes back.`,
+  confirmPurge: (tasks: number, projects: number, syncOn: boolean) =>
+    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them.${syncOn ? " A task edited on another device after this comes back." : ""}`,
   safariHelp:
     "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
   exportReminder: (days: number | null) =>
