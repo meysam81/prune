@@ -5,7 +5,11 @@ import { solveAltcha, type AltchaChallenge } from "./solve";
 
 export interface AltchaJob {
   result(): Promise<string>;
-  /** After the server answered `400 altcha`: fetch, solve and resolve a new payload. */
+  /**
+   * After the server answered `400 altcha`: fetch, solve and resolve a new payload, with
+   * no retry. After `cancel()` it rejects `Error("altcha")`; callers never renew a
+   * cancelled job.
+   */
   renew(): Promise<string>;
   cancel(): void;
 }
@@ -40,10 +44,12 @@ function solveInWorker(worker: Worker, challenge: AltchaChallenge, signal: Abort
       if (e.data.type === "done" && typeof e.data.payload === "string") resolve(e.data.payload);
       else reject(new Error(e.data.message ?? "altcha"));
     };
-    worker.onerror = () => {
+    const onFail = () => {
       finish();
       reject(new Error("worker"));
     };
+    worker.onerror = onFail;
+    worker.onmessageerror = onFail;
     worker.postMessage({ type: "solve", challenge });
   });
 }

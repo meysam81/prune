@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./fixture.json";
 import { startAltcha } from "./client";
 import { keyMatchesPrefix, solveAltcha, type AltchaChallenge } from "./solve";
@@ -12,6 +12,8 @@ function decode(payload: string) {
   };
 }
 
+afterEach(() => vi.restoreAllMocks());
+
 describe("solveAltcha", () => {
   it("solves the frozen fixture and echoes the challenge untouched", async () => {
     const payload = await solveAltcha(challenge);
@@ -22,10 +24,44 @@ describe("solveAltcha", () => {
     expect(out.challenge).toEqual(challenge);
   });
 
+  it("yields to the event loop every 25 derivations, not before", async () => {
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const seen: number[] = [];
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      seen.push(derive.mock.calls.length);
+      return real(fn, ms);
+    }) as typeof setTimeout);
+    await solveAltcha(challenge);
+    expect(seen).toEqual([25, 50, 75, 100, 125, 150, 175]);
+  });
+
+  it("stops deriving at the loop top once aborted", async () => {
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const ctl = new AbortController();
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      ctl.abort();
+      return real(fn, ms);
+    }) as typeof setTimeout);
+    expect(await solveAltcha(challenge, { signal: ctl.signal })).toBeNull();
+    expect(derive).toHaveBeenCalledTimes(25);
+  });
+
   it("returns null when aborted", async () => {
     const ctl = new AbortController();
     ctl.abort();
     expect(await solveAltcha(challenge, { signal: ctl.signal })).toBeNull();
+  });
+
+  it("rejects a non-hex or over-long keyPrefix before deriving anything", async () => {
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    for (const keyPrefix of ["zz", "0x", "0".repeat(65)]) {
+      const c = { ...challenge, parameters: { ...challenge.parameters, keyPrefix } };
+      await expect(solveAltcha(c)).rejects.toThrow("unsupported");
+    }
+    expect(derive).not.toHaveBeenCalled();
+    derive.mockRestore();
   });
 
   it("rejects any algorithm but PBKDF2/SHA-256", async () => {
@@ -64,6 +100,67 @@ describe("startAltcha", () => {
     const job = startAltcha(async () => challenge, { makeWorker: () => fake as unknown as Worker });
     expect(decode(await job.result()).solution.counter).toBe(fixture.counter);
     expect(fake.terminate).toHaveBeenCalled();
+  });
+
+  function fakeWorker() {
+    return {
+      onmessage: null as null | ((e: { data: unknown }) => void),
+      onerror: null as null | (() => void),
+      onmessageerror: null as null | (() => void),
+      postMessage: vi.fn(),
+      terminate: vi.fn(),
+    };
+  }
+
+  it("uses a worker's payload without solving on the main thread", async () => {
+    const fake = fakeWorker();
+    fake.postMessage.mockImplementation(() =>
+      queueMicrotask(() => fake.onmessage?.({ data: { type: "done", payload: "from-worker" } })),
+    );
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const job = startAltcha(async () => challenge, { makeWorker: () => fake as unknown as Worker });
+    expect(await job.result()).toBe("from-worker");
+    expect(derive).not.toHaveBeenCalled();
+    expect(fake.terminate).toHaveBeenCalled();
+  });
+
+  it("falls back once when the worker reports a messageerror", async () => {
+    const fake = fakeWorker();
+    fake.postMessage.mockImplementation(() => queueMicrotask(() => fake.onmessageerror?.()));
+    const job = startAltcha(async () => challenge, { makeWorker: () => fake as unknown as Worker });
+    expect(decode(await job.result()).solution.counter).toBe(fixture.counter);
+  });
+
+  it("cancel terminates the worker and rejects the result", async () => {
+    const fake = fakeWorker();
+    const job = startAltcha(async () => challenge, { makeWorker: () => fake as unknown as Worker });
+    await vi.waitFor(() => expect(fake.postMessage).toHaveBeenCalled());
+    job.cancel();
+    await expect(job.result()).rejects.toThrow("altcha");
+    expect(fake.terminate).toHaveBeenCalled();
+    expect(fake.postMessage).toHaveBeenCalledWith({ type: "cancel" });
+  });
+
+  it("cancel stops the main-thread solve before it finds a key", async () => {
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const real = globalThis.setTimeout;
+    let job: ReturnType<typeof startAltcha> | undefined;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+      job?.cancel();
+      return real(fn, ms);
+    }) as typeof setTimeout);
+    job = startAltcha(async () => challenge, noWorker);
+    await expect(job.result()).rejects.toThrow("altcha");
+    expect(derive).toHaveBeenCalledTimes(25);
+  });
+
+  it("renew does not retry when its solve fails", async () => {
+    const bad = { ...challenge, parameters: { ...challenge.parameters, algorithm: "x" } };
+    const fetchChallenge = vi.fn().mockResolvedValueOnce(challenge).mockResolvedValue(bad);
+    const job = startAltcha(fetchChallenge, noWorker);
+    await job.result();
+    await expect(job.renew()).rejects.toThrow("altcha");
+    expect(fetchChallenge).toHaveBeenCalledTimes(2);
   });
 
   it("never judges expiry on the client", async () => {

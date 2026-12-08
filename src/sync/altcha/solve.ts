@@ -56,6 +56,10 @@ export async function solveAltcha(
 ): Promise<string | null> {
   const p = c.parameters;
   if (p.algorithm !== "PBKDF2/SHA-256") throw new Error("unsupported");
+  // ponytail: cost and keyLength are not bounded here; the server sets the ceiling.
+  if (!/^[0-9a-f]*$/i.test(p.keyPrefix) || p.keyPrefix.length > p.keyLength * 2) {
+    throw new Error("unsupported");
+  }
   const { signal } = opts;
   const nonce = fromHex(p.nonce);
   const salt = fromHex(p.salt);
@@ -64,8 +68,8 @@ export async function solveAltcha(
   const view = new DataView(password.buffer);
 
   for (let counter = 0; ; counter++) {
-    if (signal?.aborted) return null;
     if (counter > 0 && counter % YIELD_EVERY === 0) await tick();
+    if (signal?.aborted) return null;
     view.setUint32(nonce.length, counter);
     const base = await crypto.subtle.importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
     const bits = await crypto.subtle.deriveBits(
