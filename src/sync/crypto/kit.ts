@@ -1,4 +1,4 @@
-// The Recovery Kit code (spec 6.1): 16 random bytes as 26 Crockford characters
+// The Recovery Kit code: 16 random bytes as 26 Crockford characters
 // (128 bits and 2 zero pad bits), then 2 check characters, in four groups of seven:
 // XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX.
 //
@@ -33,7 +33,7 @@ export async function formatKit(secret: Uint8Array): Promise<string> {
 }
 
 /**
- * Spec 6.1 exactly: ASCII letters to upper case, spaces, tabs, line breaks and dashes
+ * The kit grammar exactly: ASCII letters to upper case, spaces, tabs, line breaks and dashes
  * dropped, I and L read as 1, O as 0. Any other character stays, for parseKit to refuse.
  */
 export function normaliseKit(text: string): string {

@@ -1,4 +1,4 @@
-// Keys of spec 4: everything derives from the Recovery Kit secret with HKDF-SHA-256.
+// Everything derives from the Recovery Kit secret with HKDF-SHA-256.
 // boardId (public lookup), the Ed25519 signing key and the AES-256-GCM board key.
 import { crockford, concat, fromHex, unb64u, utf8, type Bytes } from "./bytes";
 

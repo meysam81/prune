@@ -139,17 +139,30 @@ describe("seal and open", () => {
     expect(await failure(openBoard(badJson, dek, boardId))).toBe("format");
   });
 
-  test("authenticated plaintext whose padded size is not a power of two in range is a format failure", async () => {
+  test("authenticated, validly padded JSON whose size is not a power of two in range is a format failure", async () => {
     const { dek, boardId } = await sealed();
+    const json = utf8("{}");
     for (const size of [4095, 5000, 2048, 2 * MAX_PADDED]) {
       const plain = new Uint8Array(size);
-      plain[0] = 0x7b;
-      plain[size - 1] = 0x80;
+      plain.set(json);
+      plain[json.length] = 0x80;
       expect(await failure(openBoard(await envelopeOf(plain), dek, boardId))).toBe("format");
     }
+    // The same JSON at a legal size opens, so only the size was wrong above.
+    const ok = new Uint8Array(4096);
+    ok.set(json);
+    ok[json.length] = 0x80;
+    expect(await openBoard(await envelopeOf(ok), dek, boardId)).toEqual({});
   });
 
-  test("the AAD layout of spec 5 (envelopes on the server must stay readable)", () => {
+  test("authenticated bytes that are not valid UTF-8 are a format failure, never repaired", async () => {
+    const { dek, boardId } = await sealed();
+    // `"` 0xff `"` would parse as a string if invalid bytes were replaced with U+FFFD.
+    const plain = padPlain(new Uint8Array([0x22, 0xff, 0x22]));
+    expect(await failure(openBoard(await envelopeOf(plain), dek, boardId))).toBe("format");
+  });
+
+  test("the AAD layout (envelopes on the server must stay readable)", () => {
     expect(boardAad("A", 2 ** 40 + 5)).toEqual(
       new Uint8Array([...utf8("prune/v1/board\0A\0"), 0, 0, 1, 0, 0, 0, 0, 5]),
     );

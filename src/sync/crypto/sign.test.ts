@@ -20,7 +20,7 @@ const field = (header: string, name: string) =>
   new RegExp(`[ ,]${name}=([A-Za-z0-9_-]+)`).exec(header)![1];
 
 describe("signRequest header", () => {
-  test("has the shape of spec 6.1; k only with a public key", async () => {
+  test("has the Prune-Sig shape; k only with a public key", async () => {
     const p = await base();
     const plain = await signRequest({ ...p, body: "{}" });
     expect(plain).toMatch(HEADER);
@@ -53,7 +53,7 @@ describe("signRequest header", () => {
   });
 });
 
-describe("the shared vector (plan 03 Task 1; signatures are verified, never compared)", () => {
+describe("the shared server/client vector (signatures are verified, never compared)", () => {
   const message = fromHex(S.messageHex);
   const publicKey = () =>
     crypto.subtle.importKey("raw", fromHex(S.publicKeyHex), "Ed25519", false, ["verify"]);

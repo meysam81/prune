@@ -41,7 +41,7 @@ describe("parseKit", () => {
     ["29 characters", `${CODE}0`, "length"],
     ["nothing", "", "length"],
     ["a U", `U${CODE.slice(1)}`, "chars"],
-    // Spec 6.1 folds ASCII case, spaces and dashes only: no Unicode case or space rules.
+    // The kit grammar folds ASCII case, spaces and dashes only: no Unicode case or space rules.
     ["no-break spaces between groups", CODE.replace(/-/g, "\u00A0"), "chars"],
     ["ideographic spaces between groups", CODE.replace(/-/g, "\u3000"), "chars"],
     ["a dotless i for 1", CODE.replace(/1/g, "\u0131"), "chars"],

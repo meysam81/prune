@@ -1,4 +1,4 @@
-// Request signing (spec 6.1): every request carries
+// Request signing: every request carries
 //   Authorization: Prune-Sig id=<boardId>, t=<unix s>, d=<b64u>, sig=<b64u>[, k=<b64u>]
 // over "prune/v1/req" 0x00 METHOD 0x00 boardId 0x00 decimal(t) 0x00 d, where d is the raw
 // SHA-256 of the exact body bytes. `k` (the public key) travels only on a create.

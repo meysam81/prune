@@ -1,7 +1,7 @@
 // IndexedDB implementation of SyncStore. Non-extractable CryptoKeys are structured-cloned
 // into the database, so the browser keeps the key material out of reach of scripts.
 // There is no unit test here by design (no fake IndexedDB, no new dependency): its only
-// logic is the shared, tested `nextState`; plan 04b's browser tests cover the rest.
+// logic is the shared, tested `nextState`; browser tests cover the rest.
 import { nextState } from "./state";
 import type { BoardState, Pending, StoredKeys, SyncStore } from "./types";
 

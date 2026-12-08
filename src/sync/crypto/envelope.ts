@@ -1,4 +1,4 @@
-// The board envelope (spec 5): UTF-8 JSON, padded to a power of two (4 KiB to 512 KiB),
+// The board envelope: UTF-8 JSON, padded to a power of two (4 KiB to 512 KiB),
 // AES-256-GCM under the board key with a fresh 12-byte nonce.
 import type { BoardDoc } from "../../board/lib/model";
 import {
@@ -13,7 +13,7 @@ import {
   type Bytes,
 } from "./bytes";
 
-/** Wire shape of spec 5; binary fields are base64url without padding. */
+/** Wire shape; binary fields are base64url without padding. */
 export interface Envelope {
   v: 1;
   ver: number;

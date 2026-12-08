@@ -59,6 +59,20 @@ describe("deriveBoardKeys (vectors computed with Go's crypto/hkdf and crypto/ed2
     expect((await deriveBoardKeys(seq(16, 1))).boardId).not.toBe(a.boardId);
   });
 
+  test("every raw derived buffer is zeroed once the keys exist", async () => {
+    const real = crypto.subtle.deriveBits.bind(crypto.subtle);
+    const raw: Uint8Array[] = [];
+    vi.spyOn(crypto.subtle, "deriveBits").mockImplementation(async (...args) => {
+      const bits = await real(...args);
+      raw.push(new Uint8Array(bits)); // shares memory with the buffer the code wraps
+      return bits;
+    });
+    await deriveBoardKeys(SECRET);
+    expect(raw).toHaveLength(3); // lookup, sign seed, dek
+    // lookup is the public board id; the seed and the dek are secrets
+    for (const secret of raw.slice(1)) expect(secret.every((b) => b === 0)).toBe(true);
+  });
+
   test("a kit secret of the wrong size throws", async () => {
     await expect(deriveBoardKeys(seq(15))).rejects.toThrow(RangeError);
   });
