@@ -867,3 +867,105 @@ describe("re-upload, turn off, delete", () => {
     expect(await r.dev.store.loadState(r.keys.boardId)).toBeNull();
   });
 });
+
+describe("every flow runs under the flow lock", () => {
+  const tick = () => new Promise((res) => setTimeout(res, 0));
+  /** Holds the lock, starts the flow, shows that nothing moved, then releases it. */
+  async function held<T>(dev: Device, start: () => Promise<T>, unchanged: () => Promise<void>) {
+    let release!: () => void;
+    const holder = dev.lock.run(() => new Promise<void>((res) => (release = res)));
+    const flow = start();
+    await tick();
+    await tick();
+    await unchanged();
+    release();
+    await holder;
+    return flow;
+  }
+
+  test("turn on", async () => {
+    const r = bareRig({ altcha: okJob });
+    const keys = await keysOf(0);
+    const out = await held(
+      r.dev,
+      async () => r.engine.turnOn(await testSecret(0), okJob()),
+      async () => {
+        expect(await r.dev.store.loadKeys(keys.boardId)).toBeNull();
+        expect(await r.dev.store.loadPending()).toBeNull();
+        expect(readMarker(r.dev.kv)).toBeNull();
+        expect(r.server.log).toEqual([]);
+      },
+    );
+    expect(out).toEqual({ kind: "on" });
+  });
+
+  test("replace kit", async () => {
+    const r = await rig({ altcha: okJob });
+    const fresh = await keysOf(1);
+    const before = r.server.log.length;
+    const out = await held(
+      r.dev,
+      async () => r.engine.replaceKit(await testSecret(1), okJob()),
+      async () => {
+        expect(await r.dev.store.loadKeys(fresh.boardId)).toBeNull();
+        expect(await r.dev.store.loadPending()).toBeNull();
+        expect(readMarker(r.dev.kv)!.boardId).toBe(r.keys.boardId);
+        expect(r.server.log.length).toBe(before);
+      },
+    );
+    expect(out).toEqual({ kind: "replaced" });
+  });
+
+  test("join with a kit", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const other = await rig({ server, secret: 2 });
+    const out = await held(
+      a.dev,
+      async () => a.engine.joinWithKit(await testSecret(2)),
+      async () => {
+        expect(await a.dev.store.loadKeys(other.keys.boardId)).toBeNull();
+        expect(readMarker(a.dev.kv)!.boardId).toBe(a.keys.boardId);
+      },
+    );
+    expect(out).toMatchObject({ kind: "joined" });
+  });
+
+  test("turn off", async () => {
+    const r = await rig();
+    await held(
+      r.dev,
+      () => r.engine.turnOff(),
+      async () => {
+        expect(readMarker(r.dev.kv)).not.toBeNull();
+        expect(await r.dev.store.loadKeys(r.keys.boardId)).not.toBeNull();
+      },
+    );
+    expect(readMarker(r.dev.kv)).toBeNull();
+  });
+
+  test("delete my board", async () => {
+    const r = await rig();
+    const out = await held(
+      r.dev,
+      () => r.engine.deleteBoard(),
+      async () => {
+        expect(r.server.board(r.keys.boardId)).toBeDefined();
+        expect(readMarker(r.dev.kv)).not.toBeNull();
+      },
+    );
+    expect(out).toBe("deleted");
+  });
+
+  test("re-upload", async () => {
+    const r = await rig({ altcha: okJob });
+    r.server.drop(r.keys.boardId);
+    await r.engine.syncNow();
+    const out = await held(
+      r.dev,
+      () => r.engine.reupload(okJob()),
+      async () => expect(r.server.board(r.keys.boardId)).toBeUndefined(),
+    );
+    expect(out).toEqual({ kind: "ok" });
+  });
+});

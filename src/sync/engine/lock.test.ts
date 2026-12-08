@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { memoryFlowLock } from "./lock";
+import { browserFlowLock, memoryFlowLock } from "./lock";
 
 const gate = () => {
   let open!: () => void;
@@ -44,5 +44,31 @@ describe("memoryFlowLock", () => {
       }),
     ).rejects.toThrow("boom");
     expect(await lock.tryRun(async () => 8)).toEqual({ ran: true, value: 8 });
+  });
+});
+
+describe("browserFlowLock (navigator.locks)", () => {
+  test("tryRun is skipped while held, run queues behind it, and the lock is released after a throw", async () => {
+    const lock = browserFlowLock();
+    const g = gate();
+    const first = lock.run(() => g.p);
+    await new Promise((r) => setTimeout(r, 0));
+    const fn = vi.fn(async () => 1);
+    expect(await lock.tryRun(fn)).toEqual({ ran: false });
+    expect(fn).not.toHaveBeenCalled();
+    const order: string[] = [];
+    const queued = lock.run(async () => void order.push("queued"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual([]);
+    g.open();
+    await first;
+    await queued;
+    expect(order).toEqual(["queued"]);
+    await expect(
+      lock.run(async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(await lock.tryRun(async () => 2)).toEqual({ ran: true, value: 2 });
   });
 });
