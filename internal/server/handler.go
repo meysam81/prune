@@ -45,7 +45,8 @@ func NewHandler(d Deps, mounts ...RouteFunc) http.Handler {
 	r := chimux.NewChi(
 		// No access log: HAProxy's is the record, and chimux's would carry the
 		// User-Agent and the peer address. The app logs errors and lifecycle
-		// only; anything chimux logs goes to the injected logger.
+		// only. Exception: chi's Recoverer, which chimux installs, still prints
+		// a panic's stack to stderr unstructured; track D replaces it.
 		chimux.WithLogger(d.Log),
 		chimux.WithMetrics(),
 		chimux.WithHealthz(),
