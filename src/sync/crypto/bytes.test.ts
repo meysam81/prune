@@ -1,4 +1,5 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi, afterEach } from "vitest";
+import { decodeBase64url } from "../../lib/webauthn";
 import {
   b64u,
   concat,
@@ -11,10 +12,19 @@ import {
   u32be,
   u64be,
   unb64u,
+  unb64uMax,
   uncrockford,
   utf8,
 } from "./bytes";
-import { seq } from "./test-helpers";
+import { failure, seq } from "./test-helpers";
+
+// The real decoder, wrapped so a test can prove a field was never decoded.
+vi.mock("../../lib/webauthn", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/webauthn")>();
+  return { ...real, decodeBase64url: vi.fn(real.decodeBase64url) };
+});
+
+afterEach(() => vi.clearAllMocks());
 
 const CROCKFORD = /^[0-9A-HJKMNP-TV-Z]+$/;
 
@@ -103,5 +113,33 @@ describe("encodings", () => {
 
   test("randomBytes gives the length asked for", () => {
     expect(randomBytes(12)).toHaveLength(12);
+  });
+});
+
+describe("unb64uMax (server-supplied base64url)", () => {
+  test("decodes up to the cap", () => {
+    expect(unb64uMax(b64u(seq(16)), 16)).toEqual(seq(16));
+    expect(unb64uMax(b64u(seq(3)), 16)).toEqual(seq(3));
+    expect(unb64uMax("", 16)).toEqual(new Uint8Array(0));
+  });
+
+  test("one byte over the cap is a format failure, refused before decoding", async () => {
+    for (const max of [12, 16, 48, 256]) {
+      const over = b64u(new Uint8Array(max + 1));
+      expect(await failure(() => unb64uMax(over, max))).toBe("format");
+      expect(decodeBase64url).not.toHaveBeenCalledWith(over);
+    }
+  });
+
+  test.each([
+    ["standard-alphabet +", "AAA+"],
+    ["standard-alphabet /", "AAA/"],
+    ["padding", "AAA="],
+    ["whitespace", "AA AA"],
+    ["a newline", "AAAA\n"],
+    ["an impossible length", "AAAAA"],
+    ["a non-string", 42 as unknown as string],
+  ])("%s is a format failure", async (_, s) => {
+    expect(await failure(() => unb64uMax(s, 16))).toBe("format");
   });
 });

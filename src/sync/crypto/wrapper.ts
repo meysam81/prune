@@ -1,6 +1,16 @@
 // DEK wrappers (spec 6.2, index 4.3): AES-256-GCM under a KEK, with a key
 // commitment `kc` that is checked before anything is decrypted.
-import { b64u, concat, ctEqual, nulJoined, randomBytes, u32be, unb64u, type Bytes } from "./bytes";
+import {
+  CryptoFailure,
+  b64u,
+  concat,
+  ctEqual,
+  nulJoined,
+  randomBytes,
+  u32be,
+  unb64uMax,
+  type Bytes,
+} from "./bytes";
 import type { Kek } from "./keys";
 
 export type WrapperKind = "prf" | "recovery";
@@ -19,16 +29,7 @@ export interface Wrapper {
   kc: string;
 }
 
-export type CryptoFailureReason = "commit" | "decrypt" | "format";
-
-export class CryptoFailure extends Error {
-  readonly reason: CryptoFailureReason;
-  constructor(reason: CryptoFailureReason) {
-    super(`crypto failure: ${reason}`);
-    this.name = "CryptoFailure";
-    this.reason = reason;
-  }
-}
+export { CryptoFailure, type CryptoFailureReason } from "./bytes";
 
 const DEK_BYTES = 32;
 const TAG_BYTES = 16;
@@ -106,9 +107,9 @@ function parse(w: Wrapper, accountId: string): ParsedWrapper {
     if (w.kind !== "prf" && w.kind !== "recovery") throw new RangeError("kind");
     if (typeof w.id !== "string" || typeof w.kid !== "string") throw new TypeError("ids");
     if (w.kgen < 1) throw new RangeError("kgen");
-    const n = unb64u(w.n);
-    const ct = unb64u(w.ct);
-    const kc = unb64u(w.kc);
+    const n = unb64uMax(w.n, 12);
+    const ct = unb64uMax(w.ct, DEK_BYTES + TAG_BYTES);
+    const kc = unb64uMax(w.kc, 16);
     if (n.length !== 12 || ct.length !== DEK_BYTES + TAG_BYTES || kc.length !== 16) {
       throw new RangeError("size");
     }

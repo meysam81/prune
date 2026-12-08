@@ -1,4 +1,5 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi, afterEach } from "vitest";
+import { decodeBase64url } from "../../lib/webauthn";
 import { toDoc, type BoardDoc } from "../../board/lib/model";
 import { boardOf, makeTask } from "../../board/lib/test-fixtures";
 import { b64u, randomBytes, unb64u, utf8 } from "./bytes";
@@ -14,7 +15,15 @@ import {
   type Envelope,
 } from "./envelope";
 import { CryptoFailure } from "./wrapper";
-import { flipped, seeded, seq } from "./test-helpers";
+import { failure, flipped, seeded, seq } from "./test-helpers";
+
+// The real decoder, wrapped so a test can prove a field was never decoded.
+vi.mock("../../lib/webauthn", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/webauthn")>();
+  return { ...real, decodeBase64url: vi.fn(real.decodeBase64url) };
+});
+
+afterEach(() => vi.clearAllMocks());
 
 const MiB = 1024 * 1024;
 const ACCOUNT = "0J8K4Z7XQ2M3R";
@@ -22,15 +31,6 @@ const KID = "Y1VMKYAGF4BYJE1J8N8V8HNX9W";
 
 const docWith = (body: string, title = "Buy milk"): BoardDoc =>
   toDoc(boardOf([makeTask({ title, body })]));
-
-async function failure(p: Promise<unknown>): Promise<string> {
-  const err = await p.then(
-    () => null,
-    (e: unknown) => e,
-  );
-  expect(err).toBeInstanceOf(CryptoFailure);
-  return (err as CryptoFailure).reason;
-}
 
 async function sealed(doc = docWith("")) {
   const dek = await newDek();
@@ -95,6 +95,19 @@ describe("seal and open", () => {
     const { dek, env } = await sealed();
     expect(await failure(openBoard(bend(env) as Envelope, dek, ACCOUNT))).toBe("format");
   });
+
+  test.each([
+    ["n", 12],
+    ["ct", 2 * MiB + 16],
+  ] as const)(
+    "a %s one byte over its cap fails as format before it is decoded",
+    async (field, max) => {
+      const { dek, env } = await sealed();
+      const over = b64u(new Uint8Array(max + 1));
+      expect(await failure(openBoard({ ...env, [field]: over }, dek, ACCOUNT))).toBe("format");
+      expect(decodeBase64url).not.toHaveBeenCalledWith(over);
+    },
+  );
 
   test("valid ciphertext with bad padding, bad UTF-8 or bad JSON is a format failure", async () => {
     const dek = await newDek();

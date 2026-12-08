@@ -56,6 +56,36 @@ export function unb64u(s: string): Bytes {
   return new Uint8Array(decodeBase64url(s));
 }
 
+export type CryptoFailureReason = "commit" | "decrypt" | "format";
+
+/** Ciphertext or a server-supplied field that the client refuses. */
+export class CryptoFailure extends Error {
+  readonly reason: CryptoFailureReason;
+  constructor(reason: CryptoFailureReason) {
+    super(`crypto failure: ${reason}`);
+    this.name = "CryptoFailure";
+    this.reason = reason;
+  }
+}
+
+const BASE64URL = /^[A-Za-z0-9_-]*$/;
+
+/**
+ * Decodes a server-supplied base64url field of at most `maxBytes` bytes. The length
+ * is checked before decoding, so an oversized field costs nothing; anything that is
+ * not unpadded base64url within the cap is `CryptoFailure("format")`.
+ */
+export function unb64uMax(s: string, maxBytes: number): Bytes {
+  const ok =
+    typeof s === "string" && s.length <= Math.ceil((maxBytes * 4) / 3) && BASE64URL.test(s);
+  if (!ok) throw new CryptoFailure("format");
+  try {
+    return unb64u(s);
+  } catch {
+    throw new CryptoFailure("format");
+  }
+}
+
 export function toHex(b: Uint8Array): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }

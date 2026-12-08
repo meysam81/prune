@@ -1,5 +1,5 @@
 // Device labels (index 4.3): AES-256-GCM under the DEK, so the server never reads them.
-import { b64u, nulJoined, randomBytes, u32be, unb64u, utf8, type Bytes } from "./bytes";
+import { b64u, nulJoined, randomBytes, u32be, unb64uMax, utf8, type Bytes } from "./bytes";
 
 /** Wire shape of index 4.3; binary fields are base64url. */
 export interface Label {
@@ -62,10 +62,10 @@ export async function openLabel(
 ): Promise<string> {
   if (l.kid !== current.kid || l.kgen !== current.kgen) return UNKNOWN_DEVICE;
   try {
-    const n = unb64u(l.n);
+    const n = unb64uMax(l.n, 12);
     if (n.length !== 12) return UNKNOWN_DEVICE;
     const params = { name: "AES-GCM", iv: n, additionalData: labelAad(accountId, l.kid, l.kgen) };
-    const plain = await crypto.subtle.decrypt(params, dek, unb64u(l.ct));
+    const plain = await crypto.subtle.decrypt(params, dek, unb64uMax(l.ct, LABEL_MAX_BYTES + 16));
     return new TextDecoder("utf-8", { fatal: true }).decode(plain);
   } catch {
     return UNKNOWN_DEVICE;

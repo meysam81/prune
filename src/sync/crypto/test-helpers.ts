@@ -1,4 +1,5 @@
 // Test-only helpers: never import from app code.
+import { CryptoFailure } from "./wrapper";
 
 /** `n` bytes counting up from `start`: `seq(4, 0xa0)` is `a0 a1 a2 a3`. */
 export function seq(n: number, start = 0): Uint8Array<ArrayBuffer> {
@@ -32,4 +33,17 @@ export function flipped(b: Uint8Array, i: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(b);
   out[i] ^= 0x01;
   return out;
+}
+
+/** The reason of the CryptoFailure that `run` throws or rejects with; anything else throws. */
+export async function failure(run: Promise<unknown> | (() => unknown)): Promise<string> {
+  const err = await Promise.resolve()
+    .then(() => (typeof run === "function" ? run() : run))
+    .then(
+      () => null,
+      (e: unknown) => e,
+    );
+  if (!(err instanceof CryptoFailure))
+    throw new Error(`expected a CryptoFailure, got ${String(err)}`);
+  return err.reason;
 }

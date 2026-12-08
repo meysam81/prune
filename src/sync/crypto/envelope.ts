@@ -1,8 +1,17 @@
 // The board envelope (spec 6.3, index 4.3): UTF-8 JSON, padded to a power of
 // two (4 KiB to 2 MiB), AES-256-GCM under the DEK with a fresh 12-byte nonce.
 import type { BoardDoc } from "../../board/lib/model";
-import { b64u, nulJoined, randomBytes, u32be, u64be, unb64u, utf8, type Bytes } from "./bytes";
-import { CryptoFailure } from "./wrapper";
+import {
+  CryptoFailure,
+  b64u,
+  nulJoined,
+  randomBytes,
+  u32be,
+  u64be,
+  unb64uMax,
+  utf8,
+  type Bytes,
+} from "./bytes";
 
 /** Wire shape of index 4.3; binary fields are base64url. */
 export interface Envelope {
@@ -81,9 +90,9 @@ export async function openBoard(
     if (env.v !== 1 || typeof env.kid !== "string" || env.ver < 1 || env.kgen < 1) {
       throw new RangeError("fields");
     }
-    n = unb64u(env.n);
-    ct = unb64u(env.ct);
-    if (n.length !== 12 || ct.length < TAG_BYTES || ct.length > MAX_PADDED + TAG_BYTES) {
+    n = unb64uMax(env.n, 12);
+    ct = unb64uMax(env.ct, MAX_PADDED + TAG_BYTES);
+    if (n.length !== 12 || ct.length < TAG_BYTES) {
       throw new RangeError("size");
     }
     aad = boardAad(accountId, env.ver, env.kid, env.kgen);

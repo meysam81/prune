@@ -1,14 +1,24 @@
 import { describe, test, expect, vi, afterEach } from "vitest";
+import { decodeBase64url } from "../../lib/webauthn";
 import { b64u, fromHex, unb64u } from "./bytes";
 import { makeKek, newDek, prfKek, type Kek } from "./keys";
-import { CryptoFailure, unwrapDek, wrapDek, wrapperAad, type Wrapper } from "./wrapper";
-import { flipped, sameKey, seq } from "./test-helpers";
+import { unwrapDek, wrapDek, wrapperAad, type Wrapper } from "./wrapper";
+import { failure, flipped, sameKey, seq } from "./test-helpers";
+
+// The real decoder, wrapped so a test can prove a field was never decoded.
+vi.mock("../../lib/webauthn", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/webauthn")>();
+  return { ...real, decodeBase64url: vi.fn(real.decodeBase64url) };
+});
 
 const ACCOUNT = "0J8K4Z7XQ2M3R";
 const KID = "Y1VMKYAGF4BYJE1J8N8V8HNX9W";
 const ID = "000G40R40M30E209185GR38E1W";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
 
 async function recovery(): Promise<{ dek: CryptoKey; kek: Kek; w: Wrapper }> {
   const dek = await newDek();
@@ -23,15 +33,6 @@ async function recovery(): Promise<{ dek: CryptoKey; kek: Kek; w: Wrapper }> {
     kgen: 1,
   });
   return { dek, kek, w };
-}
-
-async function failure(p: Promise<unknown>): Promise<string> {
-  const err = await p.then(
-    () => null,
-    (e: unknown) => e,
-  );
-  expect(err).toBeInstanceOf(CryptoFailure);
-  return (err as CryptoFailure).reason;
 }
 
 describe("round trips", () => {
@@ -189,5 +190,26 @@ describe("refusals", () => {
     expect(await failure(unwrapDek(bend(w) as Wrapper, kek, ACCOUNT))).toBe("format");
     expect(sign).not.toHaveBeenCalled();
     expect(decrypt).not.toHaveBeenCalled();
+  });
+});
+
+describe("server-sized fields are capped before they are decoded", () => {
+  test.each([
+    ["n", 12],
+    ["ct", 48],
+    ["kc", 16],
+  ] as const)("a %s one byte over fails as format, never decoded", async (field, size) => {
+    const { kek, w } = await recovery();
+    const over = b64u(new Uint8Array(size + 1));
+    expect(await failure(unwrapDek({ ...w, [field]: over }, kek, ACCOUNT))).toBe("format");
+    expect(decodeBase64url).not.toHaveBeenCalledWith(over);
+  });
+
+  test("padded or standard-alphabet base64 is a format failure", async () => {
+    const { kek, w } = await recovery();
+    expect(await failure(unwrapDek({ ...w, kc: `${w.kc}==` }, kek, ACCOUNT))).toBe("format");
+    const std = w.ct.replace(/-/g, "+").replace(/_/g, "/");
+    const bent = std === w.ct ? `+${w.ct.slice(1)}` : std;
+    expect(await failure(unwrapDek({ ...w, ct: bent }, kek, ACCOUNT))).toBe("format");
   });
 });
