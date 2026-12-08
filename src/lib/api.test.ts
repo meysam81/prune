@@ -1,101 +1,262 @@
-import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, createRequest } from "./api";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ApiError, BOARD_MAX_RESPONSE, createRequest } from "./api";
 
-const request = createRequest("https://api.example.com");
+type Seen = {
+  method?: string;
+  url?: string;
+  headers: IncomingMessage["headers"];
+  body: Uint8Array;
+};
+const concat = (parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
+let server: Server;
+let base: string;
+let seen: Seen[];
+let handler: (req: IncomingMessage, res: ServerResponse) => void;
 
-const bodies: string[] = [];
-
-function stub(res: Response | Error) {
-  const fetchMock = vi.fn(async (req: Request) => {
-    bodies.push(await req.clone().text());
-    if (res instanceof Error) throw res;
-    return res;
+beforeEach(async () => {
+  seen = [];
+  handler = (_req, res) => res.writeHead(200, { "content-type": "application/json" }).end("{}");
+  server = createServer((req, res) => {
+    const chunks: Uint8Array[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      seen.push({
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body: concat(chunks),
+      });
+      handler(req, res);
+    });
   });
-  vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
-}
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+});
 
-function sent(fetchMock: ReturnType<typeof stub>): Request {
-  return (fetchMock.mock.calls[0] as unknown as [Request])[0];
-}
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+});
 
-async function failure(p: Promise<unknown>): Promise<ApiError> {
-  const err = await p.then(
-    () => null,
-    (e: unknown) => e,
+const json = (
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extra: Record<string, string> = {},
+) =>
+  res.writeHead(status, { "content-type": "application/json", ...extra }).end(JSON.stringify(body));
+
+const fail = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    return e as ApiError;
+  }
+  throw new Error("expected a rejection");
+};
+
+test("requests are credential-less, no-store, no-referrer, no-redirect under /api/v1", async () => {
+  const spy = vi.fn(async (_req: Request) => new Response("{}", { status: 200 }));
+  const request = createRequest(base, { fetch: spy as unknown as typeof fetch });
+  await request("GET", "/board");
+  const req = spy.mock.calls[0]![0];
+  expect(req.url).toBe(`${base}/api/v1/board`);
+  expect(req.credentials).toBe("omit");
+  expect(req.redirect).toBe("error");
+  expect(req.cache).toBe("no-store");
+  expect(req.referrerPolicy).toBe("no-referrer");
+});
+
+test("a null base fails as network without any fetch; an empty base is relative", async () => {
+  const spy = vi.fn(async (_req: Request) => new Response("{}", { status: 200 }));
+  const off = createRequest(null, { fetch: spy as unknown as typeof fetch });
+  expect((await fail(off("GET", "/board"))).code).toBe("network");
+  expect(spy).not.toHaveBeenCalled();
+  // Node cannot build a Request from a relative URL; a browser resolves it against the page.
+  const NativeRequest = Request;
+  vi.stubGlobal(
+    "Request",
+    class extends NativeRequest {
+      constructor(input: RequestInfo | URL, init?: globalThis.RequestInit) {
+        super(
+          typeof input === "string" && input.startsWith("/")
+            ? `https://app.example${input}`
+            : input,
+          init,
+        );
+      }
+    },
   );
-  expect(err).toBeInstanceOf(ApiError);
-  return err as ApiError;
-}
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  bodies.length = 0;
+  try {
+    const same = createRequest("", { fetch: spy as unknown as typeof fetch });
+    await same("GET", "/board");
+    expect(new URL(spy.mock.calls[0]![0].url, "https://app.example/").pathname).toBe(
+      "/api/v1/board",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
-test("sends credentials and returns the ETag", async () => {
-  const f = stub(Response.json({ ok: true }, { headers: { ETag: '"3"' } }));
-  const out = await request<{ ok: boolean }>("GET", "/blob");
-  expect(sent(f).url).toBe("https://api.example.com/api/v1/blob");
-  expect(sent(f).credentials).toBe("include");
-  expect(out).toEqual({ status: 200, data: { ok: true }, etag: '"3"' });
+test("a body that stalls after the headers fails as network within the deadline", async () => {
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"a"');
+  };
+  const started = Date.now();
+  const err = await fail(createRequest(base)("GET", "/board", { timeoutMs: 300 }));
+  expect(err.code).toBe("network");
+  expect(Date.now() - started).toBeLessThan(2000);
 });
 
-test("a POST without a body sends {}", async () => {
-  const f = stub(Response.json({}));
-  await request("POST", "/session/refresh");
-  expect(sent(f).headers.get("content-type")).toContain("application/json");
-  expect(bodies).toEqual(["{}"]);
+test("a response over maxBytes is unreadable and the connection is cut", async () => {
+  let written = 0;
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    const chunk = new Uint8Array(64 * 1024).fill(0x61);
+    const pump = () => {
+      if (res.destroyed || written >= 5 * 1024 * 1024) return;
+      written += chunk.length;
+      res.write(chunk);
+      setTimeout(pump, 1);
+    };
+    pump();
+  };
+  const err = await fail(createRequest(base)("GET", "/board", { maxBytes: 1024 }));
+  expect(err.code).toBe("unreadable");
+  await new Promise((r) => setTimeout(r, 100));
+  expect(written).toBeLessThan(5 * 1024 * 1024);
 });
 
-test("the code comes from the body", async () => {
-  stub(Response.json({ code: "reauth", message: "x" }, { status: 403 }));
-  const err = await failure(request("PUT", "/blob", { json: {} }));
-  expect([err.status, err.code]).toEqual([403, "reauth"]);
+test("a PUT answered 500 reaches the server exactly once", async () => {
+  handler = (_req, res) => json(res, 500, { code: "unavailable", message: "x" });
+  const err = await fail(createRequest(base)("PUT", "/board", { body: "{}" }));
+  expect(err.code).toBe("unavailable");
+  expect(seen).toHaveLength(1);
 });
 
-test("429 carries Retry-After", async () => {
-  stub(Response.json({ code: "rate_limited" }, { status: 429, headers: { "Retry-After": "7" } }));
-  const err = await failure(request("POST", "/x"));
-  expect([err.code, err.retryAfter]).toEqual(["rate_limited", 7]);
+test.each([
+  ["7", 7],
+  ["99999", 3600],
+  ["garbage", null],
+  ["Thu, 01 Jan 2026 00:00:30 GMT", 30],
+  ["Wed, 31 Dec 2025 23:59:00 GMT", 0],
+])("Retry-After %s gives %s", async (value, want) => {
+  handler = (_req, res) =>
+    json(
+      res,
+      429,
+      { code: "rate_limited", message: "x" },
+      {
+        "retry-after": value,
+        date: "Thu, 01 Jan 2026 00:00:00 GMT",
+      },
+    );
+  expect((await fail(createRequest(base)("GET", "/board"))).retryAfter).toBe(want);
 });
 
-test("a non-JSON 502 is unknown", async () => {
-  stub(new Response("<html>bad gateway</html>", { status: 502 }));
-  const err = await failure(request("GET", "/blob"));
-  expect([err.status, err.code, err.retryAfter]).toEqual([502, "unknown", null]);
+test("a 409 keeps its board and the Date header", async () => {
+  const board = { v: 1, ver: 3, n: "x", ct: "y" };
+  handler = (_req, res) =>
+    json(
+      res,
+      409,
+      { code: "conflict", message: "m", board },
+      { date: "Thu, 01 Jan 2026 00:00:00 GMT" },
+    );
+  const err = await fail(
+    createRequest(base)("PUT", "/board", { body: "{}", maxBytes: BOARD_MAX_RESPONSE }),
+  );
+  expect(err.status).toBe(409);
+  expect(err.code).toBe("conflict");
+  expect((err.body as { board: { ver: number } }).board.ver).toBe(3);
+  expect(err.date).toBe("Thu, 01 Jan 2026 00:00:00 GMT");
 });
 
-test("405 keeps method_not_allowed", async () => {
-  stub(Response.json({ code: "method_not_allowed" }, { status: 405 }));
-  expect((await failure(request("DELETE", "/blob"))).code).toBe("method_not_allowed");
+test.each([
+  ["html 502", 502, "text/html", "<html>bad gateway</html>"],
+  ["html 200", 200, "text/html", "<html>hi</html>"],
+  ["truncated json 200", 200, "application/json", '{"a":'],
+  ["text 404", 404, "text/plain", "not found"],
+  ["unknown code", 400, "application/json", '{"code":"mystery","message":"x"}'],
+])("%s is unreadable", async (_n, status, type, body) => {
+  handler = (_req, res) => res.writeHead(status, { "content-type": type }).end(body);
+  expect((await fail(createRequest(base)("GET", "/board"))).code).toBe("unreadable");
 });
 
-test("a fetch TypeError is a network error", async () => {
-  stub(new TypeError("Failed to fetch"));
-  const err = await failure(request("GET", "/blob"));
-  expect([err.status, err.code]).toEqual([0, "network"]);
+test.each([
+  [404, "not_found"],
+  [405, "method_not_allowed"],
+  [500, "unavailable"],
+])("JSON %s keeps its code %s", async (status, code) => {
+  handler = (_req, res) => json(res, status, { code, message: "x" });
+  expect((await fail(createRequest(base)("GET", "/board"))).code).toBe(code);
 });
 
-test("304 resolves without data", async () => {
-  stub(new Response(null, { status: 304, headers: { ETag: '"4"' } }));
-  expect(await request("GET", "/blob", { headers: { "If-None-Match": '"4"' } })).toEqual({
+test("304 and 204 resolve without data; 200 carries date and etag", async () => {
+  const request = createRequest(base);
+  handler = (_req, res) => res.writeHead(304, { etag: '"e"' }).end();
+  expect(await request("GET", "/board")).toMatchObject({
     status: 304,
     data: undefined,
-    etag: '"4"',
+    etag: '"e"',
+  });
+  handler = (_req, res) => res.writeHead(204).end();
+  expect(await request("DELETE", "/board")).toMatchObject({ status: 204, data: undefined });
+  handler = (_req, res) => json(res, 200, { ok: 1 }, { date: "Thu, 01 Jan 2026 00:00:00 GMT" });
+  expect(await request("GET", "/board")).toMatchObject({
+    status: 200,
+    data: { ok: 1 },
+    date: "Thu, 01 Jan 2026 00:00:00 GMT",
   });
 });
 
-test("a 2xx with a non-JSON body is an ApiError", async () => {
-  stub(new Response("<html>ok</html>", { status: 200 }));
-  const err = await failure(request("GET", "/blob"));
-  expect([err.status, err.code]).toEqual([200, "unknown"]);
+test("a body reaches the server byte for byte; GET and DELETE send none", async () => {
+  const request = createRequest(base);
+  const body = '{"t":"é"}';
+  await request("PUT", "/board", { body });
+  await request("DELETE", "/board");
+  await request("GET", "/board");
+  expect(new TextDecoder().decode(seen[0]!.body)).toBe(body);
+  expect(seen[0]!.headers["content-type"]).toBe("application/json");
+  for (const s of seen.slice(1)) {
+    expect(s.body.length).toBe(0);
+    expect(s.headers["content-type"]).toBeUndefined();
+  }
 });
 
-test("a failed body read is a network error", async () => {
-  const res = new Response("x", { status: 200 });
-  vi.spyOn(res, "text").mockRejectedValue(new TypeError("terminated"));
-  stub(res);
-  const err = await failure(request("GET", "/blob"));
-  expect([err.status, err.code]).toEqual([0, "network"]);
+test.each(["http://evil.example/x", "//x", "/../x", "x", "/a?b=1"])(
+  "path %s is refused before any call",
+  async (path) => {
+    const spy = vi.fn();
+    const request = createRequest(base, { fetch: spy as unknown as typeof fetch });
+    await expect(request("GET", path)).rejects.toBeInstanceOf(TypeError);
+    expect(spy).not.toHaveBeenCalled();
+  },
+);
+
+test("/board and /altcha/challenge are valid paths", async () => {
+  const request = createRequest(base);
+  await request("GET", "/board");
+  await request("GET", "/altcha/challenge");
+  expect(seen.map((s) => s.url)).toEqual(["/api/v1/board", "/api/v1/altcha/challenge"]);
+});
+
+test("a caller abort rejects with AbortError, not ApiError", async () => {
+  handler = () => undefined;
+  const ctl = new AbortController();
+  const p = createRequest(base)("GET", "/board", { signal: ctl.signal });
+  setTimeout(() => ctl.abort(), 50);
+  const err = await fail(p);
+  expect(err).toBeInstanceOf(DOMException);
+  expect(err.name).toBe("AbortError");
 });
