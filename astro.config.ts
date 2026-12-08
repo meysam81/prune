@@ -1,7 +1,11 @@
 import vue from "@astrojs/vue";
 import { defineConfig, fontProviders } from "astro/config";
 import type { AstroIntegration } from "astro";
-import { readSiteUrl } from "./src/build-env";
+import { connectSrc, readPublicEnv, readSiteUrl } from "./src/build-env";
+
+// Read once: the CSP and the client bundle (`__PRUNE_API__`) agree by construction.
+// `.env` files are ignored for this variable on purpose.
+const publicEnv = readPublicEnv(process.env);
 
 function buildEnv(): AstroIntegration {
   return {
@@ -9,8 +13,12 @@ function buildEnv(): AstroIntegration {
     hooks: {
       "astro:config:setup": ({ command, updateConfig }) => {
         const { siteUrl, errors } = readSiteUrl(process.env.SITE_URL, command);
-        if (errors.length > 0) throw new Error(errors.join("\n"));
-        updateConfig({ site: siteUrl });
+        const all = [...errors, ...publicEnv.errors];
+        if (all.length > 0) throw new Error(all.join("\n"));
+        updateConfig({
+          site: siteUrl,
+          vite: { define: { __PRUNE_API__: JSON.stringify(publicEnv.api) } },
+        });
       },
     },
   };
@@ -63,7 +71,7 @@ export default defineConfig({
         "default-src 'self'",
         "img-src 'self' data:",
         "font-src 'self'",
-        "connect-src 'self'",
+        connectSrc(publicEnv.api),
         "manifest-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",
