@@ -39,7 +39,8 @@ type ReadyResponse struct {
 }
 
 // NewHandler builds the HTTP handler. Every response carries the security
-// headers, and /healthz and /metrics answer only direct loopback callers.
+// headers, an unknown method gets 405 before the router (and its metrics)
+// sees it, and /healthz and /metrics answer only direct loopback callers.
 func NewHandler(d Deps, mounts ...RouteFunc) http.Handler {
 	r := chimux.NewChi(
 		// No access log: HAProxy's is the record, and chimux's would carry the
@@ -64,7 +65,7 @@ func NewHandler(d Deps, mounts ...RouteFunc) http.Handler {
 			mount(api)
 		}
 	})
-	return securityHeaders(loopbackOnly(r))
+	return securityHeaders(knownMethodsOnly(loopbackOnly(r)))
 }
 
 func notFound(w http.ResponseWriter, _ *http.Request) { httperr.NotFound(w) }

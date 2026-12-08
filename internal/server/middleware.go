@@ -32,6 +32,21 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// knownMethodsOnly answers 405 to any method outside the ones HTTP clients
+// use, before the router: the router's metrics label requests by method, so
+// arbitrary method tokens would add series without bound.
+func knownMethodsOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+			http.MethodPatch, http.MethodDelete, http.MethodOptions:
+			next.ServeHTTP(w, r)
+		default:
+			httperr.MethodNotAllowed(w)
+		}
+	})
+}
+
 // loopbackOnly answers /healthz and /metrics with the normal 404 unless the
 // caller is a direct loopback connection.
 func loopbackOnly(next http.Handler) http.Handler {

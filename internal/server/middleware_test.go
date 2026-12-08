@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -100,6 +101,7 @@ func TestSecurityHeaders(t *testing.T) {
 		{"unknown path", httptest.NewRequest(http.MethodGet, "/nope", http.NoBody), http.StatusNotFound},
 		{"unknown api path", httptest.NewRequest(http.MethodGet, "/api/v1/nope", http.NoBody), http.StatusNotFound},
 		{"wrong method", httptest.NewRequest(http.MethodPost, "/api/v1/version", http.NoBody), http.StatusMethodNotAllowed},
+		{"unknown method", httptest.NewRequest("XYZZY-2", "/api/v1/version", http.NoBody), http.StatusMethodNotAllowed},
 		{"refused metrics", probeRequest("/metrics", remoteAddr), http.StatusNotFound},
 	}
 	h := newTestHandler()
@@ -115,6 +117,22 @@ func TestSecurityHeaders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The metrics label requests by method, so an arbitrary method token would
+// add series without bound: it must be refused before the router sees it.
+func TestUnknownMethodNeverReachesMetrics(t *testing.T) {
+	h := newTestHandler()
+	rec := serve(h, httptest.NewRequest("XYZZY-1", "/api/v1/version", http.NoBody))
+	assertError(t, rec, http.StatusMethodNotAllowed, httperr.CodeMethodNotAllowed)
+
+	metrics := serve(h, probeRequest("/metrics", loopbackAddr))
+	if metrics.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d", metrics.Code)
+	}
+	if strings.Contains(metrics.Body.String(), "XYZZY-1") {
+		t.Fatal("the metrics exposition holds the unknown method XYZZY-1")
 	}
 }
 
