@@ -7,7 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	xsqlite "github.com/meysam81/x/sqlite"
 
 	"github.com/meysam81/prune/internal/board"
 )
@@ -302,4 +306,148 @@ func TestNoTornRead(t *testing.T) {
 		}
 	})
 	wg.Wait()
+}
+
+// The compare-and-swap also refuses a version that does not move forward.
+func TestUpdateRefusesNonIncreasingVersion(t *testing.T) {
+	s := newStore(t)
+	if err := s.Create(t.Context(), sample(1, 7), 10); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Update(t.Context(), id(1), 1, upd(9), 7); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	before, _ := s.Read(t.Context(), id(1))
+	for _, ver := range []byte{9, 3} {
+		ok, err := s.Update(t.Context(), id(1), 9, upd(ver), 20)
+		if err != nil || ok {
+			t.Fatalf("update to ver %d = %v, %v", ver, ok, err)
+		}
+	}
+	after, _ := s.Read(t.Context(), id(1))
+	h, _ := s.Header(t.Context(), id(1))
+	if after.Ver != before.Ver || !bytes.Equal(after.Nonce, before.Nonce) || !bytes.Equal(after.Ct, before.Ct) || h.LastSeenDay != 7 {
+		t.Fatalf("row changed: %+v -> %+v, last seen %d", before, after, h.LastSeenDay)
+	}
+}
+
+// last_seen_day only moves forward, also through Update.
+func TestUpdateKeepsLaterLastSeenDay(t *testing.T) {
+	s := newStore(t)
+	if err := s.Create(t.Context(), sample(1, 50), 10); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Update(t.Context(), id(1), 1, upd(2), 40); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if h, _ := s.Header(t.Context(), id(1)); h.LastSeenDay != 50 {
+		t.Fatalf("last seen = %d, want 50", h.LastSeenDay)
+	}
+}
+
+// Transactions begin IMMEDIATE: with one open on the store, a write from a
+// second connection to the same file is refused as busy.
+func TestPoolBeginsImmediateTransactions(t *testing.T) {
+	p := dbPath(t)
+	s, err := Open(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // test cleanup
+	tx, err := s.conn.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck // test cleanup
+	other, err := xsqlite.NewDB(t.Context(), p, xsqlite.WithBusyTimeout(50*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close() //nolint:errcheck // test cleanup
+	_, err = other.ExecContext(t.Context(), "UPDATE boards SET ver = ver WHERE 0")
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "lock") && !strings.Contains(strings.ToLower(err.Error()), "busy") {
+		t.Fatalf("a second connection wrote while a transaction was open: %v", err)
+	}
+}
+
+func openPools(t *testing.T, p string, n int) []*Store {
+	t.Helper()
+	out := make([]*Store, n)
+	for i := range out {
+		s, err := Open(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() }) //nolint:errcheck // test cleanup
+		out[i] = s
+	}
+	return out
+}
+
+// Four pools (four SQLite connections, like several processes) race a
+// compare-and-swap on one baseVer: one winner a round, the version only grows.
+// 30 rounds x 8 racers keeps it fast under -race.
+func TestCASAcrossConnections(t *testing.T) {
+	stores := openPools(t, dbPath(t), 4)
+	if err := stores[0].Create(t.Context(), sample(1, 1), 10); err != nil {
+		t.Fatal(err)
+	}
+	base := int64(1)
+	for round := 0; round < 30; round++ {
+		var wins, winnerVer atomic.Int64
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Go(func() {
+				ver := base + 1 + int64(g)
+				r := board.Record{Ver: ver, Nonce: bytes.Repeat([]byte{byte(ver)}, 12), Ct: bytes.Repeat([]byte{byte(ver)}, 40)}
+				ok, err := stores[g%4].Update(t.Context(), id(1), base, r, 2)
+				if err != nil {
+					t.Errorf("round %d: %v", round, err)
+					return
+				}
+				if ok {
+					wins.Add(1)
+					winnerVer.Store(ver)
+				}
+			})
+		}
+		wg.Wait()
+		if wins.Load() != 1 {
+			t.Fatalf("round %d: %d winners", round, wins.Load())
+		}
+		rec, err := stores[0].Read(t.Context(), id(1))
+		if err != nil || rec.Ver != winnerVer.Load() || rec.Ct[0] != byte(rec.Ver) || rec.Nonce[0] != byte(rec.Ver) {
+			t.Fatalf("round %d: ver %d, err %v, winner %d", round, rec.Ver, err, winnerVer.Load())
+		}
+		if rec.Ver <= base {
+			t.Fatalf("version went %d -> %d", base, rec.Ver)
+		}
+		base = rec.Ver
+	}
+}
+
+// 32 creators over four pools at a limit of 10 leave exactly 10 boards.
+func TestCreateLimitAcrossConnections(t *testing.T) {
+	stores := openPools(t, dbPath(t), 4)
+	const limit = 10
+	var ok, full atomic.Int64
+	var wg sync.WaitGroup
+	for g := 0; g < 32; g++ {
+		wg.Go(func() {
+			err := stores[g%4].Create(t.Context(), sample(byte(g+1), 1), limit)
+			switch {
+			case err == nil:
+				ok.Add(1)
+			case errors.Is(err, board.ErrFull):
+				full.Add(1)
+			default:
+				t.Errorf("create: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	n, err := stores[0].Count(t.Context())
+	if err != nil || n != limit || ok.Load() != limit || full.Load() != 32-limit {
+		t.Fatalf("count %d (%v), ok %d, full %d", n, err, ok.Load(), full.Load())
+	}
 }

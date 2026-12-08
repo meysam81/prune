@@ -137,7 +137,7 @@ func (q *Queries) TouchBoard(ctx context.Context, arg TouchBoardParams) error {
 const updateBoard = `-- name: UpdateBoard :execrows
 UPDATE boards
 SET ver = ?1, nonce = ?2, ct = ?3, last_seen_day = MAX(last_seen_day, ?4)
-WHERE id = ?5 AND ver = ?6
+WHERE id = ?5 AND ver = ?6 AND ?1 > ver
 `
 
 type UpdateBoardParams struct {

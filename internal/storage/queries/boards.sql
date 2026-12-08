@@ -11,7 +11,7 @@ VALUES (sqlc.arg(id), sqlc.arg(public_key), sqlc.arg(ver), sqlc.arg(day), sqlc.a
 -- name: UpdateBoard :execrows
 UPDATE boards
 SET ver = sqlc.arg(new_ver), nonce = sqlc.arg(nonce), ct = sqlc.arg(ct), last_seen_day = MAX(last_seen_day, sqlc.arg(day))
-WHERE id = sqlc.arg(id) AND ver = sqlc.arg(base_ver);
+WHERE id = sqlc.arg(id) AND ver = sqlc.arg(base_ver) AND sqlc.arg(new_ver) > ver;
 
 -- name: TouchBoard :exec
 UPDATE boards SET last_seen_day = sqlc.arg(day) WHERE id = sqlc.arg(id) AND last_seen_day < sqlc.arg(day);
