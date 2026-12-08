@@ -62,6 +62,8 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler, l *logger.Logge
 	case <-ctx.Done():
 	}
 
+	l.Info().Msg("shutting down")
+
 	soft, cancelSoft := context.WithTimeout(context.Background(), ShutdownTimeout)
 	defer cancelSoft()
 	if err := srv.Shutdown(soft); err != nil {
@@ -72,7 +74,9 @@ func Serve(ctx context.Context, ln net.Listener, h http.Handler, l *logger.Logge
 		}
 	}
 	wg.Wait()
-	return <-serveErr
+	err := <-serveErr
+	l.Info().Msg("stopped")
+	return err
 }
 
 // stdLogger routes the standard library's server errors (bad requests, TLS

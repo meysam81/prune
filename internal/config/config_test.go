@@ -59,3 +59,29 @@ func TestColor(t *testing.T) {
 		t.Fatal("Color must follow NO_COLOR")
 	}
 }
+
+func TestParseEnvNeverEchoesTheValue(t *testing.T) {
+	t.Setenv("TEST_N", "s3cr3t-value")
+	var bad struct {
+		N int `env:"TEST_N"`
+	}
+	err := parseEnv(&bad)
+	if err == nil || err.Error() != "TEST_N is not a valid value" {
+		t.Fatalf("err = %v", err)
+	}
+	var req struct {
+		R string `env:"TEST_REQ,required"`
+	}
+	err = parseEnv(&req)
+	if err == nil || err.Error() != "TEST_REQ is required" {
+		t.Fatalf("err = %v", err)
+	}
+	var both struct {
+		N int    `env:"TEST_N"`
+		R string `env:"TEST_REQ,required"`
+	}
+	err = parseEnv(&both)
+	if err == nil || strings.Contains(err.Error(), "s3cr3t") || len(strings.Split(err.Error(), "\n")) != 2 {
+		t.Fatalf("err = %v", err)
+	}
+}

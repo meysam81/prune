@@ -225,3 +225,20 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	return w.b.Write(p)
 }
+
+func TestServeLogsShutdown(t *testing.T) {
+	var buf syncBuf
+	log := zerolog.New(&buf)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, listen(t), http.NotFoundHandler(), &log) }()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	i, j := strings.Index(out, "shutting down"), strings.Index(out, "stopped")
+	if i < 0 || j < i {
+		t.Fatalf("log = %q, want shutting down then stopped", out)
+	}
+}

@@ -3,6 +3,8 @@
 package logger
 
 import (
+	"os"
+
 	"github.com/meysam81/x/logging"
 )
 
@@ -23,4 +25,15 @@ func New(level string, noColor bool) *Logger {
 // NopPtr returns a zero-value logger for tests; it discards everything.
 func NopPtr() *Logger {
 	return new(Logger)
+}
+
+// UseColor reports whether logs to f may use colour: noColor (the NO_COLOR
+// value, no-color.org) is empty and f is a character device. A pipe, a file
+// or a container's log driver gets plain text.
+func UseColor(f *os.File, noColor string) bool {
+	if noColor != "" || f == nil {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

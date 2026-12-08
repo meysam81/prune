@@ -2,9 +2,10 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,13 +26,69 @@ type Config struct {
 	NoColor string `env:"NO_COLOR"`
 }
 
-// Load parses the environment. Call Validate on the result.
+// Load parses the environment. Call Validate on the result. A parse error
+// names the variable and never the value (it may be a secret): it is a
+// joined error with one entry per variable.
 func Load() (*Config, error) {
 	var c Config
-	if err := env.Parse(&c); err != nil {
-		return nil, fmt.Errorf("parse env: %w", err)
+	if err := parseEnv(&c); err != nil {
+		return nil, err
 	}
 	return &c, nil
+}
+
+// parseEnv fills dst (a pointer to a struct) from the environment. The
+// library's errors embed the raw value, so each is replaced by a message that
+// holds the variable's name only.
+func parseEnv(dst any) error {
+	err := env.Parse(dst)
+	if err == nil {
+		return nil
+	}
+	var agg env.AggregateError
+	errs := []error{err}
+	if errors.As(err, &agg) {
+		errs = agg.Errors
+	}
+	var msgs []error
+	for _, e := range errs {
+		msgs = append(msgs, errors.New(envErrorMessage(dst, e)))
+	}
+	return errors.Join(msgs...)
+}
+
+func envErrorMessage(dst any, err error) string {
+	var (
+		parseErr env.ParseError
+		unset    env.VarIsNotSetError
+		empty    env.EmptyVarError
+		noParser env.NoParserError
+	)
+	switch {
+	case errors.As(err, &unset):
+		return unset.Key + " is required"
+	case errors.As(err, &empty):
+		return empty.Key + " is required"
+	case errors.As(err, &parseErr):
+		return envName(dst, parseErr.Name) + " is not a valid value"
+	case errors.As(err, &noParser):
+		return envName(dst, noParser.Name) + " is not a valid value"
+	default:
+		return "the environment is not valid"
+	}
+}
+
+// envName maps a struct field name to its env tag, the variable's name.
+func envName(dst any, field string) string {
+	t := reflect.TypeOf(dst)
+	if t != nil && t.Kind() == reflect.Pointer {
+		if f, ok := t.Elem().FieldByName(field); ok {
+			if name, _, _ := strings.Cut(f.Tag.Get("env"), ","); name != "" {
+				return name
+			}
+		}
+	}
+	return "a variable"
 }
 
 // Color reports whether logs may use colour: NO_COLOR unset or empty.
