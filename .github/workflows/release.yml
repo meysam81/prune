@@ -2,7 +2,8 @@
 # release: goreleaser builds prune from the tag, writes checksums.txt and one
 # SBOM per binary, signs the checksums keyless and attaches everything to the
 # release (.goreleaser.yaml). A GitHub build-provenance attestation then covers
-# every file in checksums.txt.
+# every file in checksums.txt. check-release then downloads the published
+# binaries and checks them, in a job without any of the release's credentials.
 #
 # Its own file, not a job in ci.yml: a keyless certificate names the workflow
 # FILE as the signer (job_workflow_ref):
@@ -79,19 +80,62 @@ jobs:
             --certificate-github-workflow-repository meysam81/prune \
             checksums.txt
           sha256sum --ignore-missing -c checksums.txt
-      # goreleaser keeps the raw binaries in per-target directories, so the
-      # step above matched only the SBOMs. Stage the binaries under their asset
-      # names beside the verified checksums.txt (as `just release-check` does)
-      # and check this host's one: it matches its signed checksum, reports the
-      # tag's version and boots with a /readyz digest equal to that checksum.
-      # The copies live outside .goreleaser-dist, which the attest step reads.
-      - name: Check the shipped binary
-        run: |
-          scripts/stage-release-assets.sh .goreleaser-dist "$RUNNER_TEMP/release-check"
-          scripts/check-release-binary.sh "$RUNNER_TEMP/release-check"
       # `gh attestation verify <file> --repo meysam81/prune` proves a file was
       # built by this workflow from this repository.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: .goreleaser-dist/checksums.txt
+
+  # The published binary, checked in a job without the release job's
+  # credentials: running it there would hand it the id-token and attestations
+  # tokens. Downloads what the release now ships, verifies the signature on
+  # checksums.txt with the identity above, then checks this host's binary: it
+  # matches its signed checksum, reports the tag's version and boots with a
+  # /readyz digest equal to that checksum. !cancelled(): as for the release
+  # job.
+  check-release:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the release tag (for the check script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Fully qualified: checkout resolves a bare name to a branch first.
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+      # Already under their asset names, so no staging: one binary per arch.
+      - name: Download the published binaries and signed checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          dir="$RUNNER_TEMP/published"
+          mkdir "$dir"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+            --pattern 'prune_*_linux_amd64' --pattern 'prune_*_linux_arm64' \
+            --pattern checksums.txt --pattern checksums.txt.sigstore.json
+          for arch in amd64 arm64; do
+            n=$(find "$dir" -maxdepth 1 -name "prune_*_linux_$arch" | wc -l)
+            [ "$n" -eq 1 ] || { echo "::error::the release has $n linux_$arch binaries, want 1"; exit 1; }
+          done
+          chmod +x "$dir"/prune_*_linux_*
+      # The identity written out, not derived: a mismatch fails here.
+      - name: Verify the signed checksums
+        run: |
+          cd "$RUNNER_TEMP/published"
+          cosign verify-blob --bundle checksums.txt.sigstore.json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/meysam81/prune/.github/workflows/release.yml@refs/heads/main \
+            --certificate-github-workflow-repository meysam81/prune \
+            checksums.txt
+      - name: Check the published binary
+        run: scripts/check-release-binary.sh "$RUNNER_TEMP/published"
