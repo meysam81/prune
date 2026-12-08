@@ -14,6 +14,7 @@ import {
 import { editTask, purgeDeleted } from "./ops";
 import { boardDocSchema } from "./schema";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
+import { columnTasks } from "./view";
 
 const P = "11111111-1111-4111-8111-111111111111";
 const Q = "22222222-2222-4222-8222-222222222222";
@@ -377,6 +378,21 @@ describe("undoImport", () => {
     undoImport(a, r);
     expect(a.tasks.get(Y)).toMatchObject({ title: "kept", deletedAt: null });
     expect(a.purged.size).toBe(0);
+  });
+
+  test("a card moved into an imported project, then the import undone, shows under the Inbox", () => {
+    const a = boardOf([makeTask({ id: Z, title: "mine" })]);
+    const file = docOf([makeTask({ id: Y, projectId: P })], [makeProject({ id: P, name: "Work" })]);
+    const r = mergeImport(a, file, T0 + HOUR);
+    editTask(a, Z, { projectId: P }, T0 + 2 * HOUR);
+    undoImport(a, r);
+    // Edited since the import, so Undo leaves it pointing at the removed project;
+    // the views resolve that to the Inbox (M1's rule), and sync's step 4 stores it.
+    expect(a.projects.has(P)).toBe(false);
+    expect(a.tasks.get(Z)?.projectId).toBe(P);
+    expect(columnTasks(a, "all", "todo").map((t) => t.id)).toEqual([Z]);
+    expect(columnTasks(a, INBOX_ID, "todo").map((t) => t.id)).toEqual([Z]);
+    expect(taskIn(mergeSync(toDoc(a), toDoc(a)), Z)?.projectId).toBe(INBOX_ID);
   });
 
   test("a purged id the import brought back and the user edited since stays, with no purge entry", () => {
