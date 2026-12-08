@@ -1,5 +1,5 @@
 // Module worker: solves one ALTCHA challenge off the main thread.
-import { solveAltcha, type AltchaChallenge } from "./solve";
+import { AltchaError, solveAltcha, type AltchaChallenge } from "./solve";
 
 type In = { type: "solve"; challenge: AltchaChallenge } | { type: "cancel" };
 type Out = { type: "done"; payload: string } | { type: "error"; message: string };
@@ -18,6 +18,7 @@ self.onmessage = (e: MessageEvent<In>) => {
     (payload) => {
       if (payload !== null) post({ type: "done", payload });
     },
-    (err: unknown) => post({ type: "error", message: err instanceof Error ? err.message : "altcha" }),
+    (err: unknown) =>
+      post({ type: "error", message: err instanceof AltchaError ? err.reason : "worker" }),
   );
 };
