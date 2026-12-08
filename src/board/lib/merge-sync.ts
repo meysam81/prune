@@ -12,7 +12,7 @@ import {
   type Task,
   type Timestamp,
 } from "./model";
-import { stamp } from "./ops";
+import { deleteProject, deleteTask, stamp } from "./ops";
 
 type Rec = Task | Project;
 
@@ -219,21 +219,26 @@ export function mergeImport(draft: Board, incoming: BoardDoc, now: number): Merg
 
 /**
  * Undo as a forward change, so it outlives a push: a record still as the import
- * left it is purged (if the import added it) or restored, both later than the
- * imported copy. A record edited since is left alone.
+ * left it is deleted the way the app deletes it (if the import added it) or
+ * restored, both later than the imported copy. Never a purge: the file's source
+ * device may hold the same records, and a purge entry would remove them there.
+ * A record edited since is left alone.
  */
 export function undoImport(draft: Board, r: MergeResult, now: number): void {
-  for (const u of r.undo) {
+  // Tasks first: deleting a project moves its live tasks to the Inbox, which would
+  // make an imported task differ from `after` and leave it live.
+  const tasksFirst = [
+    ...r.undo.filter((u) => u.kind === "task"),
+    ...r.undo.filter((u) => u.kind === "project"),
+  ];
+  for (const u of tasksFirst) {
     // `kind` pairs each record with its own map.
     const map: Map<string, Rec> = u.kind === "task" ? draft.tasks : draft.projects;
     const current = map.get(u.id);
     if (!current || canonical(current) !== canonical(u.after)) continue;
-    const at = stamp(u.after.updatedAt, now);
-    if (u.before === null) {
-      map.delete(u.id);
-      draft.purged.set(u.id, at);
-    } else {
-      map.set(u.id, { ...u.before, updatedAt: at });
-    }
+    // `current.updatedAt` is `after.updatedAt`, so each branch stamps later than the import.
+    if (u.before !== null) map.set(u.id, { ...u.before, updatedAt: stamp(u.after.updatedAt, now) });
+    else if (u.kind === "task") deleteTask(draft, u.id, now);
+    else deleteProject(draft, u.id, now);
   }
 }

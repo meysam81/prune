@@ -322,22 +322,22 @@ describe("undoImport", () => {
     },
   ])("Undo outlives the push, on a clock $clock", ({ importAt, undoAt, later }) => {
     const old = makeTask({ id: X, title: "old" });
-    const file = docOf([
-      makeTask({ id: X, title: "new", updatedAt: iso(T0 + HOUR) }),
-      makeTask({ id: Y, title: "added", updatedAt: iso(T0 + HOUR) }),
-    ]);
+    const added = makeTask({ id: Y, title: "added", updatedAt: iso(T0 + HOUR) });
+    const file = docOf([makeTask({ id: X, title: "new", updatedAt: iso(T0 + HOUR) }), added]);
     const a = boardOf([{ ...old }]);
     const r = mergeImport(a, file, importAt);
     expect(r).toMatchObject({ added: 1, updated: 1 });
     // A pushes the import, and device B pulls it.
     const pushed = structuredClone(toDoc(a));
     const b = mergeSync(docOf([{ ...old }]), pushed);
-    expect(taskIn(b, Y)).toBeDefined();
+    expect(taskIn(b, Y)?.deletedAt).toBeNull();
 
     undoImport(a, r, undoAt);
     const undone = toDoc(a);
-    expect(taskIn(undone, Y)).toBeUndefined();
-    expect(undone.purged).toEqual([{ id: Y, at: iso(later) }]);
+    // The added task is deleted (recoverable), never purged; the overwritten one is back.
+    const deletedY = { ...added, updatedAt: iso(later), deletedAt: iso(later) };
+    expect(taskIn(undone, Y)).toEqual(deletedY);
+    expect(undone.purged).toEqual([]);
     expect(taskIn(undone, X)).toEqual({ ...old, updatedAt: iso(later) });
 
     // A's next pull keeps the undone state, and the server copy merges to it from either side.
@@ -346,8 +346,45 @@ describe("undoImport", () => {
     // B converges to it.
     const onB = mergeSync(b, undone);
     expect(canonicalDoc(onB)).toBe(canonicalDoc(undone));
-    expect(taskIn(onB, Y)).toBeUndefined();
+    expect(taskIn(onB, Y)).toEqual(deletedY);
     expect(taskIn(onB, X)?.title).toBe("old");
+  });
+
+  test("Undo of an import never removes the source device's records: they come back deleted, never absent", () => {
+    // The phone exports its board; the laptop imports the file, then presses Undo.
+    const groceries = makeProject({ id: P, name: "Groceries" });
+    const card = makeTask({ id: X, projectId: P, title: "phone card" });
+    const inboxCard = makeTask({ id: Y, title: "inbox card" });
+    const phone = docOf([card, inboxCard], [groceries]);
+    const laptop = boardOf([]);
+    const undoAt = T0 + HOUR + 5000;
+    undoImport(laptop, mergeImport(laptop, structuredClone(phone), T0 + HOUR), undoAt);
+    const undone = toDoc(laptop);
+    expect(undone.purged).toEqual([]);
+
+    // Later the phone syncs with the laptop's document, in either order.
+    const at = iso(undoAt);
+    for (const combined of [mergeSync(phone, undone), mergeSync(undone, phone)]) {
+      expect(combined.purged).toEqual([]);
+      expect(projectIn(combined, P)).toEqual({ ...groceries, updatedAt: at, deletedAt: at });
+      expect(taskIn(combined, X)).toEqual({ ...card, updatedAt: at, deletedAt: at });
+      expect(taskIn(combined, Y)).toEqual({ ...inboxCard, updatedAt: at, deletedAt: at });
+    }
+  });
+
+  test("Undo deletes an added project as the app does: a task moved into it since goes to the Inbox", () => {
+    const mine = makeTask({ id: Z, title: "mine" });
+    const a = boardOf([{ ...mine }]);
+    const file = docOf([makeTask({ id: Y, projectId: P })], [makeProject({ id: P, name: "Work" })]);
+    const r = mergeImport(a, file, T0 + HOUR);
+    editTask(a, Z, { projectId: P }, T0 + 2 * HOUR);
+    undoImport(a, r, T0 + 3 * HOUR);
+    const at = iso(T0 + 3 * HOUR);
+    expect(a.projects.get(P)).toMatchObject({ updatedAt: at, deletedAt: at });
+    // The imported task is deleted where it is; this device's own task stays live.
+    expect(a.tasks.get(Y)).toMatchObject({ projectId: P, updatedAt: at, deletedAt: at });
+    expect(a.tasks.get(Z)).toMatchObject({ projectId: INBOX_ID, deletedAt: null });
+    expect(a.purged.size).toBe(0);
   });
 
   test("an undoImport after a local edit of the imported task leaves that task alone", () => {
@@ -355,18 +392,18 @@ describe("undoImport", () => {
     const r = mergeImport(a, docOf([makeTask({ id: Y, title: "added" })]), T0 + HOUR);
     editTask(a, Y, { title: "kept" }, T0 + 2 * HOUR);
     undoImport(a, r, T0 + 3 * HOUR);
-    expect(a.tasks.get(Y)?.title).toBe("kept");
+    expect(a.tasks.get(Y)).toMatchObject({ title: "kept", deletedAt: null });
     expect(a.purged.size).toBe(0);
   });
 
-  test("import, Undo, then importing the same file again brings the record back", () => {
+  test("import, Undo, then the same file again: the deleted copy is newer, so the record stays deleted", () => {
     const a = boardOf([]);
     const file = docOf([makeTask({ id: Y })]);
     undoImport(a, mergeImport(a, file, T0 + HOUR), T0 + 2 * HOUR);
-    expect(a.tasks.has(Y)).toBe(false);
-    expect(a.purged.get(Y)).toBe(iso(T0 + 2 * HOUR));
-    expect(mergeImport(a, file, T0 + 3 * HOUR).added).toBe(1);
-    expect(a.tasks.get(Y)?.updatedAt).toBe(iso(T0 + 3 * HOUR));
+    const deleted = a.tasks.get(Y);
+    expect(deleted?.deletedAt).toBe(iso(T0 + 2 * HOUR));
+    expect(mergeImport(a, file, T0 + 3 * HOUR)).toMatchObject({ added: 0, updated: 0 });
+    expect(a.tasks.get(Y)).toEqual(deleted);
     expect(a.purged.size).toBe(0);
   });
 });

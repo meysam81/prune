@@ -545,20 +545,22 @@ describe("import", () => {
     expect(s.board.tasks.size).toBe(0);
   });
 
-  test("a valid import writes once, toasts the counts, and its Undo removes the task", () => {
+  test("a valid import writes once, toasts the counts, and its Undo deletes the task", () => {
     const { kv } = storage();
     const s = tab(kv);
     const set = vi.spyOn(kv, "set");
     expect(s.importData(file, file.length)).toBeNull();
     expect(boardWrites(set)).toBe(1);
     expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
-    expect(s.board.tasks.has(X)).toBe(true);
+    expect(s.columns.todo.map((t) => t.id)).toEqual([X]);
     s.toasts[0]!.undo!();
-    expect(s.board.tasks.has(X)).toBe(false);
-    expect(stored(kv).tasks).toEqual([]);
+    expect(s.columns.todo).toEqual([]);
+    // Deleted, not removed: it stays recoverable, and no purge entry is written.
+    expect(stored(kv).tasks.map((t) => [t.id, t.deletedAt])).toEqual([[X, iso(T0 + 1)]]);
+    expect(stored(kv).purged).toEqual([]);
   });
 
-  test("a purged record comes back on import; Undo purges it again, and a sync keeps it gone", () => {
+  test("a purged record comes back on import; Undo deletes it again, and a sync keeps it deleted", () => {
     const { kv } = storage({
       [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), purged: [{ id: X, at: iso(T0) }] }),
     });
@@ -573,8 +575,9 @@ describe("import", () => {
 
     clock = T0 + 2 * HOUR;
     s.toasts[0]!.undo!();
-    expect(s.board.tasks.has(X)).toBe(false);
-    expect(stored(kv).purged).toEqual([{ id: X, at: iso(T0 + 2 * HOUR) }]);
+    expect(s.columns.todo).toEqual([]);
+    expect(stored(kv).tasks.map((t) => [t.id, t.deletedAt])).toEqual([[X, iso(T0 + 2 * HOUR)]]);
+    expect(stored(kv).purged).toEqual([]);
 
     const draft = toBoard(stored(kv));
     expect(mergeSyncInto(draft, pushed)).toBe(false);
