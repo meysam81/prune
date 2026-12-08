@@ -6,6 +6,9 @@ export const MSG = {
   nameTooLong: "Use 60 characters or fewer.",
   nameTaken: "You already have a project with this name.",
   saveFailed: "That change couldn't be saved.",
+  // DRAFT COPY: the owner reviews this wording.
+  conflict:
+    "Your change collided with an edit from another tab, so it wasn't saved. Please try again.",
   storageFull:
     "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.",
   blocked: "This browser isn't letting prune save. Allow site data for this site, then reload.",
@@ -22,8 +25,8 @@ export const MSG = {
   deletedElsewhere: "This task was deleted in another tab.",
   confirmDeleteProject: (n: number, name: string) =>
     `Move ${n} ${n === 1 ? "task" : "tasks"} to Inbox and delete ${name}?`,
-  confirmPurge: (tasks: number, projects: number) =>
-    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them.`,
+  confirmPurge: (tasks: number, projects: number, syncOn: boolean) =>
+    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them.${syncOn ? " A task edited on another device after this comes back." : ""}`,
   safariHelp:
     "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
   exportReminder: (days: number | null) =>

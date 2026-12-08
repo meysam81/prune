@@ -28,7 +28,7 @@ export function canonical(r: Rec): string {
  * Decided on the file's record as written: absent locally, or the later
  * `updatedAt`, or on a tie the greater canonical JSON, so every device agrees.
  */
-function incomingWins(local: Rec | undefined, incoming: Rec): boolean {
+export function incomingWins(local: Rec | undefined, incoming: Rec): boolean {
   if (!local) return true;
   const a = Date.parse(incoming.updatedAt);
   const b = Date.parse(local.updatedAt);
@@ -53,7 +53,7 @@ function write<T extends Rec>(
   out.undo.push({ kind, id: after.id, before, after: { ...after } });
 }
 
-/** Spec 5.5 steps 2-3, applied to `draft`: projects first, then tasks. */
+/** The import merge applied to `draft`: projects first, then tasks. */
 export function merge(draft: Board, incoming: BoardDoc): MergeResult {
   const out: MergeResult = { added: 0, updated: 0, undo: [] };
 
@@ -69,6 +69,7 @@ export function merge(draft: Board, incoming: BoardDoc): MergeResult {
   const names: Board = {
     projects: new Map([...draft.projects].filter(([id]) => !pending.has(id))),
     tasks: draft.tasks,
+    purged: draft.purged,
   };
   for (const p of won) {
     const after = { ...p };
@@ -83,7 +84,7 @@ export function merge(draft: Board, incoming: BoardDoc): MergeResult {
   return out;
 }
 
-/** Reverts only records still exactly as the import left them (spec 19). */
+/** Reverts only records still exactly as the import left them. */
 export function undoMerge(draft: Board, undo: UndoRecord[]): void {
   for (const u of undo) {
     // `kind` pairs each record with its own map.

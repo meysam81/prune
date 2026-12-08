@@ -1,11 +1,12 @@
 import { MSG } from "./messages";
+import { migrateDoc } from "./migrations";
 import { LIMITS, SCHEMA_VERSION, iso, toDoc, type Board, type BoardDoc, type Task } from "./model";
 import { boardDocSchema } from "./schema";
 import { localDate } from "./time";
 
 export type ImportResult = { ok: true; doc: BoardDoc } | { ok: false; error: string };
 
-/** How far ahead of this device's clock a file's timestamps may be (spec 5.5). */
+/** How far ahead of this device's clock a file's timestamps may be. */
 const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
 
 export function exportDoc(b: Board, now: number): { filename: string; json: string } {
@@ -16,6 +17,7 @@ export function exportDoc(b: Board, now: number): { filename: string; json: stri
     exportedAt: iso(now),
     projects: doc.projects,
     tasks: doc.tasks,
+    purged: doc.purged,
   };
   return { filename: `prune-${localDate(now)}.json`, json: JSON.stringify(file, null, 2) };
 }
@@ -55,11 +57,15 @@ export function parseImport(text: string, bytes: number, now: number): ImportRes
   }
 
   // The envelope keys (`app`, `exportedAt`) stay behind: the schema is strict.
-  const r = boardDocSchema.safeParse({
+  // An import never removes local records, so the file's `purged` list is ignored.
+  let body: unknown = {
     schemaVersion: f.schemaVersion,
     projects: f.projects,
     tasks: f.tasks,
-  });
+    purged: [],
+  };
+  if (f.schemaVersion === 1) body = migrateDoc(body, 1);
+  const r = boardDocSchema.safeParse(body);
   if (!r.success || fromTheFuture(r.data, now)) return invalid;
   return { ok: true, doc: r.data };
 }

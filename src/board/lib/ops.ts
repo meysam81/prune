@@ -2,7 +2,9 @@ import { MSG } from "./messages";
 import {
   INBOX_ID,
   LIMITS,
+  MAX_TIMESTAMP_MS,
   iso,
+  newInbox,
   type Board,
   type Priority,
   type Project,
@@ -15,9 +17,12 @@ export type TaskPatch = Partial<Pick<Task, "title" | "body" | "priority" | "proj
 
 const ms = (t: Timestamp): number => Date.parse(t);
 
-/** Never goes backwards: a clock behind the record still moves it forward by 1 ms. */
+/**
+ * Never goes backwards: a clock behind the record still moves it forward by 1 ms.
+ * Capped at the schema's last valid instant; there the result equals `prev`, so it is not strictly later.
+ */
 export function stamp(prev: Timestamp | null, now: number): Timestamp {
-  return iso(prev === null ? now : Math.max(now, ms(prev) + 1));
+  return iso(Math.min(MAX_TIMESTAMP_MS, prev === null ? now : Math.max(now, ms(prev) + 1)));
 }
 
 function liveTask(b: Board, id: string): Task | undefined {
@@ -153,11 +158,18 @@ export function deletedCounts(b: Board): { tasks: number; projects: number } {
   return { tasks, projects };
 }
 
+/** Removes deleted records for good and records each id in `b.purged` at the record's own `updatedAt`. */
 export function purgeDeleted(b: Board): { tasks: number; projects: number } {
   const counts = deletedCounts(b);
-  for (const [id, t] of b.tasks) if (t.deletedAt !== null) b.tasks.delete(id);
+  for (const [id, t] of b.tasks) {
+    if (t.deletedAt === null) continue;
+    b.purged.set(id, t.updatedAt);
+    b.tasks.delete(id);
+  }
   for (const [id, p] of b.projects) {
-    if (p.deletedAt !== null && id !== INBOX_ID) b.projects.delete(id);
+    if (p.deletedAt === null || id === INBOX_ID) continue;
+    b.purged.set(id, p.updatedAt);
+    b.projects.delete(id);
   }
   return counts;
 }
@@ -192,8 +204,9 @@ export function uniqueName(b: Board, name: string, exceptId?: string): string {
 export function ensureInbox(b: Board, now: number): void {
   const inbox = b.projects.get(INBOX_ID);
   if (!inbox) {
-    addProject(b, { id: INBOX_ID, name: "Inbox" }, now);
+    b.projects.set(INBOX_ID, newInbox());
   } else if (inbox.deletedAt !== null) {
+    // A deleted Inbox record is shown live; reviving it is a local write.
     inbox.deletedAt = null;
     inbox.updatedAt = stamp(inbox.updatedAt, now);
   }

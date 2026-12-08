@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from "vue";
 import { MSG } from "../lib/messages";
+import { tasksInView } from "../lib/view";
 import { useBoardStore } from "../stores/board";
 
 const emit = defineEmits<{ close: [] }>();
@@ -80,8 +81,7 @@ function add(): void {
 }
 
 function remove(id: string, name: string): void {
-  let n = 0;
-  for (const t of store.board.tasks.values()) if (t.projectId === id && t.deletedAt === null) n++;
+  const n = tasksInView(store.board, id).length;
   if (!window.confirm(MSG.confirmDeleteProject(n, name))) return;
   store.deleteProject(id);
   // The Undo toast sits behind a modal: close so it can be reached. A failed save keeps it open.

@@ -40,6 +40,7 @@ export function boardOf(tasks: Task[], projects: Project[] = []): Board {
   return {
     projects: new Map(all.map((x) => [x.id, x])),
     tasks: new Map(tasks.map((x) => [x.id, x])),
+    purged: new Map(),
   };
 }
 

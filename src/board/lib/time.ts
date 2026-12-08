@@ -37,7 +37,7 @@ export function localDate(now: number): string {
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
-/** Completed this ISO week, deleted tasks included (spec section 7). */
+/** Completed this ISO week, deleted tasks included. */
 export function doneThisWeek(tasks: Iterable<Task>, now: number): number {
   const start = isoWeekStart(now);
   let n = 0;
