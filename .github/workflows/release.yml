@@ -137,5 +137,20 @@ jobs:
             --certificate-identity https://github.com/meysam81/prune/.github/workflows/release.yml@refs/heads/main \
             --certificate-github-workflow-repository meysam81/prune \
             checksums.txt
+      # check-release-binary.sh needs a line only for this host's binary. Every
+      # downloaded binary needs exactly one line in the signed checksums.txt
+      # (an exact name match), and those lines must all check: none is skipped
+      # as missing.
+      - name: Every published binary has its signed checksum
+        run: |
+          cd "$RUNNER_TEMP/published"
+          lines="$RUNNER_TEMP/published.sha256"
+          : >"$lines"
+          for f in prune_*_linux_*; do
+            n=$(awk -v f="$f" '$2 == f' checksums.txt | wc -l)
+            [ "$n" -eq 1 ] || { echo "::error::checksums.txt has $n lines for $f, want 1"; exit 1; }
+            awk -v f="$f" '$2 == f' checksums.txt >>"$lines"
+          done
+          sha256sum -c "$lines"
       - name: Check the published binary
         run: scripts/check-release-binary.sh "$RUNNER_TEMP/published"
