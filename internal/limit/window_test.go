@@ -129,3 +129,41 @@ func TestWindowConcurrent(t *testing.T) {
 		t.Fatalf("admitted %d, want exactly 100", admitted.Load())
 	}
 }
+
+// A table at capacity sweeps at most once a second by the injected clock, so a
+// flood of fresh keys cannot pin the mutex.
+func TestWindowSweepAtCapacityIsRateLimited(t *testing.T) {
+	c := newClock()
+	w := NewWindow[int](1, time.Hour, 3, c.now)
+	for k := 1; k <= 3; k++ {
+		w.Allow(k, 1)
+	}
+	for k := 100; k < 300; k++ {
+		if _, ok := w.Allow(k, 1); !ok {
+			t.Fatalf("untracked key %d refused", k)
+		}
+	}
+	if w.sweeps != 1 {
+		t.Fatalf("%d sweeps inside one second, want 1", w.sweeps)
+	}
+	c.advance(time.Second)
+	w.Allow(1000, 1)
+	if w.sweeps != 2 {
+		t.Fatalf("%d sweeps after the second passed, want 2", w.sweeps)
+	}
+	for k := 1; k <= 3; k++ {
+		if _, ok := w.Allow(k, 1); ok {
+			t.Fatalf("tracked key %d lost its count", k)
+		}
+	}
+	if w.Len() != 3 {
+		t.Fatalf("len = %d", w.Len())
+	}
+	c.advance(time.Hour)
+	if _, ok := w.Allow(5000, 1); !ok {
+		t.Fatal("new key refused")
+	}
+	if w.Len() != 1 {
+		t.Fatalf("expired entries not reclaimed: len = %d", w.Len())
+	}
+}

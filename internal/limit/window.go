@@ -26,8 +26,10 @@ type Window[K comparable] struct {
 	maxKeys int
 	now     func() time.Time
 
-	mu      sync.Mutex
-	buckets map[K]*bucket
+	mu        sync.Mutex
+	buckets   map[K]*bucket
+	lastSweep time.Time
+	sweeps    int // full sweeps run at capacity (observed by tests)
 }
 
 // NewWindow returns a Window. maxKeys <= 0 means DefaultMaxKeys; a nil now
@@ -58,12 +60,21 @@ func (w *Window[K]) live(k K, now time.Time) *bucket {
 
 // track returns a bucket for k, creating one when there is room; nil means
 // the map is full and k goes untracked.
+//
+// Ceiling: at maxKeys the full sweep runs at most once a second (by the
+// injected clock), so a flood of fresh keys cannot pin the mutex. Beyond
+// maxKeys live keys the per-key limits do not apply to new keys until entries
+// expire; the board-count limit and the proof of work are the backstops.
 func (w *Window[K]) track(k K, now time.Time) *bucket {
 	if b := w.live(k, now); b != nil {
 		return b
 	}
 	if len(w.buckets) >= w.maxKeys {
-		w.sweep(now)
+		if now.Sub(w.lastSweep) >= time.Second {
+			w.lastSweep = now
+			w.sweeps++
+			w.sweep(now)
+		}
 		if len(w.buckets) >= w.maxKeys {
 			return nil
 		}
