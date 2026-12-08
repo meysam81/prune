@@ -39,7 +39,11 @@ export function columnTasks(b: Board, view: string, status: Status): Task[] {
 export function liveProjects(b: Board): Project[] {
   return [...b.projects.values()]
     .filter((p) => p.deletedAt === null && p.id !== INBOX_ID)
-    .sort((x, y) => x.name.localeCompare(y.name, undefined, { sensitivity: "base" }));
+    .sort(
+      (x, y) =>
+        x.name.localeCompare(y.name, undefined, { sensitivity: "base" }) ||
+        (x.id < y.id ? -1 : x.id > y.id ? 1 : 0),
+    );
 }
 
 /** Deleted tasks included: completion history survives deletion (spec 7). */

@@ -496,6 +496,22 @@ describe("tasks", () => {
 });
 
 describe("projects", () => {
+  test("two live projects with the same name are listed, either can be renamed away and deleted", () => {
+    const { kv } = storage({
+      [KEYS.board]: boardText(
+        [makeTask({ id: Y, projectId: P }), makeTask({ id: uuid(), projectId: X })],
+        [makeProject({ id: P, name: "Work" }), makeProject({ id: X, name: "work" })],
+      ),
+    });
+    const s = tab(kv);
+    expect(s.liveProjects.map((p) => p.id)).toEqual([P, X]);
+    expect(s.renameProject(X, "Other")).toBeNull();
+    expect(s.liveProjects.map((p) => p.name)).toEqual(["Other", "Work"]);
+    s.deleteProject(P);
+    expect(s.liveProjects.map((p) => p.id)).toEqual([X]);
+    expect(stored(kv).tasks.map((t) => t.projectId).sort()).toEqual([INBOX_ID, X].sort());
+  });
+
   test("addProject validates, then creates the project and switches the view to it", () => {
     const { kv } = storage();
     const s = tab(kv);
