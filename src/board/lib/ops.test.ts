@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { MSG } from "./messages";
-import { INBOX_ID, iso, newInbox, toDoc, type Board } from "./model";
+import { INBOX_ID, MAX_TIMESTAMP_MS, iso, newInbox, toDoc, type Board } from "./model";
 import {
   addProject,
   addTask,
@@ -36,6 +36,25 @@ describe("stamp", () => {
     expect(stamp(iso(T0), T0 + HOUR)).toBe(iso(T0 + HOUR));
     expect(stamp(iso(T0), T0 - 5000)).toBe(iso(T0 + 1));
     expect(stamp(iso(T0), T0)).toBe(iso(T0 + 1));
+  });
+
+  test("never passes the last instant the schema accepts", () => {
+    const last = "9999-12-31T23:59:59.999Z";
+    expect(stamp(last, T0)).toBe(last);
+    expect(stamp(null, MAX_TIMESTAMP_MS + 1)).toBe(last);
+    expect(stamp(iso(MAX_TIMESTAMP_MS - 1), T0)).toBe(iso(MAX_TIMESTAMP_MS));
+  });
+
+  test("M-5: editing, deleting and purging a year-9999 record leaves a schema-valid board", () => {
+    const last = "9999-12-31T23:59:59.999Z";
+    const t = makeTask({ updatedAt: last });
+    const b = boardOf([t]);
+    editTask(b, t.id, { title: "x" }, T0);
+    valid(b);
+    deleteTask(b, t.id, T0);
+    valid(b);
+    purgeDeleted(b);
+    valid(b);
   });
 });
 

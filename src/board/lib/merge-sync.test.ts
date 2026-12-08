@@ -11,6 +11,7 @@ import {
   type Task,
 } from "./model";
 import { deleteTask, editTask, moveTask, purgeDeleted } from "./ops";
+import { boardDocSchema } from "./schema";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
 import { columnTasks } from "./view";
 
@@ -360,6 +361,14 @@ describe("mergeImport", () => {
     // It now beats the purge on a device that still holds the entry.
     const synced = both(toDoc(b), docOf([], [], [{ id: X, at: iso(T0 + HOUR) }]));
     expect(taskIn(synced, X)).toEqual(b.tasks.get(X));
+  });
+
+  test("an imported record at the last valid instant, purged here, still gives a schema-valid document", () => {
+    const last = "9999-12-31T23:59:59.999Z";
+    const b = boardOf([]);
+    b.purged.set(X, iso(T0 + HOUR));
+    mergeImport(b, docOf([makeTask({ id: X, updatedAt: last })]), T0 + 2 * HOUR);
+    expect(boardDocSchema.safeParse(toDoc(b)).success).toBe(true);
   });
 
   test("on a clock behind the purge, the record still comes back later than the entry", () => {

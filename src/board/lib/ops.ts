@@ -2,6 +2,7 @@ import { MSG } from "./messages";
 import {
   INBOX_ID,
   LIMITS,
+  MAX_TIMESTAMP_MS,
   iso,
   newInbox,
   type Board,
@@ -16,9 +17,12 @@ export type TaskPatch = Partial<Pick<Task, "title" | "body" | "priority" | "proj
 
 const ms = (t: Timestamp): number => Date.parse(t);
 
-/** Never goes backwards: a clock behind the record still moves it forward by 1 ms. */
+/**
+ * Never goes backwards: a clock behind the record still moves it forward by 1 ms.
+ * Capped at the schema's last valid instant; there the result equals `prev`, so it is not strictly later.
+ */
 export function stamp(prev: Timestamp | null, now: number): Timestamp {
-  return iso(prev === null ? now : Math.max(now, ms(prev) + 1));
+  return iso(Math.min(MAX_TIMESTAMP_MS, prev === null ? now : Math.max(now, ms(prev) + 1)));
 }
 
 function liveTask(b: Board, id: string): Task | undefined {

@@ -95,6 +95,9 @@ export function toDoc(b: Board): BoardDoc {
 /** The timestamp of a board nobody has written yet: every device's new Inbox carries it, so any real write beats it. */
 export const EPOCH: Timestamp = "1970-01-01T00:00:00.000Z";
 
+/** `9999-12-31T23:59:59.999Z`, the last instant the schema accepts. */
+export const MAX_TIMESTAMP_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+
 export function newInbox(): Project {
   return { id: INBOX_ID, name: "Inbox", createdAt: EPOCH, updatedAt: EPOCH, deletedAt: null };
 }
