@@ -9,6 +9,7 @@ require (
 	github.com/meysam81/x/chimux v0.0.0-20260914104220-b9e8862c3944
 	github.com/meysam81/x/logging v0.0.0-20260914104220-b9e8862c3944
 	github.com/rs/zerolog v1.35.1
+	github.com/urfave/cli/v3 v3.13.0
 )
 
 require (

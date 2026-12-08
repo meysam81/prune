@@ -1,0 +1,141 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/goccy/go-json"
+
+	"github.com/meysam81/prune/internal/server"
+)
+
+func captureStderr(t *testing.T) func() string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stderr
+	os.Stderr = w
+	t.Cleanup(func() { os.Stderr = orig })
+	return func() string {
+		os.Stderr = orig
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+}
+
+func TestServerRefusesBadConfig(t *testing.T) {
+	t.Setenv("PRUNE_LISTEN", ":8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "loud")
+	read := captureStderr(t)
+	err := runServer(t.Context(), "1.2.3", nil)
+	out := read()
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, want := range []string{"invalid configuration", "PRUNE_LISTEN", "PRUNE_LOG_LEVEL"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func get(t *testing.T, url string) []byte {
+	t.Helper()
+	resp, err := http.Get(url) //nolint:noctx // test against a loopback listener
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: %d %s", url, resp.StatusCode, b)
+	}
+	return b
+}
+
+func TestServerServes(t *testing.T) {
+	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "critical")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- runServer(ctx, "1.2.3", ln) }()
+	base := "http://" + ln.Addr().String()
+
+	var v server.VersionResponse
+	if err := json.Unmarshal(get(t, base+"/api/v1/version"), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Version != "1.2.3" {
+		t.Fatalf("version = %q", v.Version)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	var ready server.ReadyResponse
+	if err := json.Unmarshal(get(t, base+"/readyz"), &ready); err != nil {
+		t.Fatal(err)
+	}
+	if ready.Digest != hex.EncodeToString(sum[:]) {
+		t.Fatalf("digest = %q", ready.Digest)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runServer after cancel: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("runServer did not return after cancel")
+	}
+}
+
+func TestServerRefusesWithoutDigest(t *testing.T) {
+	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "critical")
+	for name, fn := range map[string]func() (string, error){
+		"error": func() (string, error) { return "", errors.New("boom") },
+		"empty": func() (string, error) { return "", nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			orig := digestFn
+			digestFn = fn
+			t.Cleanup(func() { digestFn = orig })
+			err := runServer(t.Context(), "1.2.3", nil)
+			if err == nil || !strings.Contains(err.Error(), "executable digest") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
