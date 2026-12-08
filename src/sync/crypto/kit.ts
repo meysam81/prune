@@ -6,6 +6,7 @@
 // secret). Fixed forever once a kit is printed. SHA-256 comes from WebCrypto only,
 // which is async, so formatting and parsing are async too.
 import { concat, crockford, randomBytes, uncrockford, utf8, type Bytes } from "./bytes";
+import { signSeedOf } from "./keys";
 
 export type KitParse =
   { ok: true; secret: Bytes } | { ok: false; reason: "length" | "chars" | "check" };
@@ -17,8 +18,20 @@ const GROUP = 7;
 const CODE_ALPHABET = /^[0-9A-HJKMNP-TV-Z]*$/;
 const CHECK_PREFIX = utf8("prune/v1/kit-check");
 
-export function newKitSecret(): Bytes {
-  return randomBytes(SECRET_BYTES);
+/** Draws that all derive an unusable seed (1 in 256 each) before the source is called broken. */
+const MAX_DRAWS = 64;
+
+/**
+ * 16 random bytes. A draw whose derived signing seed starts with a zero byte is discarded
+ * and drawn again: WebKit cannot import such an Ed25519 key (see `deriveBoardKeys`).
+ */
+export async function newKitSecret(opts: { random?: (n: number) => Bytes } = {}): Promise<Bytes> {
+  const random = opts.random ?? randomBytes;
+  for (let i = 0; i < MAX_DRAWS; i++) {
+    const secret = random(SECRET_BYTES);
+    if ((await signSeedOf(secret))[0] !== 0) return secret;
+  }
+  throw new Error("kit generation: the random source keeps giving unusable secrets");
 }
 
 async function checkChars(secret: Uint8Array): Promise<string> {

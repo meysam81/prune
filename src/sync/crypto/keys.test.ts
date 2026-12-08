@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, afterEach } from "vitest";
-import { fromHex, isId, toHex, uncrockford, utf8 } from "./bytes";
-import { deriveBoardKeys, ed25519FromSeed } from "./keys";
+import { CryptoFailure, fromHex, isId, randomBytes, toHex, uncrockford, utf8 } from "./bytes";
+import { deriveBoardKeys, ed25519FromSeed, signSeedOf } from "./keys";
 import { seq } from "./test-helpers";
 import vectors from "./vectors.json";
 
@@ -96,5 +96,41 @@ describe("Ed25519 from a seed", () => {
 
   test("a seed of the wrong size throws", async () => {
     await expect(ed25519FromSeed(seq(31))).rejects.toThrow(RangeError);
+  });
+});
+
+describe("a typed kit whose seed starts with a zero byte", () => {
+  async function zeroSeedSecret(): Promise<Uint8Array<ArrayBuffer>> {
+    for (let i = 0; i < 100_000; i++) {
+      const s = randomBytes(16);
+      if ((await signSeedOf(s))[0] === 0) return s;
+    }
+    throw new Error("no zero-seed secret found");
+  }
+
+  test("is refused as a format failure before any Ed25519 import, on every engine", async () => {
+    const secret = await zeroSeedSecret();
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    const err = await deriveBoardKeys(secret).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CryptoFailure);
+    expect((err as CryptoFailure).reason).toBe("format");
+    expect(importKey.mock.calls.filter(([, , alg]) => alg === "Ed25519")).toHaveLength(0);
+  });
+
+  test("a DataError from the Ed25519 import surfaces as the same failure", async () => {
+    const real = crypto.subtle.importKey.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "importKey").mockImplementation(((...args: unknown[]) =>
+      args[0] === "pkcs8"
+        ? Promise.reject(new DOMException("bad key", "DataError"))
+        : (real as (...a: unknown[]) => Promise<CryptoKey>)(
+            ...args,
+          )) as typeof crypto.subtle.importKey);
+    const err = await deriveBoardKeys(SECRET).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CryptoFailure);
+    expect((err as CryptoFailure).reason).toBe("format");
+  });
+
+  test("the raw-seed helper still takes the vector seed 00..1f (it is not a kit)", async () => {
+    expect((await ed25519FromSeed(seq(32))).publicKey).toHaveLength(32);
   });
 });

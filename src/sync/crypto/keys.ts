@@ -1,6 +1,6 @@
 // Everything derives from the Recovery Kit secret with HKDF-SHA-256.
 // boardId (public lookup), the Ed25519 signing key and the AES-256-GCM board key.
-import { crockford, concat, fromHex, unb64u, utf8, type Bytes } from "./bytes";
+import { CryptoFailure, crockford, concat, fromHex, unb64u, utf8, type Bytes } from "./bytes";
 
 export interface BoardKeys {
   /** 26 Crockford characters; what the server sees. */
@@ -49,6 +49,20 @@ export async function ed25519FromSeed(
   }
 }
 
+/** The Ed25519 signing seed a kit derives (HKDF output, 32 bytes). */
+export async function signSeedOf(secret: Uint8Array): Promise<Bytes> {
+  requireLength(secret, 16, "kit secret");
+  return hkdf(new Uint8Array(secret), RECOVERY_SALT.slice(), "prune/v1/rk/sign", 32);
+}
+
+/**
+ * WebKit throws `DataError` when it imports an Ed25519 PKCS#8 key whose seed starts with a
+ * zero byte; Chromium and Firefox accept every seed. The derivation cannot change, so the
+ * kit generator never issues a kit that derives such a seed, and a typed kit that does is
+ * refused here on every engine, before WebCrypto is called, so Chrome and Safari behave the
+ * same: it cannot be a kit this app issued, i.e. a wrong kit (`CryptoFailure("format")`).
+ * Only this kit path refuses it; `ed25519FromSeed` stays a plain raw-seed import.
+ */
 export async function deriveBoardKeys(secret: Uint8Array): Promise<BoardKeys> {
   requireLength(secret, 16, "kit secret");
   const ikm = new Uint8Array(secret);
@@ -59,7 +73,16 @@ export async function deriveBoardKeys(secret: Uint8Array): Promise<BoardKeys> {
     const lookup = await hkdf(ikm, salt, "prune/v1/rk/lookup", 16);
     seed = await hkdf(ikm, salt, "prune/v1/rk/sign", 32);
     dekRaw = await hkdf(ikm, salt, "prune/v1/dek", 32);
-    const { publicKey, signKey } = await ed25519FromSeed(seed);
+    if (seed[0] === 0) throw new CryptoFailure("format");
+    let imported: Awaited<ReturnType<typeof ed25519FromSeed>>;
+    try {
+      imported = await ed25519FromSeed(seed);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "DataError")
+        throw new CryptoFailure("format");
+      throw err;
+    }
+    const { publicKey, signKey } = imported;
     const dek = await crypto.subtle.importKey("raw", dekRaw, "AES-GCM", false, [
       "encrypt",
       "decrypt",

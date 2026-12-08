@@ -1,4 +1,6 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
+import { signSeedOf } from "./keys";
+import { randomBytes } from "./bytes";
 import { formatKit, isKitCode, kitGroup, newKitSecret, normaliseKit, parseKit } from "./kit";
 import { seeded, seq } from "./test-helpers";
 
@@ -16,9 +18,9 @@ describe("formatKit", () => {
     await expect(formatKit(seq(15))).rejects.toThrow(RangeError);
   });
 
-  test("newKitSecret is 16 random bytes", () => {
-    expect(newKitSecret()).toHaveLength(16);
-    expect(newKitSecret()).not.toEqual(newKitSecret());
+  test("newKitSecret is 16 random bytes", async () => {
+    expect(await newKitSecret()).toHaveLength(16);
+    expect(await newKitSecret()).not.toEqual(await newKitSecret());
   });
 });
 
@@ -115,4 +117,39 @@ describe("helpers", () => {
     expect(await isKitCode(`1${CODE.slice(1)}`)).toBe(false);
     expect(await isKitCode("hello")).toBe(false);
   });
+});
+
+describe("generated kits avoid seeds that WebKit refuses", () => {
+  // Some engines refuse an Ed25519 PKCS#8 key whose seed starts with a zero byte, so a kit
+  // whose derived signing seed starts with 0x00 is never issued.
+  async function zeroSeedSecret(): Promise<Uint8Array<ArrayBuffer>> {
+    for (let i = 0; i < 100_000; i++) {
+      const s = randomBytes(16);
+      if ((await signSeedOf(s))[0] === 0) return s;
+    }
+    throw new Error("no zero-seed secret found");
+  }
+
+  test("a draw whose seed starts with 0x00 is discarded and drawn again", async () => {
+    const bad = await zeroSeedSecret();
+    const good = seq(16, 1);
+    expect((await signSeedOf(good))[0]).not.toBe(0);
+    const draws = [bad, good];
+    const random = vi.fn(() => draws.shift()!);
+    expect(await newKitSecret({ random })).toEqual(good);
+    expect(random).toHaveBeenCalledTimes(2);
+  });
+
+  test("a broken random source fails loudly instead of spinning", async () => {
+    const bad = await zeroSeedSecret();
+    const random = vi.fn(() => bad);
+    await expect(newKitSecret({ random })).rejects.toThrow();
+    expect(random.mock.calls.length).toBeLessThanOrEqual(64);
+  });
+
+  test("2,000 generated kits never derive a zero-first-byte seed", async () => {
+    for (let i = 0; i < 2000; i++) {
+      expect((await signSeedOf(await newKitSecret()))[0]).not.toBe(0);
+    }
+  }, 60_000);
 });
