@@ -4,3 +4,15 @@
 !cmd
 !internal
 !LICENSE
+!package.json
+!bun.lock
+!bunfig.toml
+!.bun-version
+!astro.config.ts
+!tsconfig.json
+!src
+!public
+!shared
+internal/web/dist
+node_modules
+dist

@@ -34,6 +34,19 @@ build:
 sec-vuln:
     govulncheck {{pkgs}}
 
+# Build the fullstack image (the site embedded behind the web tag).
+image:
+    docker build -t prune:local .
+
+# Build the API-only image.
+image-api:
+    docker build -f Dockerfile.api -t prune:local-api .
+
+# Build both images and run the smoke script against each.
+smoke: image image-api
+    scripts/smoke-image.sh prune:local full
+    scripts/smoke-image.sh prune:local-api api
+
 # Snapshot-build the release binaries and check the host's one the way a release is checked.
 release-check:
     #!/usr/bin/env bash

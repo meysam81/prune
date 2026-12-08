@@ -48,9 +48,24 @@ The site deploys to GitHub Pages from a release tag, and only once the owner has
 
 The deploy comes from Actions, so a `CNAME` file in the repository has no effect: the domain is set in Settings → Pages.
 
-The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`.
+The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`. The site reads `PUBLIC_API_URL` only once the sync client is in the tree; until then it has no effect on the site.
 
 Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 minutes for the API to report that release's version at `/api/v1/version`. If it never does, that release's site is not deployed.
+
+## Self-host
+
+```sh
+docker run -p 8080:8080 -v prune:/data ghcr.io/meysam81/prune
+```
+
+The default image serves the site and the API on one origin, keeps its state in the `/data` volume (`PRUNE_DB_PATH=/data/prune.db`) and runs as user 65532. The `-api` tag (`ghcr.io/meysam81/prune:v<version>-api`) is the API alone: `/` answers a JSON 404. The release binaries are API-only too. `prune healthcheck` is the container probe; both images carry it as their `HEALTHCHECK`.
+
+To build the default image behind your own domain, pass the origin the pages should name in their canonical, Open Graph and sitemap URLs (it affects nothing else):
+
+```sh
+docker build --build-arg SITE_URL=https://prune.example.org -t prune .
+docker build -f Dockerfile.api -t prune:api .
+```
 
 ## Roll back the site
 
