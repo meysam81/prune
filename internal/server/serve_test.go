@@ -158,7 +158,7 @@ func TestServerErrorLogUsesInjectedLogger(t *testing.T) {
 	var mu sync.Mutex
 	var buf bytes.Buffer
 	l := zerolog.New(lockedWriter{&mu, &buf})
-	var log logger.Logger = l
+	log := l
 
 	std := stdLogger(&log)
 	std.Printf("http: Accept error: marker-%d", 42)
