@@ -7,19 +7,35 @@ A personal kanban board. It is a static Astro site with a single Vue island, hos
 ```sh
 nix develop
 bun install
-just check   # typecheck, lint, token check, unit tests
+just check   # Go lint and tests, then typecheck, lint, token check, unit tests
 just e2e     # build, then the Playwright tests
+just test           # Go tests with the race detector
+just lint           # golangci-lint
+just build          # the prune binary
+just release-check  # snapshot-build the release binaries and check the host's one
 ```
 
 ## Environment
 
-| Variable   | Used by | Meaning                                                                                                                                                                                   |
-| ---------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL` | build   | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`. |
+| Variable          | Used by        | Meaning                                                                                                                                                                                                                                                                                                                   |
+| ----------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SITE_URL`        | build          | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`.                                                                                                                                 |
+| `PUBLIC_API_URL`  | build          | The sync API's origin, read at build time by the site: an `https` origin (the API on another origin), the literal `same-origin` (the site and the API share an origin, which the default Docker image builds with), or unset (sync stays hidden). A value in a `.env` file is ignored; only the build environment counts. |
+| `PRUNE_LISTEN`    | `prune server` | Address to listen on, `host:port` with an explicit host. Default `127.0.0.1:8080`.                                                                                                                                                                                                                                        |
+| `PRUNE_LOG_LEVEL` | `prune server` | Log level: `debug`, `info`, `warn`, `error` or `critical`. Default `info`. Any other value stops start-up.                                                                                                                                                                                                                |
+| `NO_COLOR`        | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                                                                                                                                                             |
+
+### Commands
+
+`prune server` runs the HTTP server. `prune version` and `prune --version` print the bare version on one line (`0.1.0`). `prune healthcheck` requests `/readyz` on `PRUNE_LISTEN` (it dials 127.0.0.1 when the host is empty or unspecified) and exits 0 on `200`. Any other word is an error with a suggestion, never a server start; `prune` alone prints the help and exits 1.
+
+### Probes
+
+`/healthz` and `/metrics` answer only a direct loopback connection that carries none of the proxy headers (`Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-*`, `X-Client-*`, `CF-*`, `True-Client-*`). Behind a reverse proxy on the same host they stay closed. Containers and orchestrators use `prune healthcheck`, which probes the public `/readyz`. Every `/api/v1` request body is capped at 16 KiB unless a route sets its own cap.
 
 ## Launch
 
-The site deploys to GitHub Pages from `main`, and only once the owner has done these steps in order:
+The site deploys to GitHub Pages from a release tag, and only once the owner has done these steps in order:
 
 1. Buy a domain.
 2. In the repository's Settings → Pages, add the domain and verify it with the TXT record Pages shows.
@@ -29,6 +45,60 @@ The site deploys to GitHub Pages from `main`, and only once the owner has done t
    - `www` `CNAME`: `<owner>.github.io`
 4. Set the custom domain in Settings → Pages, and turn on "Enforce HTTPS" once the certificate is issued.
 5. `gh variable set SITE_URL --body https://<domain>`
-6. `gh variable set PAGES_DEPLOY --body true`. The next push to `main` deploys.
+6. `gh variable set PAGES_DEPLOY --body true`. The site deploys when a release is published, not on every push; `PAGES_DEPLOY` is the kill switch: unset or anything but `true` and no deploy runs.
 
 The deploy comes from Actions, so a `CNAME` file in the repository has no effect: the domain is set in Settings → Pages.
+
+The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`. The build reads `PUBLIC_API_URL` and sets the page's `connect-src` from it, but the sync UI arrives in a later release.
+
+Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 minutes for the API to report that release's version at `/api/v1/version`. If it never does, that release's site is not deployed.
+
+## Self-host
+
+```sh
+docker run -p 8080:8080 -v prune:/data ghcr.io/meysam81/prune
+```
+
+That runs `:latest`, the newest release. To pin a release, use its tag: `ghcr.io/meysam81/prune:v<version>`.
+
+The default image serves the site and the API on one origin, keeps its state in the `/data` volume (`PRUNE_DB_PATH=/data/prune.db`) and runs as user 65532. The API-only image (`ghcr.io/meysam81/prune:latest-api`, or pinned `:v<version>-api`) is the API alone: `/` answers a JSON 404. The release binaries are API-only too. `prune healthcheck` is the container probe; both images carry it as their `HEALTHCHECK`.
+
+To build the default image behind your own domain, pass the origin the pages should name in their canonical, Open Graph and sitemap URLs (it affects nothing else):
+
+```sh
+docker build --build-arg SITE_URL=https://prune.example.org -t prune .
+docker build -f Dockerfile.api -t prune:api .
+```
+
+## Roll back the site
+
+The site is built from a release tag, so a rollback redeploys an earlier one. In Actions, open `web-deploy`, choose Run workflow with "Use workflow from" set to `main`, and enter the previous tag, for example `v0.3.1`. The tag must be a published release and its commit must be on `main`. A manual run does not wait for the API: an older site talks to a newer API, which keeps `/api/v1` backward compatible. A rollback lasts until the next release, whose deploy replaces it.
+
+## Verify a release
+
+Each release ships `prune_<version>_linux_amd64` and `prune_<version>_linux_arm64`, `checksums.txt`, its signature bundle `checksums.txt.sigstore.json` and one SPDX SBOM per binary. Download them into one directory, then check the signature on the checksums and the binary against them:
+
+```sh
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/meysam81/prune/.github/workflows/release.yml@refs/heads/main \
+  --certificate-github-workflow-repository meysam81/prune \
+  checksums.txt
+sha256sum --ignore-missing -c checksums.txt
+```
+
+The build provenance of a binary:
+
+```sh
+gh attestation verify prune_<version>_linux_amd64 --repo meysam81/prune
+```
+
+The container image is signed keyless too:
+
+```sh
+cosign verify ghcr.io/meysam81/prune:v<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/meysam81/prune/.github/workflows/ci.yml@refs/heads/main
+```
+
+The API-only image is signed the same way, under its own tag: `cosign verify ghcr.io/meysam81/prune:v<version>-api` with the same issuer and identity.

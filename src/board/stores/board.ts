@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, toRaw } from "vue";
 import { DAMAGED_PREFIX, KEYS, browserKV, listDamaged, type KV } from "../lib/kv";
-import { merge, undoMerge, type MergeResult } from "../lib/merge";
+import { mergeImport, undoImport, type ImportMerge } from "../lib/merge-sync";
 import { MSG } from "../lib/messages";
 import {
   DEFAULT_PREFS,
@@ -100,7 +100,7 @@ export const useBoardStore = defineStore("board", () => {
   let toastSeq = 0;
 
   // Never deep-reactive: `commit` structuredClones the board, which throws on a Vue proxy.
-  const board = shallowRef<Board>({ projects: new Map(), tasks: new Map() });
+  const board = shallowRef<Board>({ projects: new Map(), tasks: new Map(), purged: new Map() });
   const prefs = ref<Prefs>({ ...DEFAULT_PREFS });
   const readonly = ref<{ reason: ReadonlyReason; download: string | null } | null>(null);
   const storageFull = ref(false);
@@ -219,7 +219,10 @@ export const useBoardStore = defineStore("board", () => {
     if (r.reason === "full") storageFull.value = true;
     else if (r.reason === "blocked") readonly.value = { reason: "blocked", download: null };
     else if (r.reason === "invalid") toast(MSG.saveFailed, NOTICE_MS);
-    else onStorage({ key: KEYS.board });
+    else {
+      onStorage({ key: KEYS.board });
+      toast(MSG.conflict, NOTICE_MS);
+    }
     return false;
   }
 
@@ -329,10 +332,10 @@ export const useBoardStore = defineStore("board", () => {
   function importData(text: string, bytes: number): string | null {
     const parsed = parseImport(text, bytes, now());
     if (!parsed.ok) return parsed.error;
-    let result: MergeResult = { added: 0, updated: 0, undo: [] };
-    if (!apply((d) => void (result = merge(d, parsed.doc)))) return MSG.saveFailed;
-    const { undo } = result;
-    toast(MSG.imported(result.added, result.updated), IMPORT_UNDO_MS, (d) => undoMerge(d, undo));
+    let result: ImportMerge = { added: 0, updated: 0, undo: [], unpurged: [] };
+    if (!apply((d, at) => void (result = mergeImport(d, parsed.doc, at)))) return MSG.saveFailed;
+    const done = result;
+    toast(MSG.imported(done.added, done.updated), IMPORT_UNDO_MS, (d) => undoImport(d, done));
     return null;
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { MSG } from "./messages";
-import { INBOX_ID, iso, toDoc, type Board } from "./model";
+import { INBOX_ID, MAX_TIMESTAMP_MS, iso, newInbox, toDoc, type Board } from "./model";
 import {
   addProject,
   addTask,
@@ -36,6 +36,25 @@ describe("stamp", () => {
     expect(stamp(iso(T0), T0 + HOUR)).toBe(iso(T0 + HOUR));
     expect(stamp(iso(T0), T0 - 5000)).toBe(iso(T0 + 1));
     expect(stamp(iso(T0), T0)).toBe(iso(T0 + 1));
+  });
+
+  test("never passes the last instant the schema accepts", () => {
+    const last = "9999-12-31T23:59:59.999Z";
+    expect(stamp(last, T0)).toBe(last);
+    expect(stamp(null, MAX_TIMESTAMP_MS + 1)).toBe(last);
+    expect(stamp(iso(MAX_TIMESTAMP_MS - 1), T0)).toBe(iso(MAX_TIMESTAMP_MS));
+  });
+
+  test("editing, deleting and purging a year-9999 record leaves a schema-valid board", () => {
+    const last = "9999-12-31T23:59:59.999Z";
+    const t = makeTask({ updatedAt: last });
+    const b = boardOf([t]);
+    editTask(b, t.id, { title: "x" }, T0);
+    valid(b);
+    deleteTask(b, t.id, T0);
+    valid(b);
+    purgeDeleted(b);
+    valid(b);
   });
 });
 
@@ -350,6 +369,37 @@ describe("purgeDeleted and deletedCounts", () => {
     expect(deletedCounts(b)).toEqual({ tasks: 0, projects: 0 });
     valid(b);
   });
+
+  test("purgeDeleted records every purged id", () => {
+    const t = makeTask({ updatedAt: iso(T0 + 1000), deletedAt: iso(T0 + 1000) });
+    const p = makeProject({ id: P1, updatedAt: iso(T0 + 2000), deletedAt: iso(T0 + 2000) });
+    const live = makeTask();
+    const inbox = makeProject({ id: INBOX_ID, name: "Inbox", deletedAt: iso(T0) });
+    const b = boardOf([t, live], [inbox, p]);
+    purgeDeleted(b);
+    expect([...b.purged]).toEqual([
+      [t.id, t.updatedAt],
+      [P1, p.updatedAt],
+    ]);
+    expect(b.purged.has(live.id)).toBe(false);
+    expect(b.purged.has(INBOX_ID)).toBe(false);
+    valid(b);
+  });
+
+  test("the entry is the tombstone's own updatedAt whatever the clock", () => {
+    const t = makeTask({ updatedAt: iso(T0 + HOUR), deletedAt: iso(T0 + HOUR) });
+    const b = boardOf([t]);
+    purgeDeleted(b);
+    expect(b.purged.get(t.id)).toBe(t.updatedAt);
+  });
+
+  test("a second purge changes nothing", () => {
+    const b = boardOf([makeTask({ deletedAt: iso(T0) }), makeTask()]);
+    purgeDeleted(b);
+    const before = clone(b);
+    expect(purgeDeleted(b)).toEqual({ tasks: 0, projects: 0 });
+    expect(b).toEqual(before);
+  });
 });
 
 describe("names", () => {
@@ -396,9 +446,9 @@ describe("names", () => {
 
 describe("ensureInbox", () => {
   test("adds Inbox to a board without one", () => {
-    const b: Board = { projects: new Map(), tasks: new Map() };
+    const b: Board = { projects: new Map(), tasks: new Map(), purged: new Map() };
     ensureInbox(b, T0);
-    expect(b.projects.get(INBOX_ID)).toMatchObject({ name: "Inbox", deletedAt: null });
+    expect(b.projects.get(INBOX_ID)).toEqual(newInbox());
     valid(b);
   });
 

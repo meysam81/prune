@@ -8,6 +8,7 @@ import {
   type Board,
   type Prefs,
 } from "./model";
+import { MIGRATIONS, migrateDoc, type Migration } from "./migrations";
 import { ensureInbox } from "./ops";
 import { boardDocSchema, parseBoardDoc, parsePrefs, salvageBoardDoc } from "./schema";
 
@@ -19,10 +20,8 @@ export type LoadResult =
 export type CommitResult =
   | { ok: true; board: Board; raw: string }
   | { ok: false; reason: "full" | "blocked" | "invalid" | "reload" };
-export type Migration = (doc: unknown) => unknown;
 
-/** `MIGRATIONS[v]` turns a version-v doc into a version-(v + 1) doc. */
-export const MIGRATIONS: Record<number, Migration> = {};
+export { MIGRATIONS, type Migration };
 
 function isQuota(e: unknown): boolean {
   return (
@@ -48,19 +47,31 @@ const copyFailed = (board: Board, raw: string): LoadResult => ({
   download: raw,
 });
 
+/** An older doc brought to the current version in memory; anything else as it is. */
+function upgraded(v: unknown): unknown {
+  const old =
+    typeof v === "object" && v !== null ? (v as Record<string, unknown>).schemaVersion : 0;
+  if (typeof old !== "number" || old >= SCHEMA_VERSION) return v;
+  try {
+    return migrateDoc(v, old);
+  } catch {
+    return v;
+  }
+}
+
 /** Storage refuses writes: show what parses; offer the text when the screen can't show it. */
-function blocked(kv: KV, now: number): LoadResult {
+function blocked(kv: KV): LoadResult {
   let raw: string | null = null;
   try {
     raw = kv.get(KEYS.board);
   } catch {
     // best effort: nothing readable
   }
-  const doc = raw === null ? null : parseBoardDoc(parseJson(raw));
+  const doc = raw === null ? null : parseBoardDoc(upgraded(parseJson(raw)));
   return {
     kind: "readonly",
     reason: "blocked",
-    board: doc ? toBoard(doc) : newBoard(now),
+    board: doc ? toBoard(doc) : newBoard(),
     download: doc ? null : raw,
   };
 }
@@ -87,7 +98,7 @@ export function loadBoard(
     kv.set(KEYS.probe, "1");
     kv.remove(KEYS.probe);
   } catch (e) {
-    if (!isQuota(e)) return blocked(kv, now);
+    if (!isQuota(e)) return blocked(kv);
   }
 
   // 2. Missing: a new board, first written by the first commit.
@@ -95,21 +106,21 @@ export function loadBoard(
   try {
     raw = kv.get(KEYS.board);
   } catch {
-    return blocked(kv, now);
+    return blocked(kv);
   }
-  if (raw === null) return { kind: "ok", board: newBoard(now), raw: null, salvaged: 0 };
+  if (raw === null) return { kind: "ok", board: newBoard(), raw: null, salvaged: 0 };
 
   // 3. Not an object with a numeric schemaVersion.
   const value = parseJson(raw);
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return damaged(kv, raw, newBoard(now), 0, now);
+    return damaged(kv, raw, newBoard(), 0, now);
   }
   const old: unknown = (value as Record<string, unknown>).schemaVersion;
-  if (typeof old !== "number") return damaged(kv, raw, newBoard(now), 0, now);
+  if (typeof old !== "number") return damaged(kv, raw, newBoard(), 0, now);
 
   // 4. Newer: read-only, nothing written.
   if (old > SCHEMA_VERSION) {
-    return { kind: "readonly", reason: "newer", board: newBoard(now), download: raw };
+    return { kind: "readonly", reason: "newer", board: newBoard(), download: raw };
   }
 
   // 5. Older: every step must exist before the backup is written.
@@ -119,18 +130,18 @@ export function loadBoard(
     const steps: Migration[] = [];
     for (let v = old; v < SCHEMA_VERSION; v++) {
       const step = migrations[v];
-      if (!step) return damaged(kv, raw, newBoard(now), 0, now);
+      if (!step) return damaged(kv, raw, newBoard(), 0, now);
       steps.push(step);
     }
     try {
       kv.set(backupKey(old), raw);
     } catch {
-      return copyFailed(newBoard(now), raw);
+      return copyFailed(newBoard(), raw);
     }
     try {
       doc = steps.reduce((d, step) => step(d), doc);
     } catch {
-      return damaged(kv, raw, newBoard(now), 0, now);
+      return damaged(kv, raw, newBoard(), 0, now);
     }
   }
 
@@ -151,11 +162,14 @@ export function loadBoard(
 
   // 7. Keep every record that passes; quarantine the original text.
   const salvage = salvageBoardDoc(doc);
-  if (!salvage) return damaged(kv, raw, newBoard(now), 0, now);
+  if (!salvage) return damaged(kv, raw, newBoard(), 0, now);
   const board = toBoard(salvage.doc);
   ensureInbox(board, now);
   return damaged(kv, raw, board, salvage.dropped, now);
 }
+
+/** Attempts in total, the first included. */
+const COMMIT_ATTEMPTS = 3;
 
 export function commit(
   kv: KV,
@@ -163,43 +177,57 @@ export function commit(
   change: Change,
   now: number,
 ): CommitResult {
-  // 1-2. Apply the change to what storage holds now, never to a stale copy.
   let stored: string | null;
   try {
     stored = kv.get(KEYS.board);
   } catch {
     return { ok: false, reason: "blocked" };
   }
-  let base: Board;
-  if (stored === last.raw) {
-    // ponytail: clones the whole board per change; fine up to tens of thousands of tasks
-    base = structuredClone(last.board);
-  } else if (stored === null) {
-    base = newBoard(now);
-  } else {
-    const doc = parseBoardDoc(parseJson(stored));
-    if (!doc) return { ok: false, reason: "reload" };
-    base = toBoard(doc);
-  }
-  ensureInbox(base, now);
+  for (let attempt = 0; attempt < COMMIT_ATTEMPTS; attempt++) {
+    // 1-2. Apply the change to what storage holds now, never to a stale copy.
+    let base: Board;
+    if (stored === last.raw) {
+      // ponytail: clones the whole board per change; fine up to tens of thousands of tasks
+      base = structuredClone(last.board);
+    } else if (stored === null) {
+      base = newBoard();
+    } else {
+      const doc = parseBoardDoc(parseJson(stored));
+      if (!doc) return { ok: false, reason: "reload" };
+      base = toBoard(doc);
+    }
+    ensureInbox(base, now);
 
-  // 3. Apply, then validate.
-  try {
-    change(base, now);
-  } catch {
-    return { ok: false, reason: "invalid" };
-  }
-  const doc = toDoc(base);
-  if (!boardDocSchema.safeParse(doc).success) return { ok: false, reason: "invalid" };
+    // 3. Apply, then validate.
+    try {
+      change(base, now);
+    } catch {
+      return { ok: false, reason: "invalid" };
+    }
+    const doc = toDoc(base);
+    if (!boardDocSchema.safeParse(doc).success) return { ok: false, reason: "invalid" };
 
-  // 4. Write.
-  const raw = JSON.stringify(doc);
-  try {
-    kv.set(KEYS.board, raw);
-  } catch (e) {
-    return { ok: false, reason: isQuota(e) ? "full" : "blocked" };
+    // 4. Re-read right before writing; another tab that wrote meanwhile gets this change redone on top.
+    // localStorage has no compare-and-set, so this shrinks the window but does not close it.
+    const raw = JSON.stringify(doc);
+    let again: string | null;
+    try {
+      again = kv.get(KEYS.board);
+    } catch {
+      return { ok: false, reason: "blocked" };
+    }
+    if (again !== stored) {
+      stored = again;
+      continue;
+    }
+    try {
+      kv.set(KEYS.board, raw);
+    } catch (e) {
+      return { ok: false, reason: isQuota(e) ? "full" : "blocked" };
+    }
+    return { ok: true, board: base, raw };
   }
-  return { ok: true, board: base, raw };
+  return { ok: false, reason: "reload" };
 }
 
 export function loadPrefs(kv: KV): Prefs {

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, fillStorage, freeStorage, test } from "./fixtures";
+import { expect, fillStorage, freeStorage, seedBoard, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
 
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
@@ -102,7 +102,7 @@ test("a damaged board is kept aside and deleted only after it was downloaded", a
 test("a board from a newer version is read-only, and Export hands back the stored text", async ({
   page,
 }) => {
-  const seeded = JSON.stringify({ schemaVersion: 2, projects: [], tasks: [], marker: "v2" });
+  const seeded = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
   await page.goto("/app/");
   await page.evaluate((s) => localStorage.setItem("prune:board", s), seeded);
   await page.reload();
@@ -123,7 +123,7 @@ test("a board from a newer version is read-only, and Export hands back the store
 });
 
 test("the newer-version banner offers a download of the stored data", async ({ page }) => {
-  const seeded = JSON.stringify({ schemaVersion: 2, projects: [], tasks: [], marker: "v2" });
+  const seeded = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
   await page.goto("/app/");
   await page.evaluate((s) => localStorage.setItem("prune:board", s), seeded);
   await page.reload();
@@ -157,7 +157,8 @@ test("removing deleted tasks permanently asks first and drops them from the expo
     void d.accept();
   });
   await btn(page, "Remove deleted tasks permanently…").click();
-  expect(message).toBe(MSG.confirmPurge(1, 0));
+  expect(message).toBe(MSG.confirmPurge(1, 0, false));
+  expect(message).not.toContain("another device");
 
   const after = await readFile(await (await exportFile(page)).path(), "utf8");
   expect(after).not.toContain("doomed task");
@@ -207,4 +208,32 @@ test("the menu footer carries the Safari storage note", async ({ page }) => {
   await page.goto("/app/");
   await openData(page);
   await expect(page.getByText(MSG.safariHelp)).toBeVisible();
+});
+
+test("an M1 board loads after the upgrade", async ({ page }) => {
+  const stamp = "2026-12-01T09:00:00.000Z";
+  const task = (id, title) => ({
+    id,
+    projectId: "inbox",
+    title,
+    body: "",
+    priority: null,
+    status: "todo",
+    createdAt: stamp,
+    updatedAt: stamp,
+    startedAt: null,
+    completedAt: null,
+    deletedAt: null,
+  });
+  await seedBoard(page, {
+    schemaVersion: 1,
+    projects: [{ id: "inbox", name: "Inbox", createdAt: stamp, updatedAt: stamp, deletedAt: null }],
+    tasks: [
+      task("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "Old one"),
+      task("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Old two"),
+    ],
+  });
+  await expect(page.getByRole("button", { name: "Old one" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Old two" })).toBeVisible();
+  expect(JSON.parse((await board(page)) ?? "null").schemaVersion).toBe(2);
 });

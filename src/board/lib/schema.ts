@@ -5,6 +5,7 @@ import {
   LIMITS,
   SCHEMA_VERSION,
   type BoardDoc,
+  type PurgeEntry,
   type Prefs,
   type Project,
   type Task,
@@ -76,6 +77,12 @@ export const projectSchema = z
   })
   .refine((p) => ms(p.createdAt) <= ms(p.updatedAt), "updatedAt before createdAt");
 
+export const purgeEntrySchema = z.strictObject({
+  // a uuid, so the Inbox (`INBOX_ID`) is rejected
+  id: z.uuid(),
+  at: timestamp,
+});
+
 const uniqueIds = (rows: readonly { id: string }[]) =>
   new Set(rows.map((r) => r.id)).size === rows.length;
 
@@ -84,6 +91,7 @@ export const boardDocSchema = z
     schemaVersion: z.literal(SCHEMA_VERSION),
     projects: z.array(projectSchema),
     tasks: z.array(taskSchema),
+    purged: z.array(purgeEntrySchema),
   })
   // ids are unique within projects and within tasks
   .superRefine((d, ctx) => {
@@ -91,6 +99,8 @@ export const boardDocSchema = z
       ctx.addIssue({ code: "custom", path: ["projects"], message: "duplicate project id" });
     if (!uniqueIds(d.tasks))
       ctx.addIssue({ code: "custom", path: ["tasks"], message: "duplicate task id" });
+    if (!uniqueIds(d.purged))
+      ctx.addIssue({ code: "custom", path: ["purged"], message: "duplicate purge id" });
   });
 
 export function parseBoardDoc(v: unknown): BoardDoc | null {
@@ -120,9 +130,18 @@ export function salvageBoardDoc(v: unknown): { doc: BoardDoc; dropped: number } 
   if (!Array.isArray(v.projects) || !Array.isArray(v.tasks)) return null;
   const projects = keepValid<Project>(v.projects, projectSchema);
   const tasks = keepValid<Task>(v.tasks, taskSchema);
+  const purged = keepValid<PurgeEntry>(
+    "purged" in v && Array.isArray(v.purged) ? v.purged : [],
+    purgeEntrySchema,
+  );
   return {
-    doc: { schemaVersion: SCHEMA_VERSION, projects: projects.kept, tasks: tasks.kept },
-    dropped: projects.dropped + tasks.dropped,
+    doc: {
+      schemaVersion: SCHEMA_VERSION,
+      projects: projects.kept,
+      tasks: tasks.kept,
+      purged: purged.kept,
+    },
+    dropped: projects.dropped + tasks.dropped + purged.dropped,
   };
 }
 

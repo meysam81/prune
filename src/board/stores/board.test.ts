@@ -11,7 +11,7 @@ import {
   type Project,
   type Task,
 } from "../lib/model";
-import { DAY, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
+import { DAY, HOUR, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
 
@@ -281,7 +281,7 @@ describe("storage failures", () => {
 
   test("a blocked board without an Inbox record keeps the Inbox view and label", () => {
     const work = makeProject({ id: P, name: "Work" });
-    const noInbox = JSON.stringify({ schemaVersion: 1, projects: [work], tasks: [] });
+    const noInbox = JSON.stringify({ schemaVersion: 2, projects: [work], tasks: [], purged: [] });
     const { kv, failWith } = storage({
       [KEYS.board]: noInbox,
       [KEYS.prefs]: prefsText({ view: INBOX_ID }),
@@ -316,7 +316,7 @@ describe("storage failures", () => {
 });
 
 describe("read-only", () => {
-  const V2 = JSON.stringify({ schemaVersion: 2, projects: [], tasks: [], marker: "v2" });
+  const V2 = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
 
   test("a newer stored board: no edits, Export returns the stored text and keeps the reminder", () => {
     const { kv } = storage({ [KEYS.board]: V2 });
@@ -480,10 +480,67 @@ describe("tasks", () => {
     expect(s.pendingPurge).toEqual({ tasks: 0, projects: 0 });
     expect(stored(kv).tasks.map((t) => t.id)).toEqual([Y]);
     expect(stored(kv).projects.map((p) => p.id)).toEqual([INBOX_ID]);
+    expect(
+      stored(kv)
+        .purged.map((e) => e.id)
+        .sort(),
+    ).toEqual([X, P].sort());
+  });
+
+  test("the purge confirmation says an edit from another device brings a record back only with sync on", () => {
+    expect(
+      MSG.confirmPurge(2, 1, true).endsWith(
+        "A task edited on another device after this comes back.",
+      ),
+    ).toBe(true);
+    expect(MSG.confirmPurge(2, 1, false)).not.toContain("another device");
+  });
+});
+
+describe("a lost race", () => {
+  test("shows a notice and reloads, so the edit is not dropped silently", () => {
+    const base = storage({ [KEYS.board]: boardText([]) }).kv;
+    let racing = false;
+    const kv: TestKV = {
+      ...base,
+      get(k) {
+        if (racing && k === KEYS.board) {
+          base.set(KEYS.board, boardText([makeTask({ id: uuid(), title: "from another tab" })]));
+        }
+        return base.get(k);
+      },
+    };
+    const s = tab(kv);
+    racing = true;
+    expect(s.addTask("mine", null)).toBe(false);
+    expect(s.toasts.map((t) => t.text)).toEqual([MSG.conflict]);
+    expect(titles([...s.board.tasks.values()])).toEqual(["from another tab"]);
+    vi.advanceTimersByTime(5000);
+    expect(s.toasts).toEqual([]);
   });
 });
 
 describe("projects", () => {
+  test("two live projects with the same name are listed, either can be renamed away and deleted", () => {
+    const { kv } = storage({
+      [KEYS.board]: boardText(
+        [makeTask({ id: Y, projectId: P }), makeTask({ id: uuid(), projectId: X })],
+        [makeProject({ id: P, name: "Work" }), makeProject({ id: X, name: "work" })],
+      ),
+    });
+    const s = tab(kv);
+    expect(s.liveProjects.map((p) => p.id)).toEqual([P, X]);
+    expect(s.renameProject(X, "Other")).toBeNull();
+    expect(s.liveProjects.map((p) => p.name)).toEqual(["Other", "Work"]);
+    s.deleteProject(P);
+    expect(s.liveProjects.map((p) => p.id)).toEqual([X]);
+    expect(
+      stored(kv)
+        .tasks.map((t) => t.projectId)
+        .sort(),
+    ).toEqual([INBOX_ID, X].sort());
+  });
+
   test("addProject validates, then creates the project and switches the view to it", () => {
     const { kv } = storage();
     const s = tab(kv);
@@ -539,10 +596,33 @@ describe("import", () => {
     expect(s.importData(file, file.length)).toBeNull();
     expect(boardWrites(set)).toBe(1);
     expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
-    expect(s.board.tasks.has(X)).toBe(true);
+    expect(s.columns.todo.map((t) => t.id)).toEqual([X]);
     s.toasts[0]!.undo!();
     expect(s.board.tasks.has(X)).toBe(false);
+    // This device only: no tombstone, no purge entry.
     expect(stored(kv).tasks).toEqual([]);
+    expect(stored(kv).purged).toEqual([]);
+  });
+
+  test("a purged record comes back on import; Undo restores the old entry, and a re-import adds it again", () => {
+    const { kv } = storage({
+      [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), purged: [{ id: X, at: iso(T0) }] }),
+    });
+    const s = tab(kv);
+    const before = stored(kv);
+    clock = T0 + HOUR;
+    expect(s.importData(file, file.length)).toBeNull();
+    expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
+    expect(stored(kv).tasks.map((t) => [t.id, t.updatedAt])).toEqual([[X, iso(T0 + HOUR)]]);
+    expect(stored(kv).purged).toEqual([]);
+
+    clock = T0 + 2 * HOUR;
+    s.toasts[0]!.undo!();
+    expect(stored(kv)).toEqual(before);
+
+    expect(s.importData(file, file.length)).toBeNull();
+    expect(s.toasts.at(-1)!.text).toBe("Imported: 1 added, 0 updated.");
+    expect(s.board.tasks.has(X)).toBe(true);
   });
 
   test("the import toast lasts 10000 ms", () => {

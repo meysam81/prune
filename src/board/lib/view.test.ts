@@ -94,3 +94,25 @@ test("completedInView includes deleted completed tasks and honours the view", ()
   expect(ids(completedInView(b, "p2"))).toEqual(["c"]);
   expect(ids(completedInView(b, "all")).sort()).toEqual(["a", "b", "c"]);
 });
+
+test("liveProjects lists two projects with the same name in id order, whatever the Map order", () => {
+  const p = makeProject({ id: "p", name: "Work" });
+  const q = makeProject({ id: "q", name: "work" });
+  expect(ids(liveProjects(boardOf([], [q, p])))).toEqual(["p", "q"]);
+  expect(ids(liveProjects(boardOf([], [p, q])))).toEqual(["p", "q"]);
+});
+
+test("tasksInView counts a project's live tasks exactly as the old dialog rule did", () => {
+  const work = makeProject({ id: "p", name: "Work" });
+  const gone = makeProject({ id: "g", name: "Old", deletedAt: iso(T0), updatedAt: iso(T0) });
+  const mine = makeTask({ id: "a", projectId: "p" });
+  const dead = makeTask({ id: "b", projectId: "p", deletedAt: iso(T0) });
+  const other = makeTask({ id: "c", projectId: INBOX_ID });
+  const orphan = makeTask({ id: "d", projectId: "g" });
+  const b = boardOf([mine, dead, other, orphan], [work, gone]);
+  const old = [...b.tasks.values()].filter((t) => t.projectId === "p" && t.deletedAt === null);
+  expect(tasksInView(b, "p")).toHaveLength(1);
+  expect(tasksInView(b, "p")).toEqual(old);
+  expect(ids(tasksInView(b, INBOX_ID))).toEqual(["c", "d"]);
+  expect(tasksInView(b, "g")).toEqual([]);
+});

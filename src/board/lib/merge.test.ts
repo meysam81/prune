@@ -12,9 +12,10 @@ const X = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const Y = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const docOf = (tasks: Task[], projects: Project[] = []): BoardDoc => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   projects,
   tasks,
+  purged: [],
 });
 
 const NOTHING = { added: 0, updated: 0, undo: [] };

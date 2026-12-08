@@ -1,0 +1,82 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - gosec
+    - gocritic
+    - bodyclose
+    - sqlclosecheck
+    - nilerr
+    - rowserrcheck
+    - reassign
+    - copyloopvar
+    - unconvert
+    - wastedassign
+    - exhaustive
+    - errname
+    - errorlint
+    - depguard
+    - forbidigo
+  disable:
+    - prealloc
+    - wsl
+    - varnamelen
+    - ireturn
+    - wrapcheck
+    - exhaustruct
+    - nlreturn
+    - gochecknoglobals
+    - funlen
+    - lll
+
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck, bodyclose]
+      - path: "^cmd/prune/|^internal/logger/"
+        linters: [forbidigo]
+        text: 'logger\.New'
+      # A manual live test may opt in through the environment.
+      - path: _test\.go
+        linters: [forbidigo]
+        text: 'os\.Getenv'
+    paths:
+      - node_modules
+
+  settings:
+    gosec:
+      excludes: [G104, G304]
+      confidence: medium
+    gocritic:
+      enabled-tags: [diagnostic, performance]
+      disabled-checks: [hugeParam, rangeValCopy]
+    exhaustive:
+      default-signifies-exhaustive: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^logger\.New$'
+          msg: "use logger.NopPtr() in tests; only main and cmd/* build the real logger"
+        - pattern: '^(os\.(Getenv|LookupEnv|Environ|ExpandEnv)|syscall\.Getenv)$'
+          msg: "read settings through internal/config (env tags) or a cli flag with cli.EnvVars"
+    depguard:
+      rules:
+        no-global-zerolog:
+          deny:
+            - pkg: "github.com/rs/zerolog/log"
+              desc: "inject *logger.Logger instead of the zerolog global"
+        no-encoding-json:
+          deny:
+            - pkg: "encoding/json"
+              desc: "use github.com/goccy/go-json"
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (*github.com/rs/zerolog.Event).Msg
+        - (*github.com/rs/zerolog.Event).Msgf
+        - (*github.com/rs/zerolog.Event).Send

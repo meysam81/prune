@@ -13,6 +13,13 @@
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
+            go_1_27
+            golangci-lint
+            gotools
+            govulncheck
+            goreleaser
+            cosign
+            syft
             bun
             nodejs_24
             just
