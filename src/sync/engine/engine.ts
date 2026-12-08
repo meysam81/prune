@@ -7,6 +7,7 @@ import { readMarker } from "../marker";
 import type { BoardState, StoredKeys } from "../store/types";
 import { takeRemote } from "./adopt";
 import type { BoardTransport } from "./transport";
+import { createFlows } from "./flows";
 import type { EngineDeps, PauseReason, SyncEngine, SyncStatus } from "./types";
 
 export type * from "./types";
@@ -52,6 +53,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   let rollbackTold = false;
   /** Flows running in this tab; the periodic cycle skips while it is above zero. */
   let flowDepth = 0;
+  /** Another device replaced the kit (this tab's own replace lost): a 404 stays `replaced`. */
+  let replaced = false;
 
   function setStatus(s: SyncStatus): void {
     if (
@@ -78,7 +81,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     next = clearTimer(next);
     next = timers.set(() => {
       next = null;
-      void syncNow();
+      autoSync();
     }, ms);
   }
 
@@ -92,10 +95,6 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   function backoff(): number {
     failures++;
     return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (failures - 1));
-  }
-
-  async function resume(): Promise<void> {
-    // The flows of Task 4 finish a create or a rotation that a closed tab left behind.
   }
 
   /** The pull and push of one cycle; every ending other than success throws `Halt`. */
@@ -142,7 +141,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     let ifNoneMatch = state?.lastServerDoc ? state.lastServerVer : null;
     for (let attempt = 0; ; attempt++) {
       const out = await transport.get(ifNoneMatch);
-      if (out.kind === "notFound") pause("gone");
+      if (out.kind === "notFound") pause(replaced ? "replaced" : "gone");
       if (out.kind === "notModified" && state?.lastServerDoc) break;
       if (out.kind === "notModified") {
         ifNoneMatch = null;
@@ -181,7 +180,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       } catch (err) {
         if (err instanceof ApiError && err.code === "invalid") {
           const check = await transport.get(null);
-          return pause(check.kind === "notFound" ? "gone" : "error");
+          return pause(check.kind === "notFound" ? (replaced ? "replaced" : "gone") : "error");
         }
         throw err;
       }
@@ -197,7 +196,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       let env = put.board;
       if (env === null) {
         const fetched = await transport.get(null);
-        if (fetched.kind === "notFound") pause("gone");
+        if (fetched.kind === "notFound") pause(replaced ? "replaced" : "gone");
         if (fetched.kind !== "ok") continue;
         env = fetched.env;
       }
@@ -239,13 +238,13 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     }
   }
 
-  async function oneCycle(): Promise<void> {
+  async function oneCycle(auto: boolean): Promise<void> {
     if (flowDepth > 0) return;
     try {
       const pending = await store.loadPending();
       if (pending) {
         setStatus({ kind: "syncing" });
-        const ran = await lock.tryRun(resume);
+        const ran = await lock.tryRun(() => flows.resume());
         if (!ran.ran || (await store.loadPending())) return;
       }
       const marker = readMarker(kv);
@@ -262,6 +261,10 @@ export function createEngine(deps: EngineDeps): SyncEngine {
         setStatus({ kind: "paused", reason: "readonly" });
         return;
       }
+      if (auto && clock.disagrees()) {
+        setStatus({ kind: "paused", reason: "clock" });
+        return;
+      }
       next = clearTimer(next);
       // A quiet poll that finds nothing new stays "Synced"; a push shows "Syncing" (see `sync`).
       if (status.kind !== "synced") setStatus({ kind: "syncing" });
@@ -273,7 +276,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     }
   }
 
-  function syncNow(): Promise<void> {
+  function runCycle(auto: boolean): Promise<void> {
     if (inflight) {
       again = true;
       return inflight;
@@ -281,7 +284,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     inflight = (async () => {
       do {
         again = false;
-        await oneCycle();
+        await oneCycle(auto);
       } while (again);
       armPoll();
     })().finally(() => {
@@ -290,11 +293,20 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     return inflight;
   }
 
+  /** What the user or `start()` asks for: runs even after a sticky pause. */
+  const syncNow = () => runCycle(false);
+
+  /** Timers, events and local changes: a sticky pause stays until the user acts. */
+  function autoSync(): void {
+    if (status.kind === "paused" && STICKY.includes(status.reason)) return;
+    void runCycle(true);
+  }
+
   function scheduleDebounced(): void {
     debounce = clearTimer(debounce);
     debounce = timers.set(() => {
       debounce = null;
-      void syncNow();
+      autoSync();
     }, DEBOUNCE_MS);
   }
 
@@ -312,9 +324,29 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     await syncNow();
   }
 
-  const notYet = (): never => {
-    throw new Error("flows arrive with Task 4");
-  };
+  async function inFlow<T>(fn: () => Promise<T>, o: { fromCycle?: boolean } = {}): Promise<T> {
+    flowDepth++;
+    try {
+      // A cycle already running would write state after the flow changed the board it syncs.
+      if (!o.fromCycle && inflight) await inflight;
+      return await fn();
+    } finally {
+      flowDepth--;
+    }
+  }
+
+  const flows = createFlows({
+    deps,
+    status: () => status,
+    setStatus,
+    syncNow,
+    inFlow,
+    markReplaced: (on) => void (replaced = on),
+    haltTimers() {
+      next = clearTimer(next);
+      debounce = clearTimer(debounce);
+    },
+  });
 
   return {
     status: () => status,
@@ -335,15 +367,15 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     onStorage(key) {
       if (key === KEYS.board) scheduleDebounced();
       else if (key === KEYS.sync || key === null) reread();
-      else if (key === KEYS.pushHold) void syncNow();
+      else if (key === KEYS.pushHold) autoSync();
     },
-    onVisible: () => void syncNow(),
-    onOnline: () => void syncNow(),
-    turnOn: notYet,
-    joinWithKit: notYet,
-    replaceKit: notYet,
-    reupload: notYet,
-    turnOff: notYet,
-    deleteBoard: notYet,
+    onVisible: autoSync,
+    onOnline: autoSync,
+    turnOn: flows.turnOn,
+    joinWithKit: flows.joinWithKit,
+    replaceKit: flows.replaceKit,
+    reupload: flows.reupload,
+    turnOff: flows.turnOff,
+    deleteBoard: flows.deleteBoard,
   };
 }

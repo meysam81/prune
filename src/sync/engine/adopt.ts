@@ -6,7 +6,7 @@ import type { BoardPort, MergeOutcome } from "./types";
 import type { SyncStore } from "../store/types";
 
 export type Taken =
-  | { kind: "ok"; state: BoardState; doc: BoardDoc; rollback: boolean }
+  | { kind: "ok"; state: BoardState; doc: BoardDoc; rollback: boolean; changed: boolean }
   | { kind: "problem"; reason: "integrity" | "update" | "unreadable" }
   | { kind: "refused"; reason: Extract<MergeOutcome, { kind: "failed" }>["reason"] };
 
@@ -34,5 +34,6 @@ export async function takeRemote(
     state: saved,
     doc: opened.doc,
     rollback: env.ver < (state?.maxSeenVer ?? 0),
+    changed: outcome.kind === "changed",
   };
 }

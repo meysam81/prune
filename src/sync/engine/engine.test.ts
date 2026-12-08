@@ -2,97 +2,18 @@ import { describe, expect, test, vi } from "vitest";
 import { KEYS, type KV } from "../../board/lib/kv";
 import { toDoc, type BoardDoc } from "../../board/lib/model";
 import { boardOf, makeTask, memoryKV } from "../../board/lib/test-fixtures";
-import { ApiError, type RequestFn } from "../../lib/api";
+import { ApiError } from "../../lib/api";
 import { sealBoard } from "../crypto/envelope";
-import { deriveBoardKeys, type BoardKeys } from "../crypto/keys";
+import { deriveBoardKeys } from "../crypto/keys";
 import { clearMarker, readMarker } from "../marker";
 import { setHold, clearHold } from "../hold";
 import type { SyncStore } from "../store/types";
-import { createEngine } from "./engine";
 import { openRemote } from "./open";
-import { createFakeServer, type FakeServer } from "./fake-api";
+import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
-import { fakeTimers, newDevice, seedDevice, testSecret, type Device } from "./test-support";
-import type { BoardPort, SyncNotice, SyncStatus } from "./types";
-
-interface Rig {
-  dev: Device;
-  server: FakeServer;
-  engine: ReturnType<typeof createEngine>;
-  keys: BoardKeys;
-  timers: ReturnType<typeof fakeTimers>;
-  notices: SyncNotice[];
-  statuses: SyncStatus[];
-  seen: { method: string; status: number }[];
-  puts(): number;
-}
-
-interface RigOptions {
-  server?: FakeServer;
-  dev?: Device;
-  create?: boolean;
-  secret?: number;
-  port?: (dev: Device) => BoardPort;
-  /** Runs before every request reaches the server. */
-  before?: (method: string) => Promise<void> | void;
-}
-
-async function rig(o: RigOptions = {}): Promise<Rig> {
-  const server = o.server ?? createFakeServer();
-  const dev = o.dev ?? newDevice();
-  const secret = await testSecret(o.secret ?? 0);
-  const { keys } = await seedDevice(dev, server, secret, { create: o.create ?? true });
-  return attach(dev, server, keys, o);
-}
-
-function attach(dev: Device, server: FakeServer, keys: BoardKeys, o: RigOptions = {}): Rig {
-  const timers = fakeTimers();
-  const notices: SyncNotice[] = [];
-  const statuses: SyncStatus[] = [];
-  const seen: Rig["seen"] = [];
-  const request: RequestFn = async <T>(
-    method: "GET" | "PUT" | "DELETE",
-    path: string,
-    init?: Parameters<RequestFn>[2],
-  ) => {
-    await o.before?.(method);
-    try {
-      const r = await server.request<T>(method, path, init);
-      seen.push({ method, status: r.status });
-      return r;
-    } catch (e) {
-      seen.push({ method, status: e instanceof ApiError ? e.status : 0 });
-      throw e;
-    }
-  };
-  const engine = createEngine({
-    store: dev.store,
-    kv: dev.kv,
-    clock: dev.clock,
-    port: o.port ? o.port(dev) : dev.port,
-    lock: dev.lock,
-    transport: (k) => createBoardTransport({ request, clock: dev.clock, keys: k }),
-    altcha: () => {
-      throw new Error("no ALTCHA in these tests");
-    },
-    notify: (n) => notices.push(n),
-    isVisible: () => true,
-    timers,
-  });
-  engine.subscribe((s) => statuses.push(s));
-  const putsBefore = server.log.filter((l) => l.method === "PUT").length;
-  return {
-    dev,
-    server,
-    engine,
-    keys,
-    timers,
-    notices,
-    statuses,
-    seen,
-    puts: () => server.log.filter((l) => l.method === "PUT").length - putsBefore,
-  };
-}
+import { createEngine } from "./engine";
+import { attach, rig, type Rig } from "./rig";
+import { fakeTimers, newDevice, seedDevice, testSecret } from "./test-support";
 
 const kind = (r: Rig) => r.engine.status().kind;
 const pausedReason = (r: Rig) => {
@@ -353,10 +274,15 @@ describe("failures", () => {
 
   test("offline for a while with several edits: one push when back online", async () => {
     const r = await rig();
-    for (const t of ["a", "b", "c"]) r.dev.port.add(t);
-    r.server.failNext(1, "network");
+    r.server.failNext(5, "network");
+    for (const t of ["a", "b", "c"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+      expect(kind(r)).toBe("offline");
+    }
     await r.engine.syncNow();
-    expect(kind(r)).toBe("offline");
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(0);
     r.engine.onOnline();
     await r.engine.syncNow();
     expect(kind(r)).toBe("synced");
@@ -533,6 +459,89 @@ describe("the import hold", () => {
     r.engine.onStorage(KEYS.pushHold);
     await r.engine.syncNow();
     expect(r.puts()).toBe(1);
+  });
+});
+
+describe("an import undone inside its hold", () => {
+  test("never reaches the server, even after the hold is cleared", async () => {
+    const r = await rig();
+    const before = r.dev.kv.get(KEYS.board);
+    r.dev.port.add("imported");
+    setHold(r.dev.kv, Date.now() + 12_000);
+    await r.engine.syncNow();
+    // Undo: the board text goes back and the hold is cleared.
+    if (before === null) r.dev.kv.remove(KEYS.board);
+    else r.dev.kv.set(KEYS.board, before);
+    clearHold(r.dev.kv);
+    r.engine.onStorage(KEYS.pushHold);
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(0);
+    expect(titlesOf(await serverDoc(r))).toEqual([]);
+  });
+});
+
+describe("a sticky pause", () => {
+  test("automatic triggers send nothing; start() runs again", async () => {
+    const r = await rig();
+    r.server.drop(r.keys.boardId);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("gone");
+    await r.engine.start();
+    r.seen.length = 0;
+    r.timers.fireAll();
+    r.dev.port.add("edit");
+    r.timers.fireAll();
+    r.engine.onVisible();
+    r.engine.onOnline();
+    r.engine.onStorage(KEYS.pushHold);
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.seen).toEqual([]);
+    expect(pausedReason(r)).toBe("gone");
+  });
+
+  test("a non-sticky pause (storage full) re-runs on the next change", async () => {
+    let full = true;
+    const kv = memoryKV((op, key) =>
+      full && op === "set" && key === KEYS.board
+        ? new DOMException("q", "QuotaExceededError")
+        : null,
+    );
+    const server = createFakeServer();
+    const a = await rig({ server, dev: newDevice(undefined, { kv }) });
+    const b = attach(newDevice(), server, a.keys);
+    await seedDevice(b.dev, server, await testSecret(0), { create: false });
+    b.dev.port.add("remote");
+    await b.engine.syncNow();
+    await a.engine.syncNow();
+    expect(pausedReason(a)).toBe("storage-full");
+    full = false;
+    await a.engine.start();
+    expect(kind(a)).toBe("synced");
+  });
+
+  test("an automatic cycle pauses clock without network when the clock disagrees", async () => {
+    const r = await rig();
+    r.server.setSkew(2 * 86_400_000);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("clock");
+    r.seen.length = 0;
+    r.engine.onOnline();
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.seen).toEqual([]);
+  });
+});
+
+describe("another board in the marker", () => {
+  test("prune:sync pointing at another board restarts the engine on it", async () => {
+    const r = await rig();
+    await r.engine.start();
+    const second = await seedDevice(r.dev, r.server, await testSecret(7), { create: true });
+    r.seen.length = 0;
+    r.engine.onStorage(KEYS.sync);
+    await vi.waitFor(() => expect(r.seen.length).toBeGreaterThan(0));
+    await r.engine.syncNow();
+    expect((await r.dev.store.loadState(second.keys.boardId))!.lastServerVer).toBe(1);
+    expect(kind(r)).toBe("synced");
   });
 });
 

@@ -65,12 +65,12 @@ export interface Device {
 /** A browser profile; pass an earlier device to get another tab of it (shared store, kv, lock). */
 export function newDevice(
   shared?: Device,
-  o: { real?: () => number; kv?: ReturnType<typeof memoryKV> } = {},
+  o: { real?: () => number; kv?: ReturnType<typeof memoryKV>; store?: SyncStore } = {},
 ): Device {
   const clock = createClock(o.real ?? Date.now);
   const kv = shared?.kv ?? o.kv ?? memoryKV();
   return {
-    store: shared?.store ?? memoryStore(),
+    store: shared?.store ?? o.store ?? memoryStore(),
     kv,
     lock: shared?.lock ?? memoryFlowLock(),
     clock,

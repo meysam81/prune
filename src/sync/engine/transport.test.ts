@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { boardOf, makeTask } from "../../board/lib/test-fixtures";
 import { toDoc } from "../../board/lib/model";
-import { ApiError, type RequestFn } from "../../lib/api";
+import { ApiError, createRequest, type RequestFn } from "../../lib/api";
 import { createClock } from "../clock";
 import { sealBoard, type Envelope } from "../crypto/envelope";
 import { deriveBoardKeys } from "../crypto/keys";
@@ -123,5 +123,37 @@ describe("transport against the fake", () => {
     } catch (e) {
       expect(e).toMatchObject({ code: "rate_limited", retryAfter: 2 });
     }
+  });
+});
+
+describe("transport over the real request()", () => {
+  test("a PUT carries Content-Type: application/json; a GET and a DELETE carry none", async () => {
+    const seen: { method: string; contentType: string | null; ifNoneMatch: string | null }[] = [];
+    // ky hands fetch a ready-made Request.
+    const stub = (async (req: Request) => {
+      seen.push({
+        method: req.method,
+        contentType: req.headers.get("content-type"),
+        ifNoneMatch: req.headers.get("if-none-match"),
+      });
+      if (req.method === "DELETE") return new Response(null, { status: 204 });
+      if (req.method === "PUT") return Response.json({ ver: 1 }, { status: 201 });
+      return new Response(null, { status: 304, headers: { ETag: '"1"' } });
+    }) as unknown as typeof fetch;
+    const keys = await deriveBoardKeys(seq(16, 0));
+    const t = createBoardTransport({
+      request: createRequest("http://api.test", { fetch: stub }),
+      clock: createClock(),
+      keys,
+    });
+    const env = await sealBoard({ doc, dek: keys.dek, boardId: keys.boardId, ver: 1 });
+    await t.put({ baseVer: 0, envelope: env, altcha: "p" });
+    await t.get(1);
+    await t.delete();
+    expect(seen).toEqual([
+      { method: "PUT", contentType: "application/json", ifNoneMatch: null },
+      { method: "GET", contentType: null, ifNoneMatch: '"1"' },
+      { method: "DELETE", contentType: null, ifNoneMatch: null },
+    ]);
   });
 });
