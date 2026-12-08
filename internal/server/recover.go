@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime/debug"
@@ -49,7 +50,18 @@ func (w *statusWriter) SetWriteDeadline(t time.Time) error {
 }
 
 // FlushError serves http.ResponseController.Flush.
-func (w *statusWriter) FlushError() error { return http.NewResponseController(w.conn).Flush() }
+func (w *statusWriter) FlushError() error {
+	w.wrote = true
+	return http.NewResponseController(w.conn).Flush()
+}
+
+// Flush serves handlers that assert http.Flusher. A flush that fails means the
+// connection is gone: abort it, as a failed write does.
+func (w *statusWriter) Flush() {
+	if err := w.FlushError(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		panic(http.ErrAbortHandler)
+	}
+}
 
 // recoverer turns a handler panic into the JSON 500. It logs the panic's type
 // and stack, never its value, which may hold a secret. http.ErrAbortHandler is

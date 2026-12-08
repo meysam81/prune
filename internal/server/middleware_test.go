@@ -42,6 +42,8 @@ func TestLoopbackOnly(t *testing.T) {
 		tests = append(tests,
 			tc{p + " loopback", probeRequest(p, loopbackAddr), http.StatusOK},
 			tc{p + " loopback v6", probeRequest(p, "[::1]:1"), http.StatusOK},
+			tc{p + " loopback as IPv4-mapped", probeRequest(p, "[::ffff:127.0.0.1]:1"), http.StatusOK},
+			tc{p + " remote as IPv4-mapped", probeRequest(p, "[::ffff:203.0.113.9]:1"), http.StatusNotFound},
 			tc{p + " remote", probeRequest(p, remoteAddr), http.StatusNotFound},
 			tc{p + " unparsable peer", probeRequest(p, "localhost"), http.StatusNotFound},
 		)

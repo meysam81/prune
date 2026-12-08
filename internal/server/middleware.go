@@ -104,7 +104,7 @@ func directLoopback(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return ip.Unmap().IsLoopback()
+	return ip.IsLoopback() // netip treats an IPv4-mapped address as its IPv4 form
 }
 
 // originalBodyKey holds the request body as the server handed it over,
@@ -156,7 +156,7 @@ func BodyLimit(n int64) func(http.Handler) http.Handler {
 }
 
 // refuseQuery answers 400 invalid to any query string: no /api/v1 route takes
-// one (spec 6).
+// one.
 func refuseQuery(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" || strings.HasSuffix(r.RequestURI, "?") {

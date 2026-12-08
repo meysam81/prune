@@ -317,3 +317,53 @@ func TestReadyzAnswersAHostlessHTTP10Get(t *testing.T) {
 		t.Fatalf("response = %q", out)
 	}
 }
+
+func TestStatusWriterDelegates(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sw := &statusWriter{ResponseWriter: rec, conn: rec}
+	if sw.Unwrap() != http.ResponseWriter(rec) {
+		t.Fatal("Unwrap does not return the wrapped writer")
+	}
+	if err := sw.FlushError(); err != nil || !rec.Flushed || !sw.wrote {
+		t.Fatalf("FlushError = %v, flushed %v, wrote %v", err, rec.Flushed, sw.wrote)
+	}
+	rec2 := httptest.NewRecorder()
+	var w http.ResponseWriter = &statusWriter{ResponseWriter: rec2, conn: rec2}
+	f, ok := w.(http.Flusher)
+	if !ok {
+		t.Fatal("the recovery writer is not an http.Flusher")
+	}
+	f.Flush()
+	if !rec2.Flushed {
+		t.Fatal("Flush did not reach the underlying writer")
+	}
+}
+
+func TestHandlersCanFlushThroughTheStack(t *testing.T) {
+	srv := httptest.NewServer(newTestHandler(func(api chi.Router) {
+		api.Get("/stream", func(w http.ResponseWriter, _ *http.Request) {
+			f, ok := w.(http.Flusher)
+			if !ok {
+				t.Error("no http.Flusher in the stack")
+				return
+			}
+			if _, err := io.WriteString(w, "a"); err != nil {
+				t.Error(err)
+			}
+			f.Flush()
+		})
+	}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/v1/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200 (a missing Flusher panics into a 500)", resp.StatusCode)
+	}
+}
