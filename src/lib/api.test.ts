@@ -85,3 +85,17 @@ test("304 resolves without data", async () => {
     etag: '"4"',
   });
 });
+
+test("a 2xx with a non-JSON body is an ApiError", async () => {
+  stub(new Response("<html>ok</html>", { status: 200 }));
+  const err = await failure(request("GET", "/blob"));
+  expect([err.status, err.code]).toEqual([200, "unknown"]);
+});
+
+test("a failed body read is a network error", async () => {
+  const res = new Response("x", { status: 200 });
+  vi.spyOn(res, "text").mockRejectedValue(new TypeError("terminated"));
+  stub(res);
+  const err = await failure(request("GET", "/blob"));
+  expect([err.status, err.code]).toEqual([0, "network"]);
+});

@@ -35,6 +35,14 @@ export default [
         "error",
         { object: "window", property: "fetch", message: "Use request from src/lib/api.ts." },
         { object: "globalThis", property: "fetch", message: "Use request from src/lib/api.ts." },
+        { object: "self", property: "fetch", message: "Use request from src/lib/api.ts." },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportExpression",
+          message: "No import() under src/ (stale-tab rule); use a static import.",
+        },
       ],
     },
   },

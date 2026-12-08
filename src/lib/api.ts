@@ -1,24 +1,7 @@
 import ky, { HTTPError } from "ky";
 import { config } from "../config";
 
-export type ApiCode =
-  | "invalid"
-  | "altcha"
-  | "unauthorized"
-  | "signin_failed"
-  | "reauth"
-  | "forbidden"
-  | "not_found"
-  | "conflict"
-  | "keys_changed"
-  | "passkey_limit"
-  | "too_large"
-  | "unsupported_media_type"
-  | "rate_limited"
-  | "unavailable"
-  | "method_not_allowed";
-
-const API_CODES: readonly string[] = [
+const API_CODES = [
   "invalid",
   "altcha",
   "unauthorized",
@@ -34,7 +17,9 @@ const API_CODES: readonly string[] = [
   "rate_limited",
   "unavailable",
   "method_not_allowed",
-];
+] as const;
+
+export type ApiCode = (typeof API_CODES)[number];
 
 export class ApiError extends Error {
   status: number;
@@ -68,7 +53,9 @@ export type ApiResult<T> = { status: number; data: T | undefined; etag: string |
 function codeOf(body: unknown): ApiCode | "unknown" {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return "unknown";
   const code = (body as { code?: unknown }).code;
-  return typeof code === "string" && API_CODES.includes(code) ? (code as ApiCode) : "unknown";
+  return typeof code === "string" && (API_CODES as readonly string[]).includes(code)
+    ? (code as ApiCode)
+    : "unknown";
 }
 
 function retryAfterOf(res: Response): number | null {
@@ -77,6 +64,10 @@ function retryAfterOf(res: Response): number | null {
   return Number(raw);
 }
 
+/**
+ * Every failure is an ApiError, except an AbortError from the caller's own signal,
+ * which is rethrown as is so callers can tell a cancel from a failure.
+ */
 export function createRequest(apiUrl: string | null) {
   const client = ky.create({
     prefix: `${apiUrl ?? ""}/api/v1`,
@@ -116,8 +107,18 @@ export function createRequest(apiUrl: string | null) {
     }
     const etag = res.headers.get("etag");
     if (res.status === 304) return { status: 304, data: undefined, etag };
-    const text = await res.text();
-    return { status: res.status, data: text ? (JSON.parse(text) as T) : undefined, etag };
+    let text: string;
+    try {
+      text = await res.text();
+    } catch {
+      throw new ApiError(0, "network", null, null);
+    }
+    if (!text) return { status: res.status, data: undefined, etag };
+    try {
+      return { status: res.status, data: JSON.parse(text) as T, etag };
+    } catch {
+      throw new ApiError(res.status, "unknown", text, null);
+    }
   };
 }
 
