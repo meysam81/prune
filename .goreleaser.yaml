@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Versioned release binaries. release-please owns the release (tag, title,
+# notes); .github/workflows/release.yml runs goreleaser against that tag and
+# only attaches files to it: the binaries, checksums.txt, its cosign bundle and
+# one SBOM per binary. A published release's files never change.
+version: 2
+project_name: prune
+
+dist: .goreleaser-dist
+
+builds:
+  - id: prune
+    main: ./cmd/prune
+    binary: prune
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  # Raw binaries, no tarball: a host verifies one file and swaps it in place.
+  - id: binaries
+    formats:
+      - binary
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# Keyless: cosign signs checksums.txt with the workflow's OIDC identity. Verify:
+#
+#   cosign verify-blob --bundle checksums.txt.sigstore.json \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     --certificate-identity https://github.com/meysam81/prune/.github/workflows/release.yml@refs/heads/main \
+#     --certificate-github-workflow-repository meysam81/prune \
+#     checksums.txt
+#   sha256sum --ignore-missing -c checksums.txt
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+    output: true
+
+# One SPDX SBOM per binary (syft reads the Go build info).
+sboms:
+  - id: binaries
+    artifacts: binary
+    documents:
+      - "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}.sbom.spdx.json"
+    args: ["scan", "$artifact", "--output", "spdx-json=$document"]
+
+release:
+  # The release already exists and carries release-please's notes.
+  mode: keep-existing
+  replace_existing_artifacts: false
+
+changelog:
+  disable: true

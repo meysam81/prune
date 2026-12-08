@@ -34,6 +34,16 @@ build:
 sec-vuln:
     govulncheck {{pkgs}}
 
-# Filled in by the release pipeline task.
+# Snapshot-build the release binaries and check the host's one the way a release is checked.
 release-check:
-    @echo "release-check: not yet defined" && exit 1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    goreleaser release --snapshot --clean --skip=sign
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    # GoReleaser uploads raw binaries under their asset names but keeps them
+    # in per-target directories; lay them out as a downloaded release.
+    jq -r '.[] | select(.type == "Binary" and (.name | startswith("prune_"))) | "\(.path) \(.name)"' \
+        .goreleaser-dist/artifacts.json | while read -r path name; do cp "$path" "$stage/$name"; done
+    cp .goreleaser-dist/checksums.txt "$stage/"
+    scripts/check-release-binary.sh "$stage"
