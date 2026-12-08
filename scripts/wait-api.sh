@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Poll the API until /api/v1/version reports the release being deployed.
-# Env: API_URL (origin), WANT_TAG (vX.Y.Z or X.Y.Z), TIMEOUT_SECONDS (1800),
-# INTERVAL_SECONDS (15). A newer version keeps polling: a later release
-# deploys its own site.
+# Env: API_URL (an https origin, the rule web-deploy.yml checks), WANT_TAG
+# (vX.Y.Z or X.Y.Z), TIMEOUT_SECONDS (1800), INTERVAL_SECONDS (15). A newer
+# version keeps polling: a later release deploys its own site. A malformed
+# API_URL or WANT_TAG exits 2 before the first request; a timeout exits 1.
 set -euo pipefail
 
 : "${API_URL:?API_URL is required}"
@@ -10,7 +11,17 @@ set -euo pipefail
 timeout="${TIMEOUT_SECONDS:-1800}"
 interval="${INTERVAL_SECONDS:-15}"
 want="${WANT_TAG#v}"
-url="${API_URL%/}/api/v1/version"
+
+LC_ALL=C # the regex ranges are ASCII
+if ! [[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "wait-api: WANT_TAG must be vX.Y.Z or X.Y.Z, got '$WANT_TAG'" >&2
+  exit 2
+fi
+if ! [[ "$API_URL" =~ ^https://[a-z0-9.-]+(:[0-9]{1,5})?$ ]]; then
+  echo "wait-api: API_URL must be an https origin (lowercase host, optional port, no path or trailing slash), got '$API_URL'" >&2
+  exit 2
+fi
+url="$API_URL/api/v1/version"
 
 deadline=$(($(date +%s) + timeout))
 last="none (no valid response)"
