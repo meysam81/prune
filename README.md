@@ -24,6 +24,10 @@ just release-check  # snapshot-build the release binaries and check the host's o
 | `PRUNE_LOG_LEVEL` | `prune server` | Log level: `debug`, `info`, `warn`, `error` or `critical`. Default `info`. Any other value stops start-up.                                                                                |
 | `NO_COLOR`        | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                             |
 
+### Commands
+
+`prune server` runs the HTTP server. `prune version` and `prune --version` print the bare version on one line (`0.1.0`). `prune healthcheck` requests `/readyz` on `PRUNE_LISTEN` (it dials 127.0.0.1 when the host is empty or unspecified) and exits 0 on `200`. Any other word is an error with a suggestion, never a server start; `prune` alone prints the help and exits 1.
+
 ### Probes
 
 `/healthz` and `/metrics` answer only a direct loopback connection that carries none of the proxy headers (`Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-*`, `X-Client-*`, `CF-*`, `True-Client-*`). Behind a reverse proxy on the same host they stay closed. Containers and orchestrators use `prune healthcheck`, which probes the public `/readyz`. Every `/api/v1` request body is capped at 16 KiB unless a route sets its own cap.

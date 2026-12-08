@@ -46,10 +46,10 @@ func TestServerRefusesBadConfig(t *testing.T) {
 	read := captureStderr(t)
 	err := runServer(t.Context(), "1.2.3", nil)
 	out := read()
-	if err == nil {
-		t.Fatal("want an error")
+	if !errors.Is(err, errReported) {
+		t.Fatalf("err = %v, want errReported", err)
 	}
-	for _, want := range []string{"invalid configuration", "PRUNE_LISTEN", "PRUNE_LOG_LEVEL"} {
+	for _, want := range []string{"PRUNE_LISTEN", "PRUNE_LOG_LEVEL"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, out)
 		}

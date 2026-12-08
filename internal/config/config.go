@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -90,6 +91,10 @@ func envName(dst any, field string) string {
 	}
 	return "a variable"
 }
+
+// NoColorEnv is the NO_COLOR value, readable before the rest of the
+// configuration is (an error in it must still be logged).
+func NoColorEnv() string { return os.Getenv("NO_COLOR") } //nolint:forbidigo // read before Load can succeed
 
 // Color reports whether logs may use colour: NO_COLOR unset or empty.
 func (c *Config) Color() bool { return c.NoColor == "" }
