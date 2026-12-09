@@ -3,7 +3,7 @@ import { boardOf, makeTask } from "../src/board/lib/test-fixtures";
 import { LIMITS, toDoc } from "../src/board/lib/model";
 import { SYNC_MSG } from "../src/sync/messages";
 import { API, expect, test } from "./fixtures";
-import { holdUploadSlots } from "./raw";
+import { holdUploadSlots, putSealedBoard } from "./raw";
 import {
   addTask,
   closeSync,
@@ -233,12 +233,19 @@ test("a push that loses the race is answered 409 with the board, merged and push
     await aPushed;
     return route.fulfill({ response: res });
   });
+  await recordPill(b);
   await addTask(b, "from B");
   await bRead;
   await addTask(page, "from A");
   await syncNow(page);
   release();
   await expect.poll(() => bDev.board("PUT").map((c) => c.status)).toEqual([409, 200]);
+  // The 409 carried the board: the client merges it and pushes at once. It does not treat the answer
+  // as a lost connection (no "Offline", no back-off, no second GET between the two PUTs).
+  const board = bDev.calls.filter((c) => c.path === "/api/v1/board");
+  const lost = board.findIndex((c) => c.status === 409);
+  expect(board[lost + 1]).toMatchObject({ method: "PUT", status: 200 });
+  expect((await pillHistory(b)).filter((t) => /Offline/.test(t))).toEqual([]);
   await expect(taskCard(b, "from A")).toBeVisible();
   await syncNow(page);
   await expect(taskCard(page, "from B")).toBeVisible();
@@ -649,4 +656,72 @@ test("once sync is on, the Recovery Kit is nowhere in the page or its storage", 
   await page.reload();
   await waitSynced(page);
   expect(await kitAnywhere()).toEqual([]);
+});
+
+const chip = (p: Page, title: string) =>
+  p
+    .getByRole("article")
+    .filter({ has: p.getByRole("button", { name: title, exact: true }) })
+    .locator("[data-due-kind]");
+
+async function setDue(p: Page, title: string, date: string): Promise<void> {
+  await taskCard(p, title).click();
+  await p.locator("#panel-due").fill(date);
+  await p.locator("#panel-due").blur();
+  await expect(p.locator("#panel-due")).toHaveValue(date);
+  await p.keyboard.press("Escape");
+}
+
+test("a due date set on one device reaches the other, and a change comes back", async ({
+  page,
+  newDevice,
+}) => {
+  await openApp(page);
+  await addTask(page, "pay the rent");
+  const code = await turnOn(page);
+  await closeSync(page);
+  await setDue(page, "pay the rent", "2027-03-14");
+  const chipA = await chip(page, "pay the rent").textContent();
+  expect(chipA).toBeTruthy();
+  await syncNow(page);
+
+  const b = await (await newDevice()).context.newPage();
+  await openApp(b);
+  await joinWith(b, code);
+  await closeSync(b);
+  await expect(chip(b, "pay the rent")).toHaveText(chipA!);
+
+  await setDue(b, "pay the rent", "2027-04-02");
+  const chipB = await chip(b, "pay the rent").textContent();
+  expect(chipB).not.toBe(chipA);
+  await syncNow(b);
+  await syncNow(page);
+  await expect(chip(page, "pay the rent")).toHaveText(chipB!);
+});
+
+test("an older (schema 2) board on the server opens on a new device: no task lost, none dated", async ({
+  page,
+  request,
+  ip,
+}) => {
+  const titles = ["old one", "old two", "old three"];
+  const current = toDoc(boardOf(titles.map((title) => makeTask({ title }))));
+  const v2 = {
+    ...current,
+    schemaVersion: 2,
+    tasks: current.tasks.map(({ due: _due, ...task }) => task),
+  };
+  expect(v2.tasks.every((t) => !("due" in t))).toBe(true);
+  const code = await putSealedBoard(request, ip, v2);
+
+  await openApp(page);
+  await joinWith(page, code);
+  await expect(message(page)).toHaveText(SYNC_MSG.out.merged);
+  await closeSync(page);
+  for (const t of titles) await expect(taskCard(page, t)).toBeVisible();
+  await expect(page.locator("[data-due-kind]")).toHaveCount(0);
+  await waitSynced(page);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")!));
+  expect(stored.schemaVersion).toBe(3);
+  expect(stored.tasks.map((t: { due: unknown }) => t.due)).toEqual([null, null, null]);
 });

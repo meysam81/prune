@@ -70,6 +70,20 @@ function knownWebKitNoise(text: string): boolean {
   );
 }
 
+/**
+ * WebKit reports a fetch that a navigation cut off as "Fetch API cannot load <url> due to access control
+ * checks". Ignored only on the WebKit project, only for a fetch to our API, and only within 3 s of a
+ * main-frame navigation or reload (the tests start every one of them); anything else still fails.
+ */
+function cutByNavigation(text: string, lastNavigation: number): boolean {
+  return (
+    test.info().project.name === "webkit" &&
+    text.startsWith(`Fetch API cannot load ${API}/`) &&
+    text.includes("due to access control checks") &&
+    Date.now() - lastNavigation < 3_000
+  );
+}
+
 interface Guard {
   calls: ApiCall[];
   errors: string[];
@@ -85,12 +99,24 @@ async function wire(context: BrowserContext, ip: string, guard: Guard): Promise<
   await context.route(`${API}/**`, (route) =>
     route.continue({ headers: { ...route.request().headers(), "x-forwarded-for": ip } }),
   );
+  let lastNavigation = 0;
   context.on("console", (msg) => {
-    if (msg.type() === "error" && !expectedApiNoise(msg) && !knownWebKitNoise(msg.text()))
-      guard.errors.push(msg.text());
+    const text = msg.text();
+    if (
+      msg.type() === "error" &&
+      !expectedApiNoise(msg) &&
+      !knownWebKitNoise(text) &&
+      !cutByNavigation(text, lastNavigation)
+    )
+      guard.errors.push(text);
   });
-  context.on("weberror", (err) => guard.errors.push(String(err.error())));
+  context.on("weberror", (err) => {
+    const text = String(err.error());
+    if (!cutByNavigation(text, lastNavigation)) guard.errors.push(text);
+  });
   context.on("request", (req: Request) => {
+    if (req.isNavigationRequest() && req.frame().parentFrame() === null)
+      lastNavigation = Date.now();
     const u = new URL(req.url());
     if (u.protocol === "http:" || u.protocol === "https:") guard.origins.add(u.origin);
   });

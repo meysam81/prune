@@ -2,6 +2,11 @@ import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } 
 import { connect } from "node:net";
 import type { APIRequestContext } from "@playwright/test";
 import { API, API_PORT } from "./ports";
+import { deriveBoardKeys } from "../src/sync/crypto/keys";
+import { formatKit, newKitSecret } from "../src/sync/crypto/kit";
+import { sealBoard } from "../src/sync/crypto/envelope";
+import { signRequest } from "../src/sync/crypto/sign";
+import type { BoardDoc } from "../src/board/lib/model";
 import { solveAltcha, type AltchaChallenge } from "../src/sync/altcha/solve";
 
 // A signer of the test's own for the calls the browser client cannot make: the server only checks
@@ -162,4 +167,41 @@ export async function createBoard(request: APIRequestContext, ip: string, key: K
     { withKey: true },
   );
   return { res, envelope: e };
+}
+
+/**
+ * Seals `doc` (any shape: this is how an older document gets onto the server) with the product's own
+ * crypto and creates the board for a fresh Recovery Kit; returns the kit to join with.
+ */
+export async function putSealedBoard(
+  request: APIRequestContext,
+  ip: string,
+  doc: unknown,
+): Promise<string> {
+  const secret = await newKitSecret();
+  const keys = await deriveBoardKeys(secret);
+  const envelope = await sealBoard({
+    doc: doc as BoardDoc,
+    dek: keys.dek,
+    boardId: keys.boardId,
+    ver: 1,
+  });
+  const body = JSON.stringify({ baseVer: 0, envelope, altcha: await proof(request, ip) });
+  const res = await request.put(board, {
+    headers: {
+      "x-forwarded-for": ip,
+      "content-type": "application/json",
+      authorization: await signRequest({
+        method: "PUT",
+        boardId: keys.boardId,
+        t: Math.floor(Date.now() / 1000),
+        signKey: keys.signKey,
+        body,
+        publicKey: keys.publicKey,
+      }),
+    },
+    data: Buffer.from(body),
+  });
+  if (res.status() !== 201) throw new Error(`the create answered ${res.status()}`);
+  return formatKit(secret);
 }
