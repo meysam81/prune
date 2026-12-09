@@ -153,9 +153,9 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     // Pull.
     // The validator names the stored document by ver and nonce, so a server restore that
     // reuses a version number still gets a 200.
-    const nonce = state?.lastServerNonce ?? null;
-    let ifNoneMatch =
-      state?.lastServerDoc && nonce !== null ? { ver: state.lastServerVer, n: nonce } : null;
+    // An older record has no nonce: pull without a validator rather than send "5.undefined".
+    const nonce = state?.lastServerNonce;
+    let ifNoneMatch = state?.lastServerDoc && nonce ? { ver: state.lastServerVer, n: nonce } : null;
     for (let attempt = 0; ; attempt++) {
       const out = await transport.get(ifNoneMatch);
       if (out.kind === "notFound") pause(replacedBoard === keys.boardId ? "replaced" : "gone");

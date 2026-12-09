@@ -7,7 +7,7 @@ import { sealBoard } from "../crypto/envelope";
 import { deriveBoardKeys } from "../crypto/keys";
 import { clearMarker, readMarker } from "../marker";
 import { setHold, clearHold } from "../hold";
-import type { SyncStore } from "../store/types";
+import type { BoardState, SyncStore } from "../store/types";
 import { openRemote } from "./open";
 import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
@@ -110,11 +110,18 @@ describe("push and pull", () => {
 });
 
 describe("the content-bound validator", () => {
+  const tag = (e: { ver: number; n: string }) => `"${e.ver}.${e.n}"`;
+  /** One more ordinary poll: it must carry the validator of what the server holds and get 304. */
+  async function expectValidated(r: { engine: Rig["engine"]; server: Rig["server"] }, id: string) {
+    await r.engine.syncNow();
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(r.server.board(id)!), status: 304 });
+  }
+
   test("a restored board with the same ver and another nonce is pulled and merged on the next ordinary poll", async () => {
     const r = await rig();
     await r.engine.syncNow(); // an ordinary poll: 304, state holds ver 1 and its nonce
-    expect(r.seen.at(-1)).toEqual({ method: "GET", status: 304 });
     const before = r.server.board(r.keys.boardId)!;
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(before), status: 304 });
     const restored = await sealBoard({
       doc: toDoc(boardOf([makeTask({ title: "theirs", body: "" })])),
       dek: r.keys.dek,
@@ -125,18 +132,19 @@ describe("the content-bound validator", () => {
     expect(restored.n).not.toBe(before.n);
     r.server.rollback(r.keys.boardId, restored);
     r.dev.port.add("mine");
-    r.seen.length = 0;
     await r.engine.syncNow(); // no start() in between
-    expect(r.seen[0]).toEqual({ method: "GET", status: 200 });
+    // The poll carried the OLD validator and was answered 200, not 304.
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(before), status: 200 });
     expect(titlesOf(r.dev.port.doc())).toEqual(["mine", "theirs"]);
     expect(r.server.board(r.keys.boardId)!.ver).toBe(before.ver + 1);
     expect(titlesOf(await serverDoc(r))).toEqual(["mine", "theirs"]);
-    expect((await state(r))!.lastServerNonce).toBe(r.server.board(r.keys.boardId)!.n);
+    await expectValidated(r, r.keys.boardId); // the next poll sends the new validator
   });
 
-  test("the state keeps the nonce of the envelope behind lastServerDoc after a pull, a 409 and a push", async () => {
+  test('after a pull, a 409, this device\'s own PUT, a turn-on create and a join the next poll sends If-None-Match "<ver>.<n>" and is answered 304', async () => {
     const server = createFakeServer();
     const a = await rig({ server });
+    const id = a.keys.boardId;
     const devB = newDevice();
     await seedDevice(devB, server, await testSecret(0), { create: false });
     let racing = false;
@@ -149,36 +157,70 @@ describe("the content-bound validator", () => {
         }
       },
     });
-    const nonce = (r: Rig) => state(r).then((s) => s!.lastServerNonce);
-    expect(await nonce(a)).toBe(server.board(a.keys.boardId)!.n); // seeded
+    // own PUT
     a.dev.port.add("a1");
-    await a.engine.syncNow(); // own push
-    expect(await nonce(a)).toBe(server.board(a.keys.boardId)!.n);
-    await b.engine.syncNow(); // a pull (b was never synced: no state)
-    expect(await nonce(b)).toBe(server.board(a.keys.boardId)!.n);
+    await a.engine.syncNow();
+    await expectValidated(a, id);
+    // pull (b has no state yet)
+    await b.engine.syncNow();
+    await expectValidated(b, id);
+    // 409
     b.dev.port.add("b1");
     racing = true;
     await b.engine.syncNow();
     expect(b.seen.some((s) => s.status === 409)).toBe(true);
-    expect(await nonce(b)).toBe(server.board(a.keys.boardId)!.n);
+    await expectValidated(b, id);
+    // turn-on create (a new board on the same server)
+    const c = bareRig({ server, altcha: okJob });
+    const secretC = await testSecret(3);
+    expect((await c.engine.turnOn(secretC, okJob())).kind).toBe("on");
+    const keysC = await deriveBoardKeys(secretC);
+    // The cycle the flow itself runs after the create is the first poll.
+    expect(server.gets.at(-1)).toEqual({
+      ifNoneMatch: tag(server.board(keysC.boardId)!),
+      status: 304,
+    });
+    await expectValidated(c, keysC.boardId);
+    // join (another device joins board c)
+    const d = bareRig({ server, altcha: okJob });
+    expect((await d.engine.joinWithKit(secretC)).kind).toBe("joined");
+    expect(server.gets.at(-1)).toEqual({
+      ifNoneMatch: tag(server.board(keysC.boardId)!),
+      status: 304,
+    });
+    await expectValidated(d, keysC.boardId);
+  });
+
+  test("after a rollback the validator comes from the last server envelope, not from maxSeenVer", async () => {
+    const r = await rig();
+    for (const t of ["one", "two", "three"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+    }
+    expect((await state(r))!.maxSeenVer).toBe(4);
+    const old = await sealBoard({
+      doc: r.dev.port.doc(),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, old);
+    r.server.failNext(1, "network", null, "PUT"); // the heal does not get through
+    await r.engine.syncNow();
+    expect((await state(r))!.lastServerVer).toBe(2);
+    await r.engine.syncNow(); // the poll sends "2.<n>" (not "4") and is answered 304; the heal then goes out
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(old), status: 304 });
   });
 
   test("a state record without lastServerNonce pulls without If-None-Match", async () => {
     const r = await rig();
     await r.engine.syncNow();
-    expect(r.seen.at(-1)).toEqual({ method: "GET", status: 304 }); // control: the nonce is there
-    const s = (await state(r))!;
-    await r.dev.store.advanceState(r.keys.boardId, {
-      ...s,
-      lastServerNonce: undefined as unknown as null, // a record that predates the field
-    });
-    r.seen.length = 0;
+    const s = { ...(await state(r))! } as Partial<BoardState>;
+    delete s.lastServerNonce; // a record that predates the field
+    await r.dev.store.advanceState(r.keys.boardId, s as BoardState);
     await r.engine.syncNow();
-    expect(r.seen[0]).toEqual({ method: "GET", status: 200 });
-    expect((await state(r))!.lastServerNonce).toBe(r.server.board(r.keys.boardId)!.n);
-    r.seen.length = 0;
-    await r.engine.syncNow();
-    expect(r.seen).toEqual([{ method: "GET", status: 304 }]);
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: null, status: 200 });
+    await expectValidated(r, r.keys.boardId);
   });
 });
 

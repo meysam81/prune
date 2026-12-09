@@ -34,6 +34,8 @@ export interface FakeServer {
   raceNextCreateWithOtherKey(): void;
   board(boardId: string): Envelope | undefined;
   log: { method: string; baseVer?: number }[];
+  /** Every GET that was answered: the validator it carried and the status it got. */
+  gets: { ifNoneMatch: string | null; status: 200 | 304 }[];
 }
 
 const MAX_PADDED = 512 * 1024;
@@ -67,6 +69,7 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
     method: string | null;
   } = { n: 0, kind: "network", retryAfter: null, method: null };
   const log: FakeServer["log"] = [];
+  const gets: FakeServer["gets"] = [];
   const serverNow = () => real() - skew;
   const date = () => new Date(serverNow()).toUTCString();
   const err = (
@@ -130,7 +133,9 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
     if (method === "GET") {
       log.push({ method });
       const etag = `"${row!.env.ver}.${row!.env.n}"`;
-      return init.headers?.["If-None-Match"] === etag
+      const sent = init.headers?.["If-None-Match"] ?? null;
+      gets.push({ ifNoneMatch: sent, status: sent === etag ? 304 : 200 });
+      return sent === etag
         ? ok<T>(304, undefined, etag)
         : ok(200, structuredClone(row!.env) as T, etag);
     }
@@ -205,5 +210,6 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
     raceNextCreateWithOtherKey: () => void (raceOtherKey = true),
     board: (id) => rows.get(id)?.env,
     log,
+    gets,
   };
 }
