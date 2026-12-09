@@ -27,6 +27,7 @@ test("the due strings", () => {
     clearLabel: "Clear due date",
     srPrefix: "Due ",
     dismiss: "Dismiss",
+    exportDue: "Export due dates (.ics)",
     remindMe: "Remind me",
     stopRemind: "Stop desktop reminders",
     remindOn: "Desktop reminders are on.",

@@ -47,6 +47,7 @@ export const MSG = {
       return today > 0 ? due : late;
     },
     dismiss: "Dismiss",
+    exportDue: "Export due dates (.ics)",
     remindMe: "Remind me",
     stopRemind: "Stop desktop reminders",
     remindOn: "Desktop reminders are on.",

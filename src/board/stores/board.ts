@@ -10,7 +10,8 @@ import {
   type ImportMerge,
 } from "../lib/merge-sync";
 import { browserDesktop, type DesktopApi, type DesktopPermission } from "../lib/desktop";
-import { dueCounts, isDueDate, nextDueDate } from "../lib/due";
+import { datedOpenTasks, dueCounts, isDueDate, nextDueDate } from "../lib/due";
+import { buildIcs } from "../lib/ics";
 import { MSG } from "../lib/messages";
 import { IMPORT_HOLD_MS, clearHold, setHold } from "../../sync/hold";
 import { readMarker } from "../../sync/marker";
@@ -177,6 +178,7 @@ export const useBoardStore = defineStore("board", () => {
     const elapsed = now() - Date.parse(last);
     return elapsed > REMINDER_AFTER_MS ? MSG.exportReminder(Math.floor(elapsed / DAY_MS)) : null;
   });
+  const dueExportCount = computed(() => datedOpenTasks(board.value.tasks.values()).length);
   const pendingPurge = computed(() => ops.deletedCounts(board.value));
 
   /** The view fallback lives in memory only; only explicit view changes are saved. */
@@ -505,6 +507,13 @@ export const useBoardStore = defineStore("board", () => {
     return out;
   }
 
+  /** Dated open tasks of every project as an .ics file; null when none qualify. Leaves the export reminder alone. */
+  function exportDue(): { filename: string; text: string } | null {
+    const tasks = datedOpenTasks(toRaw(board.value).tasks.values());
+    if (tasks.length === 0) return null;
+    return { filename: `prune-due-${today.value}.ics`, text: buildIcs(tasks) };
+  }
+
   /** `bytes` is the file's size (`File.size`). The merge is one commit; its Undo is another. */
   function importData(text: string, bytes: number): string | null {
     const parsed = parseImport(text, bytes, now());
@@ -595,6 +604,8 @@ export const useBoardStore = defineStore("board", () => {
     setView,
     setHideDone,
     exportData,
+    exportDue,
+    dueExportCount,
     importData,
     purgeDeleted,
     notify,
