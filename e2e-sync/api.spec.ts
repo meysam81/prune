@@ -1,0 +1,215 @@
+import { expect, test as base } from "@playwright/test";
+import { API, SITE, nextIp } from "./fixtures";
+import { authorization, holdTransferSlots, newKey } from "./raw";
+
+// The browser client cannot send these (`request()` fixes the method, the headers and refuses a query
+// string), so they go straight at the real server. Each is a difference from the fake API that the
+// engine tests use; the ones a browser can reach are in sync.spec.ts.
+const test = base.extend<{ ip: string }>({
+  ip: async ({ baseURL }, use) => {
+    void baseURL;
+    await use(nextIp());
+  },
+});
+
+const board = `${API}/api/v1/board`;
+const hasDate = (r: { headers(): Record<string, string> }) =>
+  expect(r.headers()["date"]).toBeTruthy();
+
+test("415: a PUT that is not JSON is refused once the caller proved a key", async ({
+  request,
+  ip,
+}) => {
+  const body = Buffer.from("{}");
+  const k = newKey();
+  const res = await request.put(board, {
+    headers: {
+      "x-forwarded-for": ip,
+      "content-type": "text/plain",
+      authorization: authorization(k, "PUT", body, { withKey: true }),
+    },
+    data: body,
+  });
+  expect(res.status()).toBe(415);
+  expect((await res.json()).code).toBe("unsupported_media_type");
+  hasDate(res);
+});
+
+test("405 carries Allow, and 400 is the answer to any query string", async ({ request, ip }) => {
+  const h = { "x-forwarded-for": ip };
+  const post = await request.post(board, { headers: h });
+  expect(post.status()).toBe(405);
+  expect(post.headers()["allow"]).toMatch(/GET/);
+  expect(post.headers()["allow"]).toMatch(/PUT/);
+  expect(post.headers()["allow"]).toMatch(/DELETE/);
+  hasDate(post);
+  const k = newKey();
+  const q = await request.get(`${board}?x=1`, {
+    headers: { ...h, authorization: authorization(k, "GET", Buffer.alloc(0)) },
+  });
+  expect(q.status()).toBe(400);
+  expect((await q.json()).code).toBe("invalid");
+  hasDate(q);
+});
+
+test("413: a declared body over the cap is refused before anything else", async ({
+  request,
+  ip,
+}) => {
+  const res = await request.put(board, {
+    headers: { "x-forwarded-for": ip, "content-type": "application/json" },
+    data: Buffer.alloc(768 * 1024 + 1, 0x20),
+  });
+  expect(res.status()).toBe(413);
+  expect((await res.json()).code).toBe("too_large");
+  hasDate(res);
+});
+
+test("the header grammar is strict: padded base64, a leading zero in t, a stray space", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const body = Buffer.alloc(0);
+  const good = authorization(k, "GET", body);
+  const bad = [
+    good.replace(/d=([A-Za-z0-9_-]{43})/, "d=$1="), // padded
+    authorization(k, "GET", body, { t: "0" + String(Math.floor(Date.now() / 1000)) }),
+    good.replace(", t=", ",  t="),
+    good.replace("Prune-Sig", "prune-sig"),
+  ];
+  for (const authorizationHeader of bad) {
+    const res = await request.get(board, {
+      headers: { "x-forwarded-for": ip, authorization: authorizationHeader },
+    });
+    expect(res.status(), authorizationHeader).toBe(400);
+    expect((await res.json()).code).toBe("invalid");
+  }
+});
+
+test("an unknown board is a JSON 404 (the client reads that as gone, never as offline)", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const res = await request.get(board, {
+    headers: { "x-forwarded-for": ip, authorization: authorization(k, "GET", Buffer.alloc(0)) },
+  });
+  expect(res.status()).toBe(404);
+  expect(res.headers()["content-type"]).toContain("application/json");
+  expect((await res.json()).code).toBe("not_found");
+  hasDate(res);
+});
+
+test("a clock off by more than two minutes is 401 clock_skew with a Date to correct by", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const t = String(Math.floor(Date.now() / 1000) - 3600);
+  const res = await request.get(board, {
+    headers: {
+      "x-forwarded-for": ip,
+      authorization: authorization(k, "GET", Buffer.alloc(0), { t }),
+    },
+  });
+  expect(res.status()).toBe(401);
+  expect((await res.json()).code).toBe("clock_skew");
+  const server = Date.parse(res.headers()["date"]!);
+  expect(Math.abs(server - Date.now())).toBeLessThan(5_000);
+});
+
+test("every create attempt is charged, and the limit answers before the key is checked", async ({
+  request,
+  ip,
+}) => {
+  // Five attempts the server refuses for their content type each spend one of the five hourly tokens.
+  for (let i = 0; i < 5; i++) {
+    const body = Buffer.from("{}");
+    const res = await request.put(board, {
+      headers: {
+        "x-forwarded-for": ip,
+        "content-type": "text/plain",
+        authorization: authorization(newKey(), "PUT", body, { withKey: true }),
+      },
+      data: body,
+    });
+    expect(res.status()).toBe(415);
+  }
+  // The sixth has no key at all: on a fresh budget that is a 400, here the limit comes first.
+  const k = newKey();
+  const sixth = await request.put(board, {
+    headers: {
+      "x-forwarded-for": ip,
+      "content-type": "application/json",
+      authorization: authorization(k, "PUT", Buffer.from("{}")),
+    },
+    data: "{}",
+  });
+  expect(sixth.status()).toBe(429);
+  expect((await sixth.json()).code).toBe("rate_limited");
+  expect(Number(sixth.headers()["retry-after"])).toBeGreaterThan(0);
+  hasDate(sixth);
+  // Another address has its own budget: the same request is a 400 there.
+  const other = await request.put(board, {
+    headers: {
+      "x-forwarded-for": nextIp(),
+      "content-type": "application/json",
+      authorization: authorization(k, "PUT", Buffer.from("{}")),
+    },
+    data: "{}",
+  });
+  expect(other.status()).toBe(400);
+});
+
+test("503 with Retry-After 1 while one address holds its two transfer slots", async ({
+  request,
+  ip,
+}) => {
+  const releases = await holdTransferSlots(ip);
+  try {
+    const k = newKey();
+    const res = await request.get(board, {
+      headers: { "x-forwarded-for": ip, authorization: authorization(k, "GET", Buffer.alloc(0)) },
+    });
+    // A GET of an unknown board is answered before the gate; a PUT is not.
+    expect(res.status()).toBe(404);
+    const body = Buffer.from("{}");
+    const put = await request.put(board, {
+      headers: {
+        "x-forwarded-for": ip,
+        "content-type": "application/json",
+        authorization: authorization(newKey(), "PUT", body, { withKey: true }),
+      },
+      data: body,
+    });
+    expect(put.status()).toBe(503);
+    expect(put.headers()["retry-after"]).toBe("1");
+    expect((await put.json()).code).toBe("unavailable");
+    hasDate(put);
+  } finally {
+    for (const r of releases) r();
+  }
+});
+
+test("CORS: the site's origin is allowed with the headers the client sends, any other is not", async ({
+  request,
+}) => {
+  const preflight = (origin: string) =>
+    request.fetch(board, {
+      method: "OPTIONS",
+      headers: {
+        origin,
+        "access-control-request-method": "PUT",
+        "access-control-request-headers": "authorization,content-type,if-none-match",
+      },
+    });
+  const ok = await preflight(SITE);
+  expect(ok.status()).toBe(204);
+  expect(ok.headers()["access-control-allow-origin"]).toBe(SITE);
+  expect(ok.headers()["access-control-allow-headers"]).toMatch(
+    /Authorization.*Content-Type.*If-None-Match/i,
+  );
+  const no = await preflight("https://example.invalid");
+  expect(no.headers()["access-control-allow-origin"]).toBeUndefined();
+});

@@ -9,6 +9,7 @@ nix develop
 bun install
 just check   # Go lint and tests, then typecheck, lint, token check, unit tests
 just e2e     # build, then the Playwright tests
+just e2e-sync # the sync build, the Go API, two browsers: scripts/e2e-sync.sh
 just test           # Go tests with the race detector
 just lint           # golangci-lint
 just build          # the prune binary
