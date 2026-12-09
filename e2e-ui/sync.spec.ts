@@ -181,12 +181,12 @@ test.describe("the dialog follows the status", () => {
     context,
   }) => {
     const [a, b] = await twoTabs(context);
-    const code = await showKit(a);
+    await showKit(a);
     await turnOn(b);
-    await a.getByLabel(/Third group/).fill(third(code));
-    await a.getByRole("button", { name: "Continue" }).click();
-    await expect(a.getByTestId("sync-message")).toHaveText(ELSEWHERE);
+    // Nobody pressed Continue here: the dialog moves on by itself.
+    await expect(a.getByTestId("sync-message")).toHaveText(ELSEWHERE, { timeout: 5000 });
     await expect(a.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    await expect(a.getByTestId("kit-code")).toHaveCount(0);
     await expect(heading(a)).not.toHaveText("");
   });
 
@@ -209,6 +209,307 @@ test.describe("the dialog follows the status", () => {
         return texts.filter((t) => t === ELSEWHERE).length;
       })
       .toBe(1);
+  });
+});
+
+const BUSY = "Sync is still finishing something on this device. Wait a moment, then try again.";
+
+test.describe("tabs of one device that wait on each other", () => {
+  const baseCreates = (api: MockApi) => api.puts.filter((p) => p.baseVer === 0).length;
+
+  test("a tab open before another tab turned sync on becomes Synced by itself", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    api.delayPutMs = 1500;
+    await turnOn(a);
+    api.delayPutMs = 0;
+    await expect(b.getByTestId("sync-status")).toContainText("Synced", { timeout: 5000 });
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("F3: the winner's create ends while the loser's kit waits on screen", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 1500;
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    // While the create is in flight the kit stays.
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(b.getByTestId("sync-message")).toHaveText(ELSEWHERE, { timeout: 6000 });
+    await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("F3: Continue pressed while the other create is in flight says busy, then the move", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 3000;
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    await b.getByLabel(/Third group/).fill(third(cb));
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(b.getByTestId("sync-message")).toHaveText(BUSY);
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(b.getByTestId("sync-message")).toHaveText(ELSEWHERE, { timeout: 8000 });
+    await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("F3: the winner's create fails; the loser's kit stays and creates one board", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 1500;
+    api.failNextPut = { status: 507, code: "full" };
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    await expect(a.getByTestId("sync-message")).not.toHaveText("", { timeout: 6000 });
+    api.delayPutMs = 0;
+    // A's create failed and sync stays off: B keeps its kit, well past the watch interval.
+    await b.waitForTimeout(2500);
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(b.getByTestId("sync-message")).toHaveCount(0);
+    await b.getByLabel(/Third group/).fill(third(cb));
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(b.getByTestId("sync-message")).toHaveText("Sync is on.");
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("a replace-kit view is not moved by another tab's turn-on completing elsewhere", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    await turnOn(a);
+    await openDialog(b);
+    await b.getByRole("button", { name: "Replace Recovery Kit" }).click();
+    await expect(b.getByTestId("kit-code")).toBeVisible();
+    await b.waitForTimeout(2500);
+    await expect(b.getByTestId("kit-code")).toBeVisible();
+    await expect(b.getByTestId("sync-message")).toHaveCount(0);
+    expect(api.boards.size).toBe(1);
+  });
+});
+
+test.describe("the tab that started the turn-on, and the kit watch itself", () => {
+  const baseCreates = (api: MockApi) => api.puts.filter((p) => p.baseVer === 0).length;
+  const msg = (p: Page) => p.getByTestId("sync-message");
+
+  async function pair(context: BrowserContext, script?: () => void): Promise<[Page, Page]> {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    if (script) await b.addInitScript(script);
+    await open(a);
+    await open(b);
+    return [a, b];
+  }
+
+  /** Counts the intervals of 1 s (the kit watch) and the workers that are alive in the page. */
+  const probes = () => {
+    const w = window as unknown as Record<string, unknown>;
+    const live = new Set<number>();
+    const si = window.setInterval.bind(window);
+    const ci = window.clearInterval.bind(window);
+    window.setInterval = ((fn: TimerHandler, ms?: number, ...a: unknown[]) => {
+      const id = si(fn, ms, ...(a as []));
+      if (ms === 1000) live.add(id);
+      return id;
+    }) as typeof setInterval;
+    window.clearInterval = ((id?: number) => {
+      if (id !== undefined) live.delete(id);
+      ci(id);
+    }) as typeof clearInterval;
+    w.__watches = () => live.size;
+    const workers = new Set<Worker>();
+    const W = window.Worker;
+    // A solver that never answers: the job lives until the dialog cancels it.
+    window.Worker = class extends W {
+      constructor(url: string | URL, o?: WorkerOptions) {
+        super(url, o);
+        workers.add(this);
+      }
+      postMessage(m: unknown, ...r: unknown[]) {
+        if ((m as { type?: string } | null)?.type === "solve") return;
+        (super.postMessage as (...a: unknown[]) => void)(m, ...r);
+      }
+      terminate() {
+        workers.delete(this);
+        super.terminate();
+      }
+    } as typeof Worker;
+    w.__workers = () => workers.size;
+    // Reads of IndexedDB can be made to throw, and key derivation to take its time.
+    const tx = IDBDatabase.prototype.transaction;
+    w.__idb = (broken: boolean) => {
+      IDBDatabase.prototype.transaction = broken
+        ? function () {
+            throw new Error("blocked");
+          }
+        : tx;
+    };
+    let slow = false;
+    let derives = 0;
+    const derive = SubtleCrypto.prototype.deriveBits;
+    SubtleCrypto.prototype.deriveBits = async function (...a: Parameters<typeof derive>) {
+      derives++;
+      if (slow) await new Promise((r) => setTimeout(r, 400));
+      return derive.apply(this, a);
+    };
+    w.__slow = (on: boolean) => void (slow = on);
+    w.__derives = () => derives;
+  };
+  const num = (p: Page, name: string) =>
+    p.evaluate((n) => (window as unknown as Record<string, () => number>)[n]!(), name);
+
+  test("503 on the winner's create: its own kit stays valid, the other tab is told", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await pair(context);
+    const [ca] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 800;
+    api.failNextPut = { status: 503, code: "unavailable" };
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    api.delayPutMs = 0;
+    await expect(msg(a)).toHaveText("Sync is on.", { timeout: 15000 });
+    await expect(a.getByTestId("kit-code")).toHaveCount(0);
+    await expect(a.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    await expect(msg(b)).toHaveText(ELSEWHERE, { timeout: 8000 });
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("a network error on the winner's create: the same", async ({ context, api }) => {
+    const [a, b] = await pair(context);
+    const [ca] = [await showKit(a), await showKit(b)];
+    let n = 0;
+    await a.route("http://127.0.0.1:18081/**/board", async (route) => {
+      if (route.request().method() === "PUT" && n++ === 0) {
+        await new Promise((r) => setTimeout(r, 800));
+        return route.abort("failed");
+      }
+      return route.fallback();
+    });
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect(msg(a)).toHaveText("Sync is on.", { timeout: 15000 });
+    await expect(a.getByTestId("kit-code")).toHaveCount(0);
+    await expect(msg(b)).toHaveText(ELSEWHERE, { timeout: 8000 });
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("Continue pressed after the other create ended, before the check ran, gets the same answer", async ({
+    context,
+    api,
+  }) => {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    await b.clock.install({ time: new Date() });
+    await open(a);
+    await open(b);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    await b.clock.pauseAt(new Date(Date.now() + 2000)); // the 1 s check can no longer fire
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect(msg(a)).toHaveText("Sync is on.");
+    await b.waitForTimeout(1500);
+    await expect(msg(b)).toHaveCount(0); // the check is frozen: nothing moved this tab yet
+    await b.getByLabel(/Third group/).fill(third(cb));
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(msg(b)).toHaveText(ELSEWHERE);
+    await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("the watch lives only while a kit and another tab's create are both there", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await pair(context, probes);
+    const [ca] = [await showKit(a), await showKit(b)];
+    await b.waitForTimeout(1500);
+    expect(await num(b, "__watches")).toBe(0); // a kit but no marker
+    api.delayPutMs = 2500;
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => num(b, "__watches")).toBe(1); // the other create is in flight
+    await b.keyboard.press("Escape");
+    await expect.poll(() => num(b, "__watches")).toBe(0); // the dialog closed
+    await openDialog(b);
+    await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible({
+      timeout: 6000,
+    });
+    expect(await num(b, "__watches")).toBe(0);
+  });
+
+  test("after the move the watch is gone, the kit is gone and its proof job is cancelled", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await pair(context, probes);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    await expect.poll(() => num(b, "__workers")).toBe(1);
+    api.delayPutMs = 800;
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => num(b, "__watches")).toBe(1);
+    await expect(msg(b)).toHaveText(ELSEWHERE, { timeout: 8000 });
+    expect(await num(b, "__watches")).toBe(0);
+    expect(await num(b, "__workers")).toBe(0);
+    expect(await b.content()).not.toContain(cb);
+  });
+
+  test("a failing IndexedDB read leaves the kit alone; the watch keeps going", async ({
+    context,
+  }) => {
+    const [a, b] = await pair(context, probes);
+    const errors: string[] = [];
+    b.on("pageerror", (e) => errors.push(String(e)));
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    await b.evaluate(() => (window as unknown as { __idb(b: boolean): void }).__idb(true));
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect(msg(a)).toHaveText("Sync is on.");
+    await b.waitForTimeout(2500);
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(msg(b)).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await b.evaluate(() => (window as unknown as { __idb(b: boolean): void }).__idb(false));
+    await expect(msg(b)).toHaveText(ELSEWHERE, { timeout: 6000 });
+  });
+
+  test("a dialog closed while the check is still deciding stays quiet", async ({ context }) => {
+    const [a, b] = await pair(context, probes);
+    const [ca] = [await showKit(a), await showKit(b)];
+    await b.evaluate(() => (window as unknown as { __slow(b: boolean): void }).__slow(true));
+    const before = await num(b, "__derives");
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => num(b, "__derives"), { timeout: 8000 }).toBeGreaterThan(before);
+    await b.keyboard.press("Escape"); // the comparison is waiting on the slow derivation
+    await b.waitForTimeout(4000); // longer than the whole derivation
+    await expect(msg(b)).toHaveCount(0);
   });
 });
 

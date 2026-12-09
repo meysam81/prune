@@ -96,10 +96,11 @@ export function fakeTimers() {
       return next;
     }) as unknown as typeof setTimeout,
     clear: ((id: number) => void queue.delete(id)) as unknown as typeof clearTimeout,
-    scheduled: () => [...queue.values()].map((t) => t.ms),
-    /** Runs and removes every timer that is due now; returns how many ran. */
-    fireAll() {
-      const due = [...queue.entries()];
+    scheduled: (maxMs = Infinity) =>
+      [...queue.values()].map((t) => t.ms).filter((ms) => ms <= maxMs),
+    /** Runs and removes every timer that is due now (of at most `maxMs` when given); returns how many ran. */
+    fireAll(maxMs = Infinity) {
+      const due = [...queue.entries()].filter(([, t]) => t.ms <= maxMs);
       for (const [id, t] of due) {
         queue.delete(id);
         t.fn();
