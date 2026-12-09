@@ -19,7 +19,7 @@ export type Pending =
       kind: "rotation";
       oldBoardId: string;
       newBoardId: string;
-      phase: "creating" | "deleting-old";
+      phase: "creating" | "deleting-old" | "dropping-new";
     };
 
 export interface SyncStore {

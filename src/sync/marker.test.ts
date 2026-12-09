@@ -52,10 +52,21 @@ describe("import hold", () => {
 
   test("set, read and clear round trip", () => {
     const kv = mapKV();
-    setHold(kv, 1_800_000_000_000);
-    expect(holdUntil(kv)).toBe(1_800_000_000_000);
+    const at = Date.now() + 5_000;
+    setHold(kv, at);
+    expect(holdUntil(kv)).toBe(at);
     clearHold(kv);
     expect(holdUntil(kv)).toBe(0);
+  });
+
+  test("a hold further out than any import sets is ignored (a clock that was wrong then)", () => {
+    const kv = mapKV();
+    setHold(kv, 1_000 + 12_000);
+    expect(holdUntil(kv, 1_000)).toBe(13_000);
+    setHold(kv, 1_000 + 12_001);
+    expect(holdUntil(kv, 1_000)).toBe(0);
+    setHold(kv, 1e15);
+    expect(holdUntil(kv, Date.now())).toBe(0);
   });
 
   test("a storage that throws never makes set, clear or read throw", () => {
