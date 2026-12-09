@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import { boardOf, makeTask } from "../src/board/lib/test-fixtures";
+import { LIMITS, toDoc } from "../src/board/lib/model";
 import { SYNC_MSG } from "../src/sync/messages";
 import { API, expect, test } from "./fixtures";
 import { holdUploadSlots } from "./raw";
@@ -400,26 +402,16 @@ test("a board in the largest bucket turns on, syncs and joins within the body an
   newDevice,
 }) => {
   await openApp(page);
-  await page.evaluate(() => {
-    const stamp = "2026-12-01T09:00:00.000Z";
-    const tasks = Array.from({ length: 40 }, (_, i) => ({
-      id: crypto.randomUUID(),
-      projectId: "inbox",
-      title: `big ${i}`,
-      body: String(i % 10).repeat(10_000),
-      priority: null,
-      status: "todo",
-      createdAt: stamp,
-      updatedAt: stamp,
-      startedAt: null,
-      completedAt: null,
-      deletedAt: null,
-    }));
-    const projects = [
-      { id: "inbox", name: "Inbox", createdAt: stamp, updatedAt: stamp, deletedAt: null },
-    ];
-    localStorage.setItem("prune:board", JSON.stringify({ schemaVersion: 1, projects, tasks }));
-  });
+  // A board of the current schema, made by the product's own helpers: 40 tasks with the longest
+  // allowed bodies, so that the sealed document needs the largest padded size.
+  const big = toDoc(
+    boardOf(
+      Array.from({ length: 40 }, (_, i) =>
+        makeTask({ title: `big ${i}`, body: String(i % 10).repeat(LIMITS.body) }),
+      ),
+    ),
+  );
+  await page.evaluate((text) => localStorage.setItem("prune:board", text), JSON.stringify(big));
   let bodyBytes = 0;
   page.on("request", (r) => {
     if (r.url() === BOARD && r.method() === "PUT") bodyBytes = r.postDataBuffer()?.length ?? 0;
