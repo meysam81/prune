@@ -570,3 +570,86 @@ test.describe("the .ics export", () => {
     await expect(btn(page, "Export due dates (.ics)")).toBeDisabled();
   });
 });
+
+test.describe("older data meets schema 3", () => {
+  test.use({ locale: "en-GB", timezoneId: "Europe/Tallinn" });
+  const V2_ID = "7a1c1b7e-4d0a-4f43-9a51-2a4f0e8d7c22";
+  const { due: _due, ...v2task } = task({ id: V2_ID, title: "from an old export" });
+
+  async function importText(page, text) {
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.getByRole("button", { name: "Import", exact: true }).click(),
+    ]);
+    await chooser.setFiles({
+      name: "export.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(text),
+    });
+  }
+
+  test("a v2 export imports with no due date and the board then takes one", async ({ page }) => {
+    await page.clock.install({ time: CLOCK });
+    await page.goto("/app/");
+    const file = {
+      app: "prune",
+      schemaVersion: 2,
+      exportedAt: STAMP,
+      projects: [],
+      tasks: [v2task],
+      purged: [],
+    };
+    await importText(page, JSON.stringify(file));
+    const card = page.getByRole("button", { name: "from an old export" });
+    await expect(card).toBeVisible();
+    const t = await stored(page, V2_ID);
+    expect(t.due).toBeNull();
+    expect(
+      await page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")).schemaVersion),
+    ).toBe(SCHEMA_VERSION);
+    await card.click();
+    const panel = page.getByRole("dialog", { name: "Task" });
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("");
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await page.keyboard.press("Escape");
+    expect((await stored(page, V2_ID)).due).toBe("2026-12-24");
+  });
+
+  test("a file from a newer version shows the newer message and changes nothing", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: CLOCK });
+    await seedBoard(page, doc());
+    const before = await page.evaluate(() => localStorage.getItem("prune:board"));
+    const file = {
+      app: "prune",
+      schemaVersion: SCHEMA_VERSION + 1,
+      projects: [],
+      tasks: [],
+      purged: [],
+    };
+    await importText(page, JSON.stringify(file));
+    await expect(page.getByText(MSG.newer)).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("prune:board"))).toBe(before);
+  });
+
+  test("a stored v2 board upgrades on first load, keeping a v2 copy", async ({ page }) => {
+    await page.clock.install({ time: CLOCK });
+    const v2 = {
+      ...doc(),
+      schemaVersion: 2,
+      tasks: [v2task, { ...v2task, id: ID, title: "second" }],
+    };
+    await page.goto("/app/");
+    await page.evaluate((s) => localStorage.setItem("prune:board", s), JSON.stringify(v2));
+    await page.reload();
+    await expect(page.getByRole("button", { name: "from an old export" })).toBeVisible();
+    const keys = await page.evaluate(() => Object.keys(localStorage));
+    expect(keys).toContain("prune:board:backup:v2");
+    expect(keys.filter((k) => k.includes(":damaged:"))).toEqual([]);
+    const now = await page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")));
+    expect(now.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(now.tasks.map((t) => t.due)).toEqual([null, null]);
+  });
+});
