@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { newKitSecret, formatKit } from "../crypto/kit";
 import type { AltchaJob } from "../altcha/client";
 import type { Bytes } from "../crypto/bytes";
@@ -60,6 +60,36 @@ watch(
     if (next !== view.value) setView(next);
   },
 );
+
+const KIT_WATCH_MS = 1_000;
+let kitWatch: ReturnType<typeof setInterval> | null = null;
+
+/** The other tab's turn-on is done: this tab's kit can never work, say so and show the board. */
+async function leaveKitIfTurnedOnElsewhere(): Promise<void> {
+  if (view.value !== "kit" || !(await sync.turnedOnElsewhere()) || view.value !== "kit") return;
+  dropKit();
+  show({ ok: false, text: M.out.turnedOnElsewhere });
+  setView("manage");
+}
+
+function stopKitWatch(): void {
+  if (kitWatch !== null) clearInterval(kitWatch);
+  kitWatch = null;
+}
+
+// A turn-on kit on screen while a marker exists means another tab is turning sync on. Its
+// create ends without a storage event, so look again every second until it ends or fails
+// (a failure clears the marker and the kit stays). A replace-kit view is not part of this.
+watch(
+  () => view.value === "kit" && sync.marker !== null,
+  (watching) => {
+    stopKitWatch();
+    if (!watching) return;
+    kitWatch = setInterval(() => void leaveKitIfTurnedOnElsewhere(), KIT_WATCH_MS);
+    void leaveKitIfTurnedOnElsewhere();
+  },
+);
+onBeforeUnmount(stopKitWatch);
 
 function setView(next: DialogView): void {
   view.value = next;

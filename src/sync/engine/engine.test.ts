@@ -12,7 +12,7 @@ import { openRemote } from "./open";
 import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
 import { createEngine } from "./engine";
-import { attach, bareRig, okJob, rig, type Rig } from "./rig";
+import { attach, attachBare, bareRig, okJob, rig, type Rig } from "./rig";
 import { writeMarker } from "../marker";
 import { fakeTimers, newDevice, seedDevice, testSecret } from "./test-support";
 
@@ -1123,5 +1123,117 @@ describe("storage events and timers", () => {
     expect(kind(r)).toBe("stopped");
     expect(r.seen).toEqual([]);
     expect(readMarker(r.dev.kv)).not.toBeNull();
+  });
+});
+
+describe("a tab that waits on another tab's flow", () => {
+  /** Tab A turns sync on and its create PUT stays open until `release()`. */
+  async function aTurnsOn() {
+    const server = createFakeServer();
+    let release!: () => void;
+    const gate = new Promise<void>((res) => (release = res));
+    const a = bareRig({ server, before: (m) => (m === "PUT" ? gate : undefined) });
+    const b = attachBare(newDevice(a.dev), server);
+    const turn = a.engine.turnOn(await testSecret(1), okJob());
+    await vi.waitFor(() => expect(readMarker(a.dev.kv)).not.toBeNull());
+    return { server, a, b, turn, release };
+  }
+  const bKind = (b: { engine: { status(): { kind: string } } }) => b.engine.status().kind;
+  /** Only a retry within 5 s counts as prompt: the 60 s poll is not fired. */
+  const fireUntil = (b: { timers: { fireAll(m?: number): number } }, check: () => void) =>
+    vi.waitFor(() => {
+      b.timers.fireAll(5_000);
+      check();
+    });
+  const creates = (s: ReturnType<typeof createFakeServer>) =>
+    s.log.filter((l) => l.method === "PUT" && l.baseVer === 0).length;
+
+  test("a tab open before another tab turned sync on becomes Synced, with one board", async () => {
+    const { server, a, b, turn, release } = await aTurnsOn();
+    await b.engine.start();
+    expect(bKind(b)).toBe("syncing");
+    release();
+    expect(await turn).toEqual({ kind: "on" });
+    await fireUntil(b, () => expect(bKind(b)).toBe("synced"));
+    expect(creates(server)).toBe(1);
+    expect(a.puts()).toBe(1);
+  });
+
+  test("a tab that loses the lock at start-up catches up when the holder ends", async () => {
+    const r = await rig();
+    await r.dev.store.savePending({ kind: "create", boardId: r.keys.boardId });
+    let release!: () => void;
+    const held = r.dev.lock.run(() => new Promise<void>((res) => (release = res)));
+    await r.engine.start();
+    expect(r.seen).toEqual([]);
+    expect(kind(r)).toBe("syncing");
+    release();
+    await held;
+    await fireUntil(r, () => expect(kind(r)).toBe("synced"));
+    expect(await r.dev.store.loadPending()).toBeNull();
+  });
+
+  test("while the lock is held it tries at most once a second and never spins", async () => {
+    const { b, turn, release } = await aTurnsOn();
+    const tryRun = vi.spyOn(b.dev.lock, "tryRun");
+    await b.engine.start();
+    for (let i = 0; i < 5; i++) {
+      // Exactly one timer is waiting, it is at least a second away, and an attempt is one call.
+      const waiting = b.timers.scheduled(5_000);
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]).toBeGreaterThanOrEqual(1_000);
+            const before = tryRun.mock.calls.length;
+      b.timers.fireAll(5_000);
+      await vi.waitFor(() => expect(tryRun.mock.calls.length).toBe(before + 1));
+      await vi.waitFor(() => expect(b.timers.scheduled(5_000)).toHaveLength(1));
+    }
+    release();
+    await turn;
+  });
+
+  test("stopping the engine ends the retries", async () => {
+    const { b, turn, release } = await aTurnsOn();
+    await b.engine.start();
+    expect(b.timers.scheduled(5_000)).toHaveLength(1);
+    b.engine.stop();
+    expect(b.timers.scheduled(5_000)).toEqual([]);
+    release();
+    await turn;
+    expect(b.timers.fireAll(5_000)).toBe(0);
+    expect(bKind(b)).toBe("off");
+  });
+
+  test("a cycle that ends after stop() schedules nothing", async () => {
+    const { b, turn, release } = await aTurnsOn();
+    await b.engine.start();
+    const again = b.engine.syncNow();
+    b.engine.stop();
+    await again;
+    expect(b.timers.scheduled(5_000)).toEqual([]);
+    release();
+    await turn;
+  });
+
+  test("turning sync off in the other tab ends the retries", async () => {
+    const { b, turn, release } = await aTurnsOn();
+    await b.engine.start();
+    expect(b.timers.scheduled(5_000)).toHaveLength(1);
+    clearMarker(b.dev.kv);
+    b.engine.onStorage(KEYS.sync);
+    expect(b.timers.scheduled(5_000)).toEqual([]);
+    expect(bKind(b)).toBe("off");
+    release();
+    await turn;
+  });
+
+  test("the retry that finds sync off ends instead of arming another", async () => {
+    const { b, turn, release } = await aTurnsOn();
+    await b.engine.start();
+    clearMarker(b.dev.kv); // no storage event reached this tab
+    release();
+    await turn;
+    b.timers.fireAll(5_000);
+    await vi.waitFor(() => expect(bKind(b)).toBe("off"));
+    expect(b.timers.scheduled(5_000)).toEqual([]);
   });
 });

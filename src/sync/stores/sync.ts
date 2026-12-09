@@ -219,6 +219,23 @@ export const useSyncStore = defineStore("sync", () => {
     }
   }
 
+  /**
+   * Another tab's turn-on has finished: the marker names a board and no create is left. The
+   * kit a tab shows for its own turn-on can never work then. False while this tab runs a flow
+   * (its own marker and record are its own) and while the other create is still in flight.
+   */
+  async function turnedOnElsewhere(): Promise<boolean> {
+    if (busy.value || !store) return false;
+    refreshMarker();
+    if (marker.value === null) return false;
+    try {
+      const pending = await store.loadPending();
+      return pending === null && !busy.value;
+    } catch {
+      return false;
+    }
+  }
+
   function turnOn(secret: Bytes, job: AltchaJob): Promise<Outcome> {
     return guarded(async () => {
       if (supported.value === false) return unsupported();
@@ -361,6 +378,7 @@ export const useSyncStore = defineStore("sync", () => {
     probe,
     newJob: () => newJob(),
     onNotice,
+    turnedOnElsewhere,
     turnOn,
     replaceKit,
     join,

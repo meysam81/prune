@@ -181,12 +181,12 @@ test.describe("the dialog follows the status", () => {
     context,
   }) => {
     const [a, b] = await twoTabs(context);
-    const code = await showKit(a);
+    await showKit(a);
     await turnOn(b);
-    await a.getByLabel(/Third group/).fill(third(code));
-    await a.getByRole("button", { name: "Continue" }).click();
-    await expect(a.getByTestId("sync-message")).toHaveText(ELSEWHERE);
+    // Nobody pressed Continue here: the dialog moves on by itself.
+    await expect(a.getByTestId("sync-message")).toHaveText(ELSEWHERE, { timeout: 5000 });
     await expect(a.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    await expect(a.getByTestId("kit-code")).toHaveCount(0);
     await expect(heading(a)).not.toHaveText("");
   });
 
@@ -209,6 +209,102 @@ test.describe("the dialog follows the status", () => {
         return texts.filter((t) => t === ELSEWHERE).length;
       })
       .toBe(1);
+  });
+});
+
+const BUSY = "Sync is still finishing something on this device. Wait a moment, then try again.";
+
+test.describe("tabs of one device that wait on each other", () => {
+  const baseCreates = (api: MockApi) => api.puts.filter((p) => p.baseVer === 0).length;
+
+  test("a tab open before another tab turned sync on becomes Synced by itself", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    api.delayPutMs = 1500;
+    await turnOn(a);
+    api.delayPutMs = 0;
+    await expect(b.getByTestId("sync-status")).toContainText("Synced", { timeout: 5000 });
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("F3: the winner's create ends while the loser's kit waits on screen", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 1500;
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    // While the create is in flight the kit stays.
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(b.getByTestId("sync-message")).toHaveText(ELSEWHERE, { timeout: 6000 });
+    await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("F3: Continue pressed while the other create is in flight says busy, then the move", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 3000;
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    await b.getByLabel(/Third group/).fill(third(cb));
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(b.getByTestId("sync-message")).toHaveText(BUSY);
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(b.getByTestId("sync-message")).toHaveText(ELSEWHERE, { timeout: 8000 });
+    await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("F3: the winner's create fails; the loser's kit stays and creates one board", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    const [ca, cb] = [await showKit(a), await showKit(b)];
+    api.delayPutMs = 1500;
+    api.failNextPut = { status: 507, code: "full" };
+    await a.getByLabel(/Third group/).fill(third(ca));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect.poll(() => api.putsArrived).toBe(1);
+    await expect(a.getByTestId("sync-message")).not.toHaveText("", { timeout: 6000 });
+    api.delayPutMs = 0;
+    // A's create failed and sync stays off: B keeps its kit, well past the watch interval.
+    await b.waitForTimeout(2500);
+    await expect(b.getByTestId("kit-code")).toHaveText(cb);
+    await expect(b.getByTestId("sync-message")).toHaveCount(0);
+    await b.getByLabel(/Third group/).fill(third(cb));
+    await b.getByRole("button", { name: "Continue" }).click();
+    await expect(b.getByTestId("sync-message")).toHaveText("Sync is on.");
+    expect(api.boards.size).toBe(1);
+    expect(baseCreates(api)).toBe(1);
+  });
+
+  test("a replace-kit view is not moved by another tab's turn-on completing elsewhere", async ({
+    context,
+    api,
+  }) => {
+    const [a, b] = await twoTabs(context);
+    await turnOn(a);
+    await openDialog(b);
+    await b.getByRole("button", { name: "Replace Recovery Kit" }).click();
+    await expect(b.getByTestId("kit-code")).toBeVisible();
+    await b.waitForTimeout(2500);
+    await expect(b.getByTestId("kit-code")).toBeVisible();
+    await expect(b.getByTestId("sync-message")).toHaveCount(0);
+    expect(api.boards.size).toBe(1);
   });
 });
 

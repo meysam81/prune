@@ -572,3 +572,29 @@ describe("notices", () => {
     expect(t.toasts).toEqual(["This device's clock is off; prune is correcting for it."]);
   });
 });
+
+describe("turnedOnElsewhere", () => {
+  test("true only when a marker names a board and no create is left", async () => {
+    const { sync, kv, store } = setup();
+    expect(await sync.turnedOnElsewhere()).toBe(false); // no marker
+    on(kv);
+    await store.savePending({ kind: "create", boardId: BOARD });
+    expect(await sync.turnedOnElsewhere()).toBe(false); // the other create is in flight
+    await store.savePending(null);
+    expect(await sync.turnedOnElsewhere()).toBe(true);
+  });
+
+  test("false while this tab runs a flow of its own", async () => {
+    const { sync, dbl, kv } = setup();
+    let release!: () => void;
+    dbl.fns.turnOn!.mockImplementation(
+      () => new Promise((res) => (release = () => res({ kind: "on" }))),
+    );
+    const flow = sync.turnOn(secret, job());
+    await vi.waitFor(() => expect(sync.busy).toBe(true));
+    on(kv);
+    expect(await sync.turnedOnElsewhere()).toBe(false);
+    release();
+    await flow;
+  });
+});
