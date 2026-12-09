@@ -35,7 +35,7 @@ import {
   type Change,
   type ReadonlyReason,
 } from "../lib/storage";
-import { doneThisWeek, localDate } from "../lib/time";
+import { doneThisWeek, localDate, nextLocalMidnight } from "../lib/time";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { columnTasks, completedInView, liveProjects as listLiveProjects } from "../lib/view";
 
@@ -52,6 +52,11 @@ export interface StoreDeps {
   now?: () => number;
   uuid?: () => string;
   persist?: () => Promise<boolean>;
+  /**
+   * The device clock, for "today". Never falls back to `now`: with sync on, `now` may carry the
+   * server offset, and a due date is the date on this device's wall clock.
+   */
+  deviceNow?: () => number;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -115,6 +120,7 @@ export const useBoardStore = defineStore("board", () => {
   let now: () => number = Date.now;
   let uuid: () => string = () => crypto.randomUUID();
   let persist: () => Promise<boolean> = defaultPersist;
+  let deviceNow: () => number = () => Date.now();
   /** The text this tab last loaded or wrote: `commit` reuses `board` while storage still holds it. */
   let raw: string | null = null;
   let persistAsked = false;
@@ -129,6 +135,8 @@ export const useBoardStore = defineStore("board", () => {
   const damaged = ref<string[]>([]);
   const downloadedDamaged = ref(new Set<string>());
   const toasts = ref<Toast[]>([]);
+  /** The one "today" every card reads: the device's local date, `YYYY-MM-DD`. */
+  const today = ref(localDate(Date.now()));
 
   const canEdit = computed(() => readonly.value === null);
   const liveProjects = computed(() => listLiveProjects(board.value));
@@ -210,8 +218,42 @@ export const useBoardStore = defineStore("board", () => {
     now = deps.now ?? Date.now;
     uuid = deps.uuid ?? (() => crypto.randomUUID());
     persist = deps.persist ?? defaultPersist;
+    deviceNow = deps.deviceNow ?? (() => Date.now());
+    today.value = localDate(deviceNow());
     prefs.value = loadPrefs(kv);
     load();
+  }
+
+  /** True when the local date moved. */
+  function refreshToday(): boolean {
+    const next = localDate(deviceNow());
+    if (next === today.value) return false;
+    today.value = next;
+    return true;
+  }
+
+  function onVisible(): void {
+    refreshToday();
+  }
+
+  const HEARTBEAT_MS = 60_000;
+
+  /**
+   * Re-arms every minute at most, so a timer that slept through midnight (a suspended laptop)
+   * is a minute late, not a day. Each tick recomputes from the clock; none trusts the last.
+   */
+  function startDayClock(): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      const t = deviceNow();
+      timer = setTimeout(tick, Math.min(HEARTBEAT_MS, Math.max(1000, nextLocalMidnight(t) - t)));
+    };
+    const tick = () => {
+      refreshToday();
+      arm();
+    };
+    arm();
+    return () => clearTimeout(timer);
   }
 
   function toast(
@@ -459,6 +501,10 @@ export const useBoardStore = defineStore("board", () => {
     exportReminder,
     pendingPurge,
     init,
+    today,
+    refreshToday,
+    onVisible,
+    startDayClock,
     addTask,
     moveTask,
     editTask,

@@ -23,6 +23,7 @@ import {
   newerDocText,
 } from "../lib/test-fixtures";
 import { writeMarker } from "../../sync/marker";
+import { withTz } from "../lib/test-tz";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
 
@@ -880,5 +881,84 @@ describe("sync hooks", () => {
     expect(snap).toEqual(toDoc(s.board));
     snap.tasks[0]!.title = "changed";
     expect(s.board.tasks.get(X)!.title).toBe("x");
+  });
+});
+
+describe("today", () => {
+  const MIN = 60_000;
+  function dayTab(
+    deviceNow: () => number = () => Date.now(),
+    now: () => number = () => Date.now(),
+  ) {
+    setActivePinia(createPinia());
+    const store = useBoardStore();
+    store.init({ kv: memoryKV(), now, uuid, deviceNow });
+    return store;
+  }
+
+  test("today is the local date of the device clock, not of the sync-corrected clock", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00+02:00"));
+    const s = dayTab(
+      () => Date.now(),
+      () => Date.now() + 36 * HOUR,
+    );
+    expect(s.today).toBe("2026-12-14");
+  });
+
+  test("the midnight timer moves today without a reload (Tallinn)", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T23:59:30+02:00"));
+    const s = dayTab();
+    const stop = s.startDayClock();
+    vi.advanceTimersByTime(29_999);
+    expect(s.today).toBe("2026-12-14");
+    vi.advanceTimersByTime(1001);
+    expect(s.today).toBe("2026-12-15");
+    vi.advanceTimersByTime(24 * HOUR);
+    expect(s.today).toBe("2026-12-16");
+    stop();
+  });
+
+  test("the timer never waits more than a minute", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T19:00:00+02:00"));
+    const s = dayTab();
+    const stop = s.startDayClock();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.setSystemTime(Date.parse("2026-12-15T00:00:10+02:00"));
+    vi.advanceTimersByTime(MIN);
+    expect(s.today).toBe("2026-12-15");
+    stop();
+  });
+
+  test("a 23-hour day (Los Angeles) still lands on the right date", () => {
+    withTz("America/Los_Angeles", () => {
+      vi.setSystemTime(Date.parse("2026-03-08T00:30:00-08:00"));
+      const s = dayTab();
+      expect(s.today).toBe("2026-03-08");
+      const stop = s.startDayClock();
+      for (let i = 0; i < 22.5 * 60; i++) vi.advanceTimersByTime(MIN);
+      expect(s.today).toBe("2026-03-09");
+      stop();
+    });
+  });
+
+  test("a timer that slept: onVisible corrects today, the late timer then changes nothing", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00+02:00"));
+    const s = dayTab();
+    const stop = s.startDayClock();
+    vi.setSystemTime(Date.parse("2026-12-15T09:00:00+02:00"));
+    expect(s.today).toBe("2026-12-14");
+    s.onVisible();
+    expect(s.today).toBe("2026-12-15");
+    expect(s.refreshToday()).toBe(false);
+    vi.advanceTimersByTime(MIN);
+    expect(s.today).toBe("2026-12-15");
+    stop();
+  });
+
+  test("stop leaves no timer", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00+02:00"));
+    const s = dayTab();
+    s.startDayClock()();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

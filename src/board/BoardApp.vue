@@ -20,6 +20,7 @@ const SyncButton = __PRUNE_SYNC__ ? SyncButtonImpl : null;
 const start = __PRUNE_SYNC__ ? bootSync : null;
 const syncReady = ref(false);
 let stopSync: (() => void) | null = null;
+let stopDayClock: (() => void) | null = null;
 const quickAdd = ref<InstanceType<typeof QuickAdd> | null>(null);
 const openTaskId = ref<string | null>(null);
 
@@ -30,6 +31,11 @@ function onKeydown(e: KeyboardEvent): void {
   if (e.target instanceof Element && e.target.closest(TEXT_FIELD)) return;
   e.preventDefault();
   quickAdd.value?.focus();
+}
+
+// `visibilitychange` alone is not sent on every resume (some Linux desktops), so three events.
+function onWake(): void {
+  if (document.visibilityState === "visible") store.onVisible();
 }
 
 function onChecked(e: Event): void {
@@ -43,11 +49,19 @@ onMounted(() => {
     syncReady.value = true;
   } else store.init();
   window.addEventListener("storage", store.onStorage);
+  stopDayClock = store.startDayClock();
+  document.addEventListener("visibilitychange", onWake);
+  window.addEventListener("pageshow", onWake);
+  window.addEventListener("focus", onWake);
   window.addEventListener("keydown", onKeydown);
 });
 
 onBeforeUnmount(() => {
   stopSync?.();
+  stopDayClock?.();
+  document.removeEventListener("visibilitychange", onWake);
+  window.removeEventListener("pageshow", onWake);
+  window.removeEventListener("focus", onWake);
   window.removeEventListener("storage", store.onStorage);
   window.removeEventListener("keydown", onKeydown);
 });
