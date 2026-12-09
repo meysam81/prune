@@ -3,6 +3,7 @@ package board
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 
@@ -104,30 +105,32 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) {
 	h.create(w, r, a)
 }
 
-// readPut runs the content type check, takes a transfer slot, reads the body
-// and parses it. release is never nil when ok.
-func (h *Handler) readPut(w http.ResponseWriter, r *http.Request, a Auth) (req PutRequest, rec Record, release func(), ok bool) {
-	if !jsonContentType(r) {
-		unsupportedMedia(w)
-		return req, rec, nil, false
-	}
-	release, got := h.gate.Acquire(h.clientIP(r))
-	if !got {
-		busy(w)
-		return req, rec, nil, false
-	}
+// readPut reads the body (the caller holds a transfer slot) and parses it.
+func (h *Handler) readPut(w http.ResponseWriter, r *http.Request, a Auth) (req PutRequest, rec Record, ok bool) {
 	body, ok := h.readBody(w, r, a, MaxPutBody)
 	if !ok {
-		release()
-		return req, rec, nil, false
+		return req, rec, false
 	}
-	req, rec, err := parsePut(body)
+	req, rec, err := h.parseBody(body)
 	if err != nil {
-		release()
 		refuseParse(w, err)
-		return req, rec, nil, false
+		return req, rec, false
 	}
-	return req, rec, release, true
+	return req, rec, true
+}
+
+// parseBody runs the parser and turns a panic in it into a refusal: the body
+// is attacker bytes and a decoder bug must never take a request, let alone a
+// transfer slot, down with it. The log carries the panic value (a runtime
+// error text), never the body.
+func (h *Handler) parseBody(body []byte) (req PutRequest, rec Record, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			h.log.Error().Str("panic", fmt.Sprint(v)).Msg("request body parser panicked")
+			req, rec, err = PutRequest{}, Record{}, errBadRequest
+		}
+	}()
+	return h.parse(body)
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request, a Auth) {
@@ -135,11 +138,20 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request, a Auth) {
 		rateLimited(w, retry)
 		return
 	}
-	req, rec, release, ok := h.readPut(w, r, a)
-	if !ok {
+	if !jsonContentType(r) {
+		unsupportedMedia(w)
+		return
+	}
+	release, got := h.gate.Acquire(h.clientIP(r))
+	if !got {
+		busy(w)
 		return
 	}
 	defer release()
+	req, rec, ok := h.readPut(w, r, a)
+	if !ok {
+		return
+	}
 	if rec.Ver > req.BaseVer {
 		won, err := h.d.Store.Update(r.Context(), a.ID, req.BaseVer, rec, dayOf(h.d.Now()))
 		if err != nil {
@@ -192,11 +204,20 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, a Auth) {
 		unauthorized(w)
 		return
 	}
-	req, rec, release, ok := h.readPut(w, r, a)
-	if !ok {
+	if !jsonContentType(r) {
+		unsupportedMedia(w)
+		return
+	}
+	release, got := h.gate.Acquire(h.clientIP(r))
+	if !got {
+		busy(w)
 		return
 	}
 	defer release()
+	req, rec, ok := h.readPut(w, r, a)
+	if !ok {
+		return
+	}
 	if req.BaseVer != 0 {
 		invalid(w)
 		return

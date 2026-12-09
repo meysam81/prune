@@ -40,9 +40,11 @@ const (
 	MsgConflict             = "The board changed in the meantime. Try again."
 	MsgTooLarge             = "That request is too large."
 	MsgUnsupportedMediaType = "That content type is not supported."
-	MsgRateLimited          = "Too many requests. Wait a moment and try again."
+	MsgRateLimited          = "Too many requests. Try again later."
 	MsgUnavailable          = "Something went wrong on our side. Try again in a minute."
-	MsgFull                 = "This server is not taking new boards right now."
+	// MsgBusy answers a 503 whose Retry-After is a few seconds.
+	MsgBusy = "The server is busy. Try again in a moment."
+	MsgFull = "This server is not taking new boards right now."
 )
 
 // Body is the JSON shape of every error response.

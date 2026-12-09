@@ -832,3 +832,52 @@ func TestRunSweeperStopsOnCancel(t *testing.T) {
 		t.Fatal("sweeper did not stop")
 	}
 }
+
+// A message that names a delay must agree with the Retry-After beside it.
+func TestRetryMessagesMatchRetryAfter(t *testing.T) {
+	msg := func(rec *httptest.ResponseRecorder) string { return errBody(t, rec).Message }
+
+	// Gate: Retry-After 1.
+	d := newDirect(t)
+	d.seed(1, 1)
+	var holds []func()
+	for range board.TransfersPerIP {
+		rel, ok := board.AcquireForTest(d.h, ip("192.0.2.7"))
+		if !ok {
+			t.Fatal("could not hold a slot")
+		}
+		holds = append(holds, rel)
+	}
+	rec := d.do("GET", "/board", d.sign("GET", nil, false), nil, nil)
+	wantErr(t, rec, 503, httperr.CodeUnavailable)
+	if rec.Header().Get("Retry-After") != "1" || msg(rec) != httperr.MsgBusy || !strings.Contains(msg(rec), "moment") {
+		t.Fatalf("busy: %q %q", rec.Header().Get("Retry-After"), msg(rec))
+	}
+	for _, r := range holds {
+		r()
+	}
+
+	// Store fault: Retry-After 5.
+	d.st.fail["Header"] = errors.New("x")
+	rec = d.do("GET", "/board", d.sign("GET", nil, false), nil, nil)
+	if rec.Header().Get("Retry-After") != "5" || strings.Contains(msg(rec), "minute") {
+		t.Fatalf("fault: %q %q", rec.Header().Get("Retry-After"), msg(rec))
+	}
+
+	// Proof store down: Retry-After 60.
+	d2 := newDirect(t, withAltcha(failingAltcha{errors.New("x")}))
+	rec = d2.put(putBody(t, 0, 1, 64, 1, "p"), true)
+	if rec.Header().Get("Retry-After") != "60" || !strings.Contains(msg(rec), "minute") {
+		t.Fatalf("proof store: %q %q", rec.Header().Get("Retry-After"), msg(rec))
+	}
+
+	// Hourly limits never promise "a moment".
+	d3 := newDirect(t)
+	d3.seed(1, 1)
+	board.ChargeCommitted(d3.h, kit().ID, board.CommittedPerHour)
+	rec = d3.put(putBody(t, 1, 2, 64, 1, ""), false)
+	wantErr(t, rec, 429, httperr.CodeRateLimited)
+	if rec.Header().Get("Retry-After") != "3600" || strings.Contains(msg(rec), "moment") {
+		t.Fatalf("429: %q %q", rec.Header().Get("Retry-After"), msg(rec))
+	}
+}

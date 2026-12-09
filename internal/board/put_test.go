@@ -833,36 +833,41 @@ func TestPutBodyRefusals(t *testing.T) {
 		return env(`"v":` + v + `,"ver":2,"n":"` + nn + `","ct":"` + c + `"`)
 	}
 	rows := map[string]string{
-		"empty object":     `{}`,
-		"null envelope":    `{"baseVer":1,"envelope":null}`,
-		"null body":        `null`,
-		"empty body":       ``,
-		"array":            `[]`,
-		"ver 0":            env(`"v":1,"ver":0,"n":"` + n + `","ct":"` + ct + `"`),
-		"ver -1":           env(`"v":1,"ver":-1,"n":"` + n + `","ct":"` + ct + `"`),
-		"ver 2^53":         env(`"v":1,"ver":9007199254740992,"n":"` + n + `","ct":"` + ct + `"`),
-		"ver float":        env(`"v":1,"ver":1.5,"n":"` + n + `","ct":"` + ct + `"`),
-		"ver string":       env(`"v":1,"ver":"2","n":"` + n + `","ct":"` + ct + `"`),
-		"ver missing":      env(`"v":1,"n":"` + n + `","ct":"` + ct + `"`),
-		"baseVer -1":       `{"baseVer":-1,"envelope":{"v":1,"ver":2,"n":"` + n + `","ct":"` + ct + `"}}`,
-		"baseVer 2^53":     `{"baseVer":9007199254740992,"envelope":{"v":1,"ver":2,"n":"` + n + `","ct":"` + ct + `"}}`,
-		"baseVer float":    `{"baseVer":0.5,"envelope":{"v":1,"ver":2,"n":"` + n + `","ct":"` + ct + `"}}`,
-		"v 2":              std("2", n, ct),
-		"v 0":              std("0", n, ct),
-		"v missing":        env(`"ver":2,"n":"` + n + `","ct":"` + ct + `"`),
-		"n padded":         std("1", n[:14]+"==", ct),
-		"n 11 bytes":       std("1", b64(make([]byte, 11)), ct),
-		"n 13 bytes":       std("1", b64(make([]byte, 13)), ct),
-		"n empty":          std("1", "", ct),
-		"ct plus":          std("1", n, "+"+ct[1:]),
-		"ct slash":         std("1", n, "/"+ct[1:]),
-		"ct padded":        std("1", n, ct+"="),
-		"ct 15 bytes":      std("1", n, b64(make([]byte, 15))),
-		"ct empty":         std("1", n, ""),
-		"ct non canonical": std("1", n, ct[:len(ct)-1]+"B"),
-		"ct number":        env(`"v":1,"ver":2,"n":"` + n + `","ct":5`),
-		"brackets":         strings.Repeat("[", 700<<10),
-		"not json":         `hello`,
+		"empty object":       `{}`,
+		"null envelope":      `{"baseVer":1,"envelope":null}`,
+		"null body":          `null`,
+		"empty body":         ``,
+		"array":              `[]`,
+		"ver 0":              env(`"v":1,"ver":0,"n":"` + n + `","ct":"` + ct + `"`),
+		"ver -1":             env(`"v":1,"ver":-1,"n":"` + n + `","ct":"` + ct + `"`),
+		"ver 2^53":           env(`"v":1,"ver":9007199254740992,"n":"` + n + `","ct":"` + ct + `"`),
+		"ver float":          env(`"v":1,"ver":1.5,"n":"` + n + `","ct":"` + ct + `"`),
+		"ver string":         env(`"v":1,"ver":"2","n":"` + n + `","ct":"` + ct + `"`),
+		"ver missing":        env(`"v":1,"n":"` + n + `","ct":"` + ct + `"`),
+		"baseVer -1":         `{"baseVer":-1,"envelope":{"v":1,"ver":2,"n":"` + n + `","ct":"` + ct + `"}}`,
+		"baseVer 2^53":       `{"baseVer":9007199254740992,"envelope":{"v":1,"ver":2,"n":"` + n + `","ct":"` + ct + `"}}`,
+		"baseVer float":      `{"baseVer":0.5,"envelope":{"v":1,"ver":2,"n":"` + n + `","ct":"` + ct + `"}}`,
+		"v 2":                std("2", n, ct),
+		"v 0":                std("0", n, ct),
+		"v missing":          env(`"ver":2,"n":"` + n + `","ct":"` + ct + `"`),
+		"n padded":           std("1", n[:14]+"==", ct),
+		"n 11 bytes":         std("1", b64(make([]byte, 11)), ct),
+		"n 13 bytes":         std("1", b64(make([]byte, 13)), ct),
+		"n empty":            std("1", "", ct),
+		"ct plus":            std("1", n, "+"+ct[1:]),
+		"ct slash":           std("1", n, "/"+ct[1:]),
+		"ct padded":          std("1", n, ct+"="),
+		"ct 15 bytes":        std("1", n, b64(make([]byte, 15))),
+		"ct empty":           std("1", n, ""),
+		"ct non canonical":   std("1", n, ct[:len(ct)-1]+"B"),
+		"ct number":          env(`"v":1,"ver":2,"n":"` + n + `","ct":5`),
+		"brackets":           strings.Repeat("[", 700<<10),
+		"not json":           `hello`,
+		"truncated escape 1": `{"envelope":{"\\`,
+		"truncated escape 2": `{"\\`,
+		"truncated escape 3": `{"envelope":{"C\\`,
+		"truncated escape 4": `{"envelope":{"ct":"\\`,
+		"truncated escape 5": "{\"\\\x1e0\\",
 	}
 	svc := newAltcha(t)
 	for name, body := range rows {
@@ -1051,4 +1056,37 @@ func corruptSig(h string) string {
 		c = 'B'
 	}
 	return h[:i] + string(c) + h[i+1:]
+}
+
+func TestParserPanicIs400AndSlotIsReleased(t *testing.T) {
+	svc := newAltcha(t)
+	d := newDirect(t, withAltcha(svc))
+	d.seed(1, 1)
+	board.SetParser(d.h, func([]byte) (board.PutRequest, board.Record, error) { panic("parser bug: index out of range") })
+	secret := []byte(`{"baseVer":1,"envelope":{"secret-ciphertext":"c2VjcmV0"}}`)
+
+	// More panics than the 2 slots per IP: each must give its slot back.
+	for i := range 5 {
+		wantErr(t, d.putAs(kit(), secret, false, nil), 400, httperr.CodeInvalid)
+		_ = i
+	}
+	// The same address is still served, and the gate is empty for all.
+	if rec := d.do("GET", "/board", d.sign("GET", nil, false), nil, nil); rec.Code != 200 {
+		t.Fatalf("GET after the panics = %d: a slot leaked", rec.Code)
+	}
+	// The create path too: parsing comes before the proof, so a panicking
+	// parser never reaches Verify.
+	for range 5 {
+		wantErr(t, d.putAs(kitN(3), secret, true, nil), 400, httperr.CodeInvalid)
+	}
+	if rec := d.do("GET", "/board", d.sign("GET", nil, false), nil, nil); rec.Code != 200 {
+		t.Fatalf("GET after the create panics = %d", rec.Code)
+	}
+	out := d.log.String()
+	if !strings.Contains(out, "parser panicked") {
+		t.Fatalf("the panic was not logged:\n%s", out)
+	}
+	if w := contains(out, "secret-ciphertext", "c2VjcmV0"); w != "" {
+		t.Fatalf("log carries the body (%q)", w)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -352,3 +353,5 @@ func withMax(n int) directOpt { return func(d *board.Deps) { d.MaxBoards = n } }
 func withProxies(t *testing.T, cidrs ...string) directOpt {
 	return func(d *board.Deps) { d.Proxies = prefixes(t, cidrs...) }
 }
+
+var ip = netip.MustParseAddr

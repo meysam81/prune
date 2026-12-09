@@ -1,5 +1,7 @@
 package board
 
+import "net/netip"
+
 // Test seams for the external test package (boardtest imports board, so
 // tests that sign requests cannot live in package board itself).
 
@@ -23,3 +25,9 @@ var ParsePut = parsePut
 
 // ErrTooLarge exposes errTooLarge.
 var ErrTooLarge = errTooLarge
+
+// SetParser replaces the request-body parser (a seam to make it panic).
+func SetParser(h *Handler, f func([]byte) (PutRequest, Record, error)) { h.parse = f }
+
+// AcquireForTest takes a transfer slot for an address, as an upload would.
+func AcquireForTest(h *Handler, a netip.Addr) (func(), bool) { return h.gate.Acquire(a) }

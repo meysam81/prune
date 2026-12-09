@@ -63,6 +63,9 @@ type Handler struct {
 	creates    *limit.Window[netip.Addr]
 	committed  *limit.Window[ID]
 	gate       *limit.Gate[netip.Addr]
+
+	// parse decodes a PUT body; a field so a test can make it panic.
+	parse func([]byte) (PutRequest, Record, error)
 }
 
 // New builds a Handler.
@@ -86,6 +89,7 @@ func New(d Deps) *Handler {
 		creates:    limit.NewWindow[netip.Addr](CreatesPerIPPerHour, time.Hour, maxLimiterKeys, d.Now),
 		committed:  limit.NewWindow[ID](CommittedPerHour, time.Hour, d.MaxBoards+committedSlack, d.Now),
 		gate:       limit.NewGate[netip.Addr](TransfersInstance, TransfersPerIP),
+		parse:      parsePut,
 	}
 }
 
@@ -161,7 +165,11 @@ func noStore(w http.ResponseWriter) { w.Header().Set("Cache-Control", "no-store"
 // 503 with a Retry-After of retry seconds.
 func (h *Handler) unavailable(w http.ResponseWriter, op string, err error, retry int) {
 	h.log.Error().Str("op", op).Err(err).Msg("board request failed")
-	httperr.WriteRetry(w, http.StatusServiceUnavailable, httperr.CodeUnavailable, httperr.MsgUnavailable, retry)
+	msg := httperr.MsgBusy
+	if retry >= 60 {
+		msg = httperr.MsgUnavailable
+	}
+	httperr.WriteRetry(w, http.StatusServiceUnavailable, httperr.CodeUnavailable, msg, retry)
 }
 
 func invalid(w http.ResponseWriter) {
@@ -177,7 +185,7 @@ func rateLimited(w http.ResponseWriter, retry time.Duration) {
 }
 
 func busy(w http.ResponseWriter) {
-	httperr.WriteRetry(w, http.StatusServiceUnavailable, httperr.CodeUnavailable, httperr.MsgUnavailable, 1)
+	httperr.WriteRetry(w, http.StatusServiceUnavailable, httperr.CodeUnavailable, httperr.MsgBusy, 1)
 }
 
 // authenticate runs spec 6.1 steps 1 to 3 and the day touch. It answers every

@@ -6,7 +6,7 @@ require (
 	github.com/altcha-org/altcha-lib-go/v2 v2.4.1
 	github.com/caarlos0/env/v11 v11.4.1
 	github.com/go-chi/chi/v5 v5.4.0
-	github.com/goccy/go-json v0.10.6
+	github.com/goccy/go-json v0.12.0
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/meysam81/x/altcha v0.0.0-20261208160010-4525e583687d
 	github.com/meysam81/x/chimux v0.0.0-20260914104220-b9e8862c3944
