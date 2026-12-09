@@ -245,6 +245,12 @@ func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, a Auth, maxBy
 		return nil, false
 	}
 	w.Header().Del("Connection")
+	// The server's write clock started with the headers: give the answer its
+	// whole window now that a slow upload is over.
+	if err := rc.SetWriteDeadline(time.Now().Add(server.WriteTimeout)); err != nil {
+		h.unavailable(w, "write deadline", err, 5)
+		return nil, false
+	}
 	if sha256.Sum256(body) != a.D {
 		invalid(w)
 		return nil, false

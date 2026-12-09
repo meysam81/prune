@@ -216,7 +216,8 @@ func (s *fakeStore) Count(context.Context) (int, error) {
 // deadlineRecorder is a recorder whose connection accepts read deadlines.
 type deadlineRecorder struct{ *httptest.ResponseRecorder }
 
-func (deadlineRecorder) SetReadDeadline(time.Time) error { return nil }
+func (deadlineRecorder) SetReadDeadline(time.Time) error  { return nil }
+func (deadlineRecorder) SetWriteDeadline(time.Time) error { return nil }
 
 // failWriter fails every body write, as a client that disconnected.
 type failWriter struct {
@@ -224,10 +225,11 @@ type failWriter struct {
 	code int
 }
 
-func (w *failWriter) Header() http.Header             { return w.h }
-func (w *failWriter) WriteHeader(code int)            { w.code = code }
-func (w *failWriter) Write([]byte) (int, error)       { return 0, io.ErrClosedPipe }
-func (w *failWriter) SetReadDeadline(time.Time) error { return nil }
+func (w *failWriter) Header() http.Header              { return w.h }
+func (w *failWriter) WriteHeader(code int)             { w.code = code }
+func (w *failWriter) Write([]byte) (int, error)        { return 0, io.ErrClosedPipe }
+func (w *failWriter) SetReadDeadline(time.Time) error  { return nil }
+func (w *failWriter) SetWriteDeadline(time.Time) error { return nil }
 
 // direct is a handler wired on a bare chi router (paths without /api/v1),
 // called without a server: tests recover a failed-write panic themselves.

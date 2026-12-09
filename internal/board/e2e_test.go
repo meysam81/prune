@@ -437,3 +437,37 @@ func TestEndToEndKeepAliveAfterConsumedBody(t *testing.T) {
 		}
 	}
 }
+
+// A slow but legitimate upload still gets its full window to be answered: the
+// server's write timeout runs from the end of the request headers, so the
+// handler restarts it once the body is in.
+func TestEndToEndSlowUploadStillGetsItsAnswer(t *testing.T) {
+	st := realStore(t)
+	h := board.New(board.Deps{Store: st, Altcha: newAltcha(t), Log: logger.NopPtr(), MaxBoards: 10, BodyReadTimeout: 5 * time.Second})
+	srv := httptest.NewUnstartedServer(server.NewHandler(server.Deps{Log: logger.NopPtr()}, h.Routes()))
+	srv.Config.WriteTimeout = 500 * time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+	k := kit()
+	if err := st.Create(t.Context(), board.NewRecord{ID: k.ID, PublicKey: k.Pub,
+		Record: board.Record{Ver: 1, Nonce: make([]byte, 12), Ct: make([]byte, 32)}, Day: 1}, 10); err != nil {
+		t.Fatal(err)
+	}
+	body := putBody(t, 1, 2, 64, 2, "")
+	head := fmt.Sprintf("PUT /api/v1/board HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n",
+		boardtest.AuthHeader(k, "PUT", time.Now().Unix(), body, false), len(body))
+	br, c := rawRequest(t, srv.Listener.Addr().String(), head)
+	half := len(body) / 2
+	_, _ = c.Write(body[:half])
+	time.Sleep(800 * time.Millisecond) // longer than the write timeout
+	_, _ = c.Write(body[half:])
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("no answer after a slow upload: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
