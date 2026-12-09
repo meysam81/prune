@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -293,6 +294,31 @@ func TestTransferSlotOnlyAfterBody(t *testing.T) {
 	if up, tr := board.Held(d.h); up != 0 || tr != 0 {
 		t.Fatalf("afterwards: uploads %d, transfers %d", up, tr)
 	}
+
+	// Once the body is in, the upload slot is gone and the transfer slot is
+	// held while the request is worked on (here: blocked reading the store).
+	d2 := newDirect(t)
+	d2.seed(1, 1)
+	d2.st.updateLost = true
+	inStore, unblock := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d2.st.readHook = func() { once.Do(func() { close(inStore) }); <-unblock }
+	b2 := putBody(t, 1, 2, 64, 1, "")
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		d2.putAs(kit(), b2, false, nil)
+	}()
+	select {
+	case <-inStore:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the store")
+	}
+	if up, tr := board.Held(d2.h); up != 0 || tr != 1 {
+		t.Fatalf("body in, store busy: uploads %d, transfers %d (want 0, 1)", up, tr)
+	}
+	close(unblock)
+	<-done2
 }
 
 // A refused transfer slot after the body has arrived is 503 + Retry-After 1,
