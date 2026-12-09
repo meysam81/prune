@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   test as base,
   expect,
@@ -37,15 +38,19 @@ export interface Device {
   board(method: "GET" | "PUT" | "DELETE"): ApiCall[];
 }
 
-// The create limit is 5 an hour per address: every test appears from its own address (the test API
-// trusts the loopback peer as a proxy and reads X-Forwarded-For). The base is random so a worker
-// restart cannot reuse an address inside one API run.
-const base1 = Math.floor(Math.random() * 200) + 20;
-const base2 = Math.floor(Math.random() * 250);
-let counter = 0;
+// The create limit is 5 an hour per address, and the API lives for the whole run: every test, and
+// every repeat and retry of it, appears from addresses of its own (the test API trusts the loopback
+// peer as a proxy and reads X-Forwarded-For). The address is a hash of the test's identity, so
+// nothing depends on a fresh limiter or on the order tests run in.
+const issued = new Map<string, number>();
 export function nextIp(): string {
-  counter += 1;
-  return `10.${base1}.${(base2 + (counter >> 8)) & 255}.${counter & 255 || 255}`;
+  const info = test.info();
+  const identity = [info.testId, info.project.name, info.repeatEachIndex, info.retry].join("|");
+  const n = (issued.get(identity) ?? 0) + 1;
+  issued.set(identity, n);
+  const h = createHash("sha256").update(`${identity}|${n}`).digest();
+  // 10.x.y.z: 24 bits, never .0 or .255 in the last octet.
+  return `10.${h[0]}.${h[1]}.${1 + (h[2]! % 254)}`;
 }
 
 /** An error the API's expected 4xx answers make the browser log; every other error stays fatal. */

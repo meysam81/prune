@@ -618,8 +618,8 @@ test.describe("a device clock that is wrong", () => {
 
 test("the sixth create from one address is refused 429 and the dialog says so", async ({
   newDevice,
+  ip, // the test's own address: the five creates below are all it gets
 }) => {
-  const ip = "10.250.250.251"; // its own address: the five creates below are all it gets
   for (let i = 0; i < 5; i++) {
     const d = await newDevice({ ip });
     const page = await d.context.newPage();
