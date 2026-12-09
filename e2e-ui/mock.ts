@@ -19,6 +19,8 @@ export class MockApi {
   /** Answer the next PUT with this status (`full` for 507, `unauthorized` for 401). */
   failNextPut: { status: number; code: string } | null = null;
   delayPutMs = 0;
+  /** PUTs that reached the mock (a delayed one counts at once). */
+  putsArrived = 0;
 
   async install(context: BrowserContext): Promise<void> {
     await context.route(`${API}/**`, (route) => this.handle(route));
@@ -66,6 +68,7 @@ export class MockApi {
       return void (await this.reply(route, 204));
     }
     const body = JSON.parse(req.postData() ?? "{}") as { baseVer: number; envelope: Env };
+    this.putsArrived++;
     if (this.delayPutMs) await new Promise((r) => setTimeout(r, this.delayPutMs));
     if (this.failNextPut) {
       const f = this.failNextPut;

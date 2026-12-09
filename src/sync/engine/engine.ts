@@ -15,6 +15,8 @@ export type * from "./types";
 const DEBOUNCE_MS = 2_000;
 const POLL_MS = 60_000;
 const RETRY_AGAIN_MS = 2_000;
+/** A tab that could not take the flow lock tries again this often (one attempt per second). */
+const LOCK_RETRY_MS = 1_000;
 const MAX_BACKOFF_MS = 60_000;
 const BASE_BACKOFF_MS = 5_000;
 const MAX_RETRY_AFTER_MS = 300_000;
@@ -81,7 +83,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     return null;
   }
 
-  // Every delay is bounded (poll 60 s, debounce 2 s, race retry 2 s, backoff 60 s, Retry-After
+  // Every delay is bounded (poll 60 s, debounce 2 s, race retry 2 s, lock retry 1 s, backoff 60 s, Retry-After
   // and not-before 300 s, hold 12 s), so none can reach a browser's 2^31 - 1 ms timer limit.
   function schedule(ms: number): void {
     next = clearTimer(next);
@@ -281,7 +283,12 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       if (pending) {
         setStatus({ kind: "syncing" });
         const ran = await lock.tryRun(() => flows.resume());
-        if (!ran.ran || (await store.loadPending())) return;
+        if (!ran.ran) {
+          // Another tab's flow holds the lock and nothing else will wake this tab when it ends.
+          if (started) schedule(LOCK_RETRY_MS);
+          return;
+        }
+        if (await store.loadPending()) return;
       }
       const marker = readMarker(kv);
       if (!marker) {

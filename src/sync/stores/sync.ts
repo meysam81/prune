@@ -11,6 +11,7 @@ import type { AltchaChallenge } from "../altcha/solve";
 import { clock as realClock, type Clock } from "../clock";
 import type { Bytes } from "../crypto/bytes";
 import { parseKit } from "../crypto/kit";
+import { deriveBoardKeys } from "../crypto/keys";
 import { probeSync } from "../crypto/probe";
 import {
   createEngine,
@@ -201,9 +202,6 @@ export const useSyncStore = defineStore("sync", () => {
   }
 
   const busyOutcome = (): Outcome => ({ ok: false, text: SYNC_MSG.out.busy });
-  /** A turn-on that lost to another tab: the kit on screen was never used. */
-  const raced = (): Outcome => ({ ok: false, text: SYNC_MSG.out.turnedOnElsewhere, refresh: true });
-
   /** A create or replace result the two share. */
   function createFailure(
     r: Exclude<Awaited<ReturnType<SyncEngine["turnOn"]>>, { kind: "on" } | { kind: "offline" }>,
@@ -219,13 +217,51 @@ export const useSyncStore = defineStore("sync", () => {
     }
   }
 
+  /** A turn-on that lost to another tab: the kit on screen was never used. */
+  const raced = (): Outcome => ({ ok: false, text: SYNC_MSG.out.turnedOnElsewhere, refresh: true });
+
+  /**
+   * The marker names a board that exists or is being made, and this dialog holds `secret`:
+   * when the kit derives that very board, it is the kit of the turn-on (another tab of this
+   * device resumed our own create) and stays valid; otherwise it was never used.
+   */
+  async function ownKitOrRaced(secret: Bytes | null): Promise<Outcome> {
+    refreshMarker();
+    if (secret === null || marker.value === null) return raced();
+    try {
+      const keys = await deriveBoardKeys(secret);
+      if (keys.boardId === marker.value.boardId) return { ok: true, text: SYNC_MSG.out.on };
+    } catch {
+      // a kit that derives no board cannot be the marker's
+    }
+    return raced();
+  }
+
+  /**
+   * Another tab's turn-on has finished: the marker names a board and no create is pending.
+   * Returns what the kit view shows then (`ownKitOrRaced`), or null while this tab runs a
+   * flow of its own, while the other create is still in flight, and when nothing was turned on.
+   */
+  async function turnedOnElsewhere(secret: Bytes | null): Promise<Outcome | null> {
+    if (busy.value || !store) return null;
+    refreshMarker();
+    if (marker.value === null) return null;
+    try {
+      if ((await store.loadPending()) !== null) return null;
+    } catch {
+      return null;
+    }
+    const out = await ownKitOrRaced(secret);
+    return busy.value ? null : out;
+  }
+
   function turnOn(secret: Bytes, job: AltchaJob): Promise<Outcome> {
     return guarded(async () => {
       if (supported.value === false) return unsupported();
       const pre = await preconditions();
       if (pre.pending) return busyOutcome();
       // Turn on is only offered without a marker, so one here means another tab got there first.
-      if (pre.marker !== null) return raced();
+      if (pre.marker !== null) return ownKitOrRaced(secret);
       const r = await engine!.turnOn(secret, job);
       switch (r.kind) {
         case "on":
@@ -237,7 +273,7 @@ export const useSyncStore = defineStore("sync", () => {
           // another tab; only the first is a message about the check.
           const now = await preconditions();
           if (now.pending) return busyOutcome();
-          if (now.marker !== null) return raced();
+          if (now.marker !== null) return ownKitOrRaced(secret);
           return createFailure(r);
         }
         default:
@@ -361,6 +397,7 @@ export const useSyncStore = defineStore("sync", () => {
     probe,
     newJob: () => newJob(),
     onNotice,
+    turnedOnElsewhere,
     turnOn,
     replaceKit,
     join,

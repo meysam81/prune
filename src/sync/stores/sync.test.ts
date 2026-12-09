@@ -4,6 +4,7 @@ import { memoryKV } from "../../board/lib/test-fixtures";
 import type { AltchaJob } from "../altcha/client";
 import { createClock } from "../clock";
 import { formatKit } from "../crypto/kit";
+import { deriveBoardKeys } from "../crypto/keys";
 import { seq } from "../crypto/test-helpers";
 import type { SyncEngine, SyncStatus } from "../engine/engine";
 import { writeMarker } from "../marker";
@@ -74,6 +75,8 @@ function setup(o: Partial<SyncStoreDeps> & { status?: SyncStatus } = {}) {
   return { sync, dbl, kv, store, win, doc, toasts };
 }
 
+/** A valid board id that is not the one of `secret`. */
+const otherBoard = async () => (await deriveBoardKeys(seq(16, 1))).boardId;
 const on = (kv: ReturnType<typeof memoryKV>, boardId = BOARD) =>
   writeMarker(kv, { v: 1, boardId, state: "on" });
 
@@ -210,7 +213,7 @@ describe("turn on", () => {
 
   test("a marker or a pending record blocks turn on and replace before any engine call and says busy", async () => {
     const withMarker = setup({ status: { kind: "synced" } });
-    on(withMarker.kv);
+    on(withMarker.kv, await otherBoard());
     // A marker at submit time means another tab turned sync on first.
     expect(await withMarker.sync.turnOn(secret, job())).toEqual({
       ok: false,
@@ -261,7 +264,9 @@ describe("turn on", () => {
 
   test("a `refused` after another tab turned sync on moves the dialog to the new status", async () => {
     const t = setup();
-    t.dbl.fns.turnOn!.mockImplementation(async () => (on(t.kv), { kind: "refused" }));
+    t.dbl.fns.turnOn!.mockImplementation(
+      async () => (on(t.kv, await otherBoard()), { kind: "refused" }),
+    );
     expect(await t.sync.turnOn(secret, job())).toEqual({
       ok: false,
       text: "Sync was turned on from another tab, with that tab's Recovery Kit. The kit shown here was not used and will not work: keep the other one, or replace the Recovery Kit below.",
@@ -317,7 +322,9 @@ describe("replace the kit", () => {
   test("a raced `refused` (the marker moved) shows the error row and refreshes; pending shows busy", async () => {
     const t = setup({ status: { kind: "synced" } });
     on(t.kv);
-    t.dbl.fns.replaceKit!.mockImplementation(async () => (on(t.kv, OTHER), { kind: "refused" }));
+    t.dbl.fns.replaceKit!.mockImplementation(
+      async () => (on(t.kv, await otherBoard()), { kind: "refused" }),
+    );
     expect(await t.sync.replaceKit(secret, job())).toEqual({
       ok: false,
       text: M.out.error,
@@ -570,5 +577,136 @@ describe("notices", () => {
     const t = setup({ clock });
     clock.learn(new Date(Date.now() + 11 * 60_000).toUTCString());
     expect(t.toasts).toEqual(["This device's clock is off; prune is correcting for it."]);
+  });
+});
+
+describe("turnedOnElsewhere", () => {
+  const ELSEWHERE = M.out.turnedOnElsewhere;
+  const ownBoard = async () => (await deriveBoardKeys(secret)).boardId;
+
+  test("null without a marker, and while the other create is in flight", async () => {
+    const { sync, kv, store } = setup();
+    expect(await sync.turnedOnElsewhere(secret)).toBeNull();
+    on(kv, await otherBoard());
+    await store.savePending({ kind: "create", boardId: BOARD });
+    expect(await sync.turnedOnElsewhere(secret)).toBeNull();
+  });
+
+  test("another board in the marker: the kit was never used", async () => {
+    const { sync, kv } = setup();
+    on(kv, await otherBoard());
+    expect(await sync.turnedOnElsewhere(secret)).toEqual({
+      ok: false,
+      text: ELSEWHERE,
+      refresh: true,
+    });
+  });
+
+  test("the marker names the board of this very kit: it stays valid", async () => {
+    const { sync, kv } = setup();
+    on(kv, await ownBoard());
+    expect(await sync.turnedOnElsewhere(secret)).toEqual({ ok: true, text: M.out.on });
+  });
+
+  test("no kit held: the sentence for another board", async () => {
+    const { sync, kv } = setup();
+    on(kv, await ownBoard());
+    expect(await sync.turnedOnElsewhere(null)).toMatchObject({ ok: false, text: ELSEWHERE });
+  });
+
+  test("a kit that derives no board counts as another board", async () => {
+    const { sync, kv } = setup();
+    on(kv, await otherBoard());
+    expect(await sync.turnedOnElsewhere(new Uint8Array(3))).toMatchObject({ text: ELSEWHERE });
+  });
+
+  test("a store that throws leaves the kit alone, and the next check works", async () => {
+    const { sync, kv, store } = setup();
+    on(kv, await otherBoard());
+    const real = store.loadPending.bind(store);
+    store.loadPending = () => Promise.reject(new Error("idb"));
+    expect(await sync.turnedOnElsewhere(secret)).toBeNull();
+    store.loadPending = real;
+    expect(await sync.turnedOnElsewhere(secret)).toMatchObject({ text: ELSEWHERE });
+  });
+
+  /** A flow of this tab: busy until `release()`. */
+  async function busyFlow(
+    sync: ReturnType<typeof setup>["sync"],
+    dbl: ReturnType<typeof setup>["dbl"],
+  ) {
+    let release!: () => void;
+    dbl.fns.deleteBoard!.mockImplementation(
+      () => new Promise((res) => (release = () => res("deleted"))),
+    );
+    const flow = sync.deleteBoard();
+    await vi.waitFor(() => expect(sync.busy).toBe(true));
+    return async () => {
+      release();
+      await flow;
+    };
+  }
+
+  test("null while this tab runs a flow, without reading the store", async () => {
+    const { sync, dbl, kv, store } = setup();
+    on(kv, await otherBoard());
+    const read = vi.spyOn(store, "loadPending");
+    const end = await busyFlow(sync, dbl);
+    expect(await sync.turnedOnElsewhere(secret)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    await end();
+  });
+
+  test("null when a flow starts while the record is being read", async () => {
+    const { sync, dbl, kv, store } = setup();
+    on(kv, await otherBoard());
+    const real = store.loadPending.bind(store);
+    let open!: () => void;
+    const gate = new Promise<void>((res) => (open = res));
+    store.loadPending = async () => (await gate, real());
+    const check = sync.turnedOnElsewhere(secret);
+    const end = await busyFlow(sync, dbl);
+    open();
+    expect(await check).toBeNull();
+    await end();
+  });
+
+  test("null when a flow starts while the kit is being compared", async () => {
+    const { sync, dbl, kv } = setup();
+    on(kv, await ownBoard());
+    const real = crypto.subtle.deriveBits.bind(crypto.subtle);
+    let open!: () => void;
+    const gate = new Promise<void>((res) => (open = res));
+    const derive = vi
+      .spyOn(crypto.subtle, "deriveBits")
+      .mockImplementation(async (...a: Parameters<typeof real>) => (await gate, real(...a)));
+    const check = sync.turnedOnElsewhere(secret);
+    await vi.waitFor(() => expect(derive).toHaveBeenCalled()); // past both reads
+    const end = await busyFlow(sync, dbl);
+    open();
+    expect(await check).toBeNull();
+    derive.mockRestore();
+    await end();
+  });
+
+  test("a refused turn-on whose marker is its own kit is on, not raced", async () => {
+    const t = setup();
+    const own = await ownBoard();
+    t.dbl.fns.turnOn!.mockImplementation(async () => (on(t.kv, own), { kind: "refused" }));
+    expect(await t.sync.turnOn(secret, job())).toEqual({ ok: true, text: M.out.on });
+  });
+
+  test("turn-on that finds a marker for its own kit says it is on; another board says raced", async () => {
+    const own = setup();
+    on(own.kv, await ownBoard());
+    expect(await own.sync.turnOn(secret, job())).toEqual({ ok: true, text: M.out.on });
+    expect(own.dbl.fns.turnOn).not.toHaveBeenCalled();
+    const other = setup();
+    on(other.kv, await otherBoard());
+    expect(await other.sync.turnOn(secret, job())).toMatchObject({
+      ok: false,
+      text: M.out.turnedOnElsewhere,
+      refresh: true,
+    });
   });
 });
