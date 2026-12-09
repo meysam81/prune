@@ -4,6 +4,7 @@ package httperr
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/goccy/go-json"
 )
@@ -53,6 +54,13 @@ type Body struct {
 // Write answers status with a Body.
 func Write(w http.ResponseWriter, status int, code Code, msg string) {
 	WriteJSON(w, status, Body{Code: code, Message: msg})
+}
+
+// WriteRetry answers like Write and tells the client when to come back:
+// Retry-After is set first, in whole seconds, never below 1.
+func WriteRetry(w http.ResponseWriter, status int, code Code, msg string, retrySeconds int) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(retrySeconds, 1)))
+	Write(w, status, code, msg)
 }
 
 // writeFailure is the panic value of a response write that failed. The

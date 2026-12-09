@@ -131,3 +131,19 @@ func TestWriteJSONFailedWritePanicsWriteFailure(t *testing.T) {
 	WriteJSON(failingWriter{httptest.NewRecorder(), boom}, http.StatusOK, Body{})
 	t.Fatal("no panic")
 }
+
+func TestWriteRetry(t *testing.T) {
+	for _, tc := range []struct {
+		in   int
+		want string
+	}{{5, "5"}, {1, "1"}, {0, "1"}, {-3, "1"}, {60, "60"}} {
+		rec := httptest.NewRecorder()
+		WriteRetry(rec, http.StatusServiceUnavailable, CodeUnavailable, MsgUnavailable, tc.in)
+		if got := rec.Header().Get("Retry-After"); got != tc.want {
+			t.Errorf("retry %d: Retry-After = %q, want %q", tc.in, got, tc.want)
+		}
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"unavailable"`) {
+			t.Errorf("retry %d: %d %s", tc.in, rec.Code, rec.Body)
+		}
+	}
+}
