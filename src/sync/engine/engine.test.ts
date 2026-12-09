@@ -240,8 +240,9 @@ describe("the content-bound validator", () => {
     const s = (await state(r))!;
     await r.dev.store.advanceState(r.keys.boardId, { ...s, lastServerDoc: null });
     // 304 can not be applied without a document, so the engine must not ask for it.
+    const before = r.server.gets.length;
     await r.engine.syncNow();
-    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: null, status: 200 });
+    expect(r.server.gets.slice(before)).toEqual([{ ifNoneMatch: null, status: 200 }]);
   });
 
   test("a state record without lastServerNonce pulls without If-None-Match", async () => {
