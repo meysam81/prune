@@ -26,12 +26,33 @@ api)
   wait "$pid"
   ;;
 run)
-  # The sync build replaces dist/; put the default build back so `bun run test:e2e` finds its own.
-  if [ -z "${CI:-}" ]; then
-    trap 'env -u PUBLIC_API_URL SITE_URL=http://localhost:4321 bun run build >/dev/null' EXIT
-  fi
+  child=
+  stop() {
+    # Playwright stops its servers and browsers on SIGINT, not on SIGTERM. Wait for it: the build
+    # below replaces dist/, and must not do that under a preview that is still running.
+    if [ -n "$child" ]; then
+      kill -INT -- "-$child" 2>/dev/null || true
+      wait "$child" 2>/dev/null || true
+    fi
+  }
+  restore() {
+    stop
+    # The sync build replaces dist/; put the default build back so `bun run test:e2e` finds its own.
+    if [ -z "${CI:-}" ]; then env -u PUBLIC_API_URL SITE_URL=http://localhost:4321 bun run build >/dev/null; fi
+  }
+  trap restore EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  # Warm the Go build cache here: Playwright gives the API 60 s to start, and a cold build
+  # (CI) inside that window is the slowest thing the suite does.
+  env -u FILESYSTEM_BASE_PATH go build -o /dev/null ./cmd/prune
   SITE_URL=http://localhost:4321 PUBLIC_API_URL=http://127.0.0.1:18080 bun run build >/dev/null
-  bunx playwright test -c playwright.sync.config.ts "${@:2}"
+  setsid node_modules/.bin/playwright test -c playwright.sync.config.ts "${@:2}" &
+  child=$!
+  wait "$child"
+  rc=$?
+  child=
+  exit "$rc"
   ;;
 *)
   echo "usage: scripts/e2e-sync.sh [api|run]" >&2

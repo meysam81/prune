@@ -7,11 +7,10 @@ const site = "http://localhost:14322";
 export default defineConfig({
   testDir: "e2e-sync",
   workers: 1,
-  // CI runners are slower than a workstation, and WebKit starts cold: name the step that is slow
-  // (a short expect timeout) rather than let the whole test time out.
-  timeout: process.env.CI ? 90_000 : 30_000,
-  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
-  outputDir: "e2e-sync/.results",
+  // Headroom that does not depend on how busy the machine is: a flow here waits on a 2 s debounce,
+  // a proof of work and real round trips. A hang still fails; it just fails later.
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   reporter: process.env.CI ? "github" : "list",
   projects: [
     {

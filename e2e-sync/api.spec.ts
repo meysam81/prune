@@ -1,6 +1,15 @@
 import { expect, test as base } from "@playwright/test";
 import { API, SITE, nextIp } from "./fixtures";
-import { authorization, holdUploadSlots, newKey } from "./raw";
+import {
+  authorization,
+  call,
+  createBoard,
+  envelope,
+  holdUploadSlots,
+  newKey,
+  proof,
+  put,
+} from "./raw";
 
 // The browser client cannot send these (`request()` fixes the method, the headers and refuses a query
 // string), so they go straight at the real server. Each is a difference from the fake API that the
@@ -220,4 +229,151 @@ test("CORS: the site's origin is allowed with the headers the client sends, any 
   );
   const no = await preflight("https://example.invalid");
   expect(no.headers()["access-control-allow-origin"]).toBeUndefined();
+});
+
+// Signatures: the server is the only judge of them, so the browser can never send a wrong one.
+const flip = (header: string): string =>
+  header.replace(/sig=([A-Za-z0-9_-]{86})/, (_, sig: string) => {
+    const raw = Buffer.from(sig, "base64url");
+    raw[0] = raw[0]! ^ 0xff;
+    return `sig=${raw.toString("base64url")}`;
+  });
+
+test("a create-shaped PUT with an altered signature is 401 and creates nothing", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const body = Buffer.from(
+    JSON.stringify({ baseVer: 0, envelope: { v: 1, ...envelope(1) }, altcha: "x" }),
+  );
+  const res = await request.put(board, {
+    headers: {
+      "x-forwarded-for": ip,
+      "content-type": "application/json",
+      authorization: flip(authorization(k, "PUT", body, { withKey: true })),
+    },
+    data: body,
+  });
+  expect(res.status()).toBe(401);
+  expect((await res.json()).code).toBe("unauthorized");
+  hasDate(res);
+  expect((await call(request, ip, "GET", k)).status()).toBe(404);
+});
+
+test("a GET and a DELETE signed by another key are 401 and change nothing", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const created = await createBoard(request, ip, k);
+  expect(created.res.status()).toBe(201);
+  const other = { ...newKey(), id: k.id }; // the right board id, somebody else's key
+  for (const method of ["GET", "DELETE"] as const) {
+    const res = await call(request, ip, method, other);
+    expect(res.status(), method).toBe(401);
+    expect((await res.json()).code).toBe("unauthorized");
+  }
+  const own = await call(request, ip, "GET", k);
+  expect(own.status()).toBe(200);
+  expect((await own.json()).n).toBe(created.envelope.n);
+});
+
+test("an update signed over another body's digest is refused and changes nothing", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const created = await createBoard(request, ip, k);
+  expect(created.res.status()).toBe(201);
+  const sent = { baseVer: 1, envelope: { v: 1, ...envelope(2) } };
+  const signedFor = { baseVer: 1, envelope: { v: 1, ...envelope(2) } };
+  const res = await put(request, ip, k, sent, { digestOf: signedFor });
+  expect(res.status()).toBe(400);
+  expect((await res.json()).code).toBe("invalid");
+  const own = await call(request, ip, "GET", k);
+  expect((await own.json()).ver).toBe(1);
+});
+
+test("a create-shaped PUT on an existing board is 409 with the board", async ({ request, ip }) => {
+  const k = newKey();
+  const created = await createBoard(request, ip, k);
+  expect(created.res.status()).toBe(201);
+  const again = await put(
+    request,
+    ip,
+    k,
+    { baseVer: 0, envelope: { v: 1, ...envelope(1) }, altcha: await proof(request, ip) },
+    { withKey: true },
+  );
+  expect(again.status()).toBe(409);
+  const body = await again.json();
+  expect(body.code).toBe("conflict");
+  expect(body.board).toEqual({ v: 1, ver: 1, ...pick(created.envelope) });
+});
+
+const pick = (e: { n: string; ct: string }) => ({ n: e.n, ct: e.ct });
+
+test("a ciphertext over the cap is 413 even when the declared length is within it", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const res = await put(
+    request,
+    ip,
+    k,
+    { baseVer: 0, envelope: { v: 1, ...envelope(1, 512 * 1024 + 17) }, altcha: "x" },
+    { withKey: true },
+  );
+  expect(res.status()).toBe(413);
+  expect((await res.json()).code).toBe("too_large");
+  hasDate(res);
+});
+
+test("sig and k are strict too: padding, wrong length, wrong alphabet", async ({ request, ip }) => {
+  const k = newKey();
+  const good = authorization(k, "PUT", Buffer.from("{}"), { withKey: true });
+  const bad = [
+    good.replace(/sig=([A-Za-z0-9_-]{86})/, "sig=$1="), // padded
+    good.replace(/sig=([A-Za-z0-9_-]{86})/, (_, v: string) => `sig=${v.slice(0, 85)}`), // short
+    good.replace(/sig=([A-Za-z0-9_-]{86})/, (_, v: string) => `sig=+${v.slice(1)}`), // standard alphabet
+    good.replace(/, k=([A-Za-z0-9_-]{43})/, ", k=$1="),
+    good.replace(/, k=([A-Za-z0-9_-]{43})/, (_, v: string) => `, k=${v.slice(0, 42)}`),
+  ];
+  for (const header of bad) {
+    const res = await request.put(board, {
+      headers: { "x-forwarded-for": ip, "content-type": "application/json", authorization: header },
+      data: Buffer.from("{}"),
+    });
+    expect(res.status(), header).toBe(400);
+    expect((await res.json()).code).toBe("invalid");
+  }
+});
+
+test("a forged or tampered proof of work is refused and nothing is created", async ({
+  request,
+  ip,
+}) => {
+  const k = newKey();
+  const attempt = (altcha: string) =>
+    put(
+      request,
+      ip,
+      k,
+      { baseVer: 0, envelope: { v: 1, ...envelope(1) }, altcha },
+      { withKey: true },
+    );
+  const garbage = await attempt(
+    Buffer.from(JSON.stringify({ challenge: {}, solution: {} })).toString("base64"),
+  );
+  expect(garbage.status()).toBe(400);
+  expect((await garbage.json()).code).toBe("altcha");
+  // A real proof with its solution changed: the key no longer matches the counter.
+  const real = JSON.parse(Buffer.from(await proof(request, ip), "base64").toString());
+  real.solution.counter += 1;
+  const tampered = await attempt(Buffer.from(JSON.stringify(real)).toString("base64"));
+  expect(tampered.status()).toBe(400);
+  expect((await tampered.json()).code).toBe("altcha");
+  expect((await call(request, ip, "GET", k)).status()).toBe(404);
 });

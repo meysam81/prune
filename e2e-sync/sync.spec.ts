@@ -1,9 +1,12 @@
 import type { Page } from "@playwright/test";
+import { SYNC_MSG } from "../src/sync/messages";
 import { API, expect, test } from "./fixtures";
 import { holdUploadSlots } from "./raw";
 import {
   addTask,
   closeSync,
+  pillHistory,
+  recordPill,
   confirmKit,
   dialog,
   joinWith,
@@ -83,7 +86,9 @@ test("a create that never reaches the server finishes on the next open, with one
   await expect(message(page)).toHaveText(
     "Couldn't reach the server. prune will finish turning on sync when you're back online.",
   );
-  await expect.poll(() => device.failed).toEqual(["PUT /api/v1/board"]);
+  // The create went out and never came back; other aborted requests (a cancelled challenge) do not matter.
+  await expect.poll(() => device.failed).toContain("PUT /api/v1/board");
+  expect(device.board("PUT")).toEqual([]);
   await page.unroute(BOARD);
   await page.reload();
   await waitSynced(page);
@@ -116,7 +121,7 @@ test("a tab that was open before another tab turned sync on becomes Synced promp
   await openApp(a);
   await openApp(b);
   await turnOn(a);
-  await waitSynced(b, 10_000);
+  await waitSynced(b);
 });
 
 test("two tabs resume one pending create: exactly one create reaches the server", async ({
@@ -244,6 +249,11 @@ test("replacing the kit on A: B is told the board is gone, enters the new kit, a
   expect(fresh).not.toBe(code);
   await confirmKit(page, fresh);
   await expect(message(page)).toHaveText("Recovery Kit replaced");
+  // The new kit is gone from the screen the moment it is in use.
+  await expect(page.getByTestId("kit-code")).toHaveCount(0);
+  expect(
+    await page.evaluate((g) => document.documentElement.outerHTML.includes(g), thirdGroup(fresh)),
+  ).toBe(false);
   await closeSync(page);
 
   await openSync(b);
@@ -511,9 +521,7 @@ test("a turn-on that loses the race while the winner's create is in flight is to
   await b.getByLabel(/Third group/).fill(thirdGroup(cb));
   await b.getByRole("button", { name: "Continue" }).click();
   // Let B's own check run while A's create is still in flight, then let A finish.
-  await message(b)
-    .waitFor({ timeout: 3_000 })
-    .catch(() => undefined);
+  await expect(message(b)).toBeVisible();
   release();
   await expect(message(b)).toHaveText(ELSEWHERE);
   await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
@@ -530,23 +538,21 @@ test("busy upload slots (the push is answered 503, Retry-After 1) keep the statu
   await addTask(page, "before the slots fill");
   await syncNow(page); // this edit is on the server before the slots fill
   await addTask(page, "pushed once the slots free");
+  await recordPill(page);
   const releases = await holdUploadSlots(ip);
-  const seen = new Set<string>();
   try {
     await openSync(page);
     await page.getByRole("button", { name: "Sync now" }).click();
+    // The push is refused while the slots are held; free them once the server has said so.
     await expect.poll(() => device.calls.filter((c) => c.status === 503).length).toBeGreaterThan(0);
-    for (let i = 0; i < 6; i++) {
-      seen.add((await pill(page).textContent()) ?? "");
-      await page.waitForTimeout(250);
-    }
   } finally {
     for (const r of releases) r();
   }
   const busy = device.calls.filter((c) => c.status === 503);
   expect(busy[0]!.retryAfter).toBe("1");
-  expect([...seen].filter((t) => /Offline|Paused/.test(t))).toEqual([]);
   await waitSynced(page, 30_000);
+  // Every status the pill showed, from the first mutation to the last: a 503 is never "Offline".
+  expect((await pillHistory(page)).filter((t) => /Offline|Paused/.test(t))).toEqual([]);
   // The push the server refused went through once the slots were free.
   await expect.poll(() => device.board("PUT").at(-1)?.status).toBe(200);
   expect(
@@ -593,4 +599,47 @@ test.describe("a device clock that is wrong", () => {
     );
     expect(device.board("PUT").every((c) => c.status === 401)).toBe(true);
   });
+});
+
+test("the sixth create from one address is refused 429 and the dialog says so", async ({
+  newDevice,
+}) => {
+  const ip = "10.250.250.251"; // its own address: the five creates below are all it gets
+  for (let i = 0; i < 5; i++) {
+    const d = await newDevice({ ip });
+    const page = await d.context.newPage();
+    await openApp(page);
+    await turnOn(page);
+    expect(d.board("PUT").map((c) => c.status)).toEqual([201]);
+  }
+  const d = await newDevice({ ip });
+  const page = await d.context.newPage();
+  await openApp(page);
+  await confirmKit(page, await showKit(page));
+  await expect(message(page)).toHaveText(SYNC_MSG.out.rate);
+  expect(d.board("PUT").map((c) => c.status)).toEqual([429]);
+  expect(Number(d.board("PUT")[0]!.retryAfter)).toBeGreaterThan(0);
+  await expect(pill(page)).not.toContainText("Synced");
+});
+
+test("once sync is on, the Recovery Kit is nowhere in the page or its storage", async ({
+  page,
+}) => {
+  await openApp(page);
+  const code = await turnOn(page); // the dialog is still open, on its manage view
+  const kitAnywhere = () =>
+    page.evaluate((groups) => {
+      const where = [
+        document.documentElement.outerHTML,
+        JSON.stringify({ ...localStorage }),
+        JSON.stringify({ ...sessionStorage }),
+      ].join("\n");
+      return groups.filter((g) => where.includes(g));
+    }, code.split("-"));
+  await expect(page.getByTestId("kit-code")).toHaveCount(0);
+  expect(await kitAnywhere()).toEqual([]);
+  await closeSync(page);
+  await page.reload();
+  await waitSynced(page);
+  expect(await kitAnywhere()).toEqual([]);
 });

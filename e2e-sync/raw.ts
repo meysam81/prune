@@ -1,5 +1,7 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { connect } from "node:net";
+import type { APIRequestContext } from "@playwright/test";
+import { solveAltcha, type AltchaChallenge } from "../src/sync/altcha/solve";
 
 // A signer of the test's own for the calls the browser client cannot make: the server only checks
 // signatures (spec 6.1), it never decrypts, so any key makes a board.
@@ -34,7 +36,7 @@ export function newKey() {
   };
 }
 
-type Key = ReturnType<typeof newKey>;
+export type Key = ReturnType<typeof newKey>;
 
 export function authorization(
   key: Key,
@@ -54,29 +56,110 @@ export function authorization(
 /**
  * Holds both upload slots of one address (two signed PUT bodies that never finish arriving) and returns the
  * functions that free them. Each hold is a create attempt: it spends one of the address's five tokens.
+ * `Expect: 100-continue` makes the server answer "100 Continue" when the handler first reads the body,
+ * which is after it took the upload slot: that interim answer is the proof the slot is held.
  */
 export async function holdUploadSlots(ip: string): Promise<Array<() => void>> {
   const hold = (): Promise<() => void> =>
     new Promise((resolve, reject) => {
       const body = Buffer.alloc(1000, 0x20);
       const s = connect(18080, "127.0.0.1");
-      s.on("error", reject);
-      s.on("connect", () => {
+      const fail = (e: Error) => reject(e);
+      s.on("error", fail);
+      s.setTimeout(10_000, () => fail(new Error("the server never took the upload slot")));
+      s.on("data", (chunk) => {
+        if (chunk.toString("latin1").startsWith("HTTP/1.1 100")) {
+          s.setTimeout(0);
+          s.off("error", fail);
+          s.on("error", () => undefined);
+          s.write(body.subarray(0, 10)); // the rest never comes: the slot stays taken
+          resolve(() => s.destroy());
+        } else fail(new Error(`unexpected answer: ${chunk.toString("latin1").slice(0, 60)}`));
+      });
+      s.on("connect", () =>
         s.write(
           [
             "PUT /api/v1/board HTTP/1.1",
             "Host: 127.0.0.1:18080",
             `X-Forwarded-For: ${ip}`,
             "Content-Type: application/json",
+            "Expect: 100-continue",
             `Content-Length: ${body.length}`,
             `Authorization: ${authorization(newKey(), "PUT", body, { withKey: true })}`,
             "",
             "",
           ].join("\r\n"),
-        );
-        s.write(body.subarray(0, 10)); // the rest never comes: the slot stays taken
-        setTimeout(() => resolve(() => s.destroy()), 400);
-      });
+        ),
+      );
     });
   return [await hold(), await hold()];
+}
+
+export const API_ORIGIN = "http://127.0.0.1:18080";
+const board = `${API_ORIGIN}/api/v1/board`;
+
+/** The proof of work the real server asks for, solved with the client's own solver. */
+export async function proof(request: APIRequestContext, ip: string): Promise<string> {
+  const res = await request.get(`${API_ORIGIN}/api/v1/altcha/challenge`, {
+    headers: { "x-forwarded-for": ip },
+  });
+  const solved = await solveAltcha((await res.json()) as AltchaChallenge);
+  if (solved === null) throw new Error("the solve was cancelled");
+  return solved;
+}
+
+export interface Sealed {
+  ver: number;
+  n: string;
+  ct: string;
+}
+
+/** An envelope the server accepts: it never decrypts, so random bytes of the right shape will do. */
+export function envelope(ver: number, ctBytes = 4096 + 16): Sealed {
+  return { ver, n: b64u(randomBytes(12)), ct: b64u(randomBytes(ctBytes)) };
+}
+
+/** Sends a signed PUT. `digestOf` signs another body than the one sent. */
+export function put(
+  request: APIRequestContext,
+  ip: string,
+  key: Key,
+  body: object | string,
+  o: { withKey?: boolean; digestOf?: string | object; contentType?: string } = {},
+) {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  const signed =
+    o.digestOf === undefined
+      ? text
+      : typeof o.digestOf === "string"
+        ? o.digestOf
+        : JSON.stringify(o.digestOf);
+  return request.put(board, {
+    headers: {
+      "x-forwarded-for": ip,
+      "content-type": o.contentType ?? "application/json",
+      authorization: authorization(key, "PUT", Buffer.from(signed), { withKey: o.withKey }),
+    },
+    data: Buffer.from(text),
+  });
+}
+
+export function call(request: APIRequestContext, ip: string, method: "GET" | "DELETE", key: Key) {
+  return request.fetch(board, {
+    method,
+    headers: { "x-forwarded-for": ip, authorization: authorization(key, method, Buffer.alloc(0)) },
+  });
+}
+
+/** Creates a board under `key` (one create token of `ip`). */
+export async function createBoard(request: APIRequestContext, ip: string, key: Key, ver = 1) {
+  const e = envelope(ver);
+  const res = await put(
+    request,
+    ip,
+    key,
+    { baseVer: 0, envelope: { v: 1, ...e }, altcha: await proof(request, ip) },
+    { withKey: true },
+  );
+  return { res, envelope: e };
 }

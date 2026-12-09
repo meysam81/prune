@@ -89,3 +89,20 @@ export async function addTask(page: Page, title: string): Promise<void> {
 
 export const taskCard = (page: Page, title: string) =>
   page.getByRole("article").getByRole("button", { name: title, exact: true });
+
+/** Records every text the status pill shows from now on (survives until the page is closed). */
+export async function recordPill(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __pill: string[] };
+    w.__pill = [];
+    const read = () => document.querySelector('[data-testid="sync-status"]')?.textContent ?? "";
+    w.__pill.push(read());
+    new MutationObserver(() => {
+      const t = read();
+      if (t !== w.__pill[w.__pill.length - 1]) w.__pill.push(t);
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+export const pillHistory = (page: Page): Promise<string[]> =>
+  page.evaluate(() => (window as unknown as { __pill: string[] }).__pill);
