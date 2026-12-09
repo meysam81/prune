@@ -450,3 +450,30 @@ func TestTrackedKeysCoversEveryLimiter(t *testing.T) {
 		t.Fatalf("after the slots are given back: %d", n)
 	}
 }
+
+type panicReader struct{}
+
+func (panicReader) Read([]byte) (int, error) { panic("reader bug") }
+
+// Even a panic while the body is read gives the upload slot back: the release
+// is a defer, not only a call on the paths that return normally.
+func TestUploadSlotReleasedOnPanic(t *testing.T) {
+	d := newDirect(t)
+	d.seed(1, 1)
+	r := httptest.NewRequest("PUT", "/board", panicReader{})
+	r.ContentLength = -1
+	r.RemoteAddr = "192.0.2.7:1"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", boardtest.AuthHeader(kit(), "PUT", d.clk.Now().Unix(), []byte("x"), false))
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the reader's panic did not reach the test")
+			}
+		}()
+		d.rt.ServeHTTP(deadlineRecorder{httptest.NewRecorder()}, r)
+	}()
+	if up, tr := board.Held(d.h); up != 0 || tr != 0 {
+		t.Fatalf("slots held after a panic: uploads %d, transfers %d", up, tr)
+	}
+}
