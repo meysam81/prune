@@ -19,6 +19,10 @@ export async function closeSync(page: Page): Promise<void> {
   if (!(await dialog(page).isVisible())) return;
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeHidden();
+  // The dialog's own close handler hands focus back to its opener a moment after the dialog is
+  // hidden. Let it run, or a fast test types into a field and has the focus taken from it.
+  await expect(page.getByRole("button", { name: "Sync", exact: true })).toBeFocused();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50))));
 }
 
 /** The code of the kit on screen (the dialog shows it in four groups). */
