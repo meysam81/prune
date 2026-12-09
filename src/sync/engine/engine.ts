@@ -45,6 +45,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   const subscribers = new Set<(s: SyncStatus) => void>();
   let inflight: Promise<void> | null = null;
   let again = false;
+  /** The call that set `again` was a user's `syncNow()`: it bypasses a server wait. */
+  let againByUser = false;
   let started = false;
   let unwatch: (() => void) | null = null;
   let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -84,18 +86,14 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     return null;
   }
 
-  /** A browser wraps a delay above 2^31 - 1 ms, so a far-off time would fire at once. */
-  const MAX_DELAY_MS = 2 ** 31 - 1;
-
+  // Every delay is bounded (poll 60 s, debounce 2 s, race retry 2 s, backoff 60 s, Retry-After
+  // and not-before 300 s, hold 12 s), so none can reach a browser's 2^31 - 1 ms timer limit.
   function schedule(ms: number): void {
     next = clearTimer(next);
-    next = timers.set(
-      () => {
-        next = null;
-        autoSync();
-      },
-      Math.min(ms, MAX_DELAY_MS),
-    );
+    next = timers.set(() => {
+      next = null;
+      autoSync();
+    }, ms);
   }
 
   function armPoll(): void {
@@ -309,13 +307,18 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   function runCycle(auto: boolean): Promise<void> {
     if (inflight) {
       again = true;
+      if (!auto) againByUser = true;
       return inflight;
     }
     inflight = (async () => {
       do {
         again = false;
+        againByUser = false;
         await oneCycle(auto);
-      } while (again);
+        // A trigger that arrived mid-cycle runs one more cycle, unless the server just asked
+        // for a wait and the trigger was not the user's.
+      } while (again && (againByUser || notBefore <= Date.now()));
+      again = false;
       armPoll();
     })().finally(() => {
       inflight = null;
