@@ -1,11 +1,20 @@
 import { describe, expect, test, vi } from "vitest";
-import { KEYS, backupKey, damagedKey, listDamaged, type KV } from "./kv";
-import { DEFAULT_PREFS, EPOCH, INBOX_ID, iso, toDoc, type BoardDoc, type Task } from "./model";
+import { DAMAGED_PREFIX, KEYS, backupKey, damagedKey, listDamaged, type KV } from "./kv";
+import {
+  DEFAULT_PREFS,
+  EPOCH,
+  INBOX_ID,
+  SCHEMA_VERSION,
+  iso,
+  toDoc,
+  type BoardDoc,
+  type Task,
+} from "./model";
 import { addTask, editTask } from "./ops";
 import { parseBoardDoc } from "./schema";
 import { MIGRATIONS } from "./migrations";
 import { commit, loadBoard, loadPrefs, savePrefs, type Change } from "./storage";
-import { DAY, T0, makeProject, makeTask, memoryKV } from "./test-fixtures";
+import { DAY, T0, makeProject, makeTask, memoryKV, newerDocText } from "./test-fixtures";
 
 type Fail = (op: "get" | "set" | "remove", key: string) => Error | null;
 
@@ -161,7 +170,7 @@ describe("loadBoard", () => {
   });
 
   test("newer version: read-only with the text offered, storage untouched", () => {
-    const raw = JSON.stringify({ schemaVersion: 3, tasks: [{}] });
+    const raw = newerDocText();
     const seed = { [KEYS.board]: raw, [KEYS.prefs]: JSON.stringify(DEFAULT_PREFS) };
     const { kv } = store(seed);
     const r = loadBoard(kv, T0);
@@ -169,6 +178,17 @@ describe("loadBoard", () => {
     expect([...r.board.projects.keys()]).toEqual([INBOX_ID]);
     expect(r.board.tasks.size).toBe(0);
     expect(kv.dump()).toEqual(seed);
+  });
+
+  test("a newer document with dated tasks is read-only, left byte-identical, and sets nothing aside", () => {
+    const raw = newerDocText();
+    const { kv } = store({ [KEYS.board]: raw });
+    const r = loadBoard(kv, T0);
+    expect(r).toEqual(
+      expect.objectContaining({ kind: "readonly", reason: "newer", download: raw }),
+    );
+    expect(kv.dump()).toEqual({ [KEYS.board]: raw });
+    expect(Object.keys(kv.dump()).filter((k) => k.startsWith(DAMAGED_PREFIX))).toEqual([]);
   });
 
   test("migrates a v1 board", () => {
@@ -295,7 +315,7 @@ describe("loadBoard", () => {
     ["missing", null, null],
     ["damaged", "{oops", "{oops"],
     ["older", V0, V0],
-    ["newer", JSON.stringify({ schemaVersion: 3 }), JSON.stringify({ schemaVersion: 3 })],
+    ["newer", newerDocText(), newerDocText()],
   ])("blocked over %s text: download is the text the screen can't show", (_, raw, download) => {
     const { kv, failWith } = store(raw === null ? {} : { [KEYS.board]: raw });
     failWith(failOn("set", KEYS.probe, () => new Error("denied")));
@@ -490,9 +510,12 @@ describe("commit", () => {
   });
 
   test.each([
-    ["a v3 doc", JSON.stringify({ schemaVersion: 3, projects: [], tasks: [] })],
+    ["a newer doc", newerDocText()],
     ["unparseable text", "{oops"],
-    ["an invalid doc", JSON.stringify({ schemaVersion: 2, projects: [], tasks: [{}], purged: [] })],
+    [
+      "an invalid doc",
+      JSON.stringify({ schemaVersion: SCHEMA_VERSION, projects: [], tasks: [{}], purged: [] }),
+    ],
   ])("storage replaced by %s: reload, nothing written", (_, text) => {
     const { kv } = store({ [KEYS.board]: docText([]) });
     const last = loaded(kv);

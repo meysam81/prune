@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, fillStorage, freeStorage, seedBoard, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
+import { newerDocText } from "../src/board/lib/test-fixtures";
 
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
 const openData = (page) => btn(page, "Data").click();
@@ -102,7 +103,7 @@ test("a damaged board is kept aside and deleted only after it was downloaded", a
 test("a board from a newer version is read-only, and Export hands back the stored text", async ({
   page,
 }) => {
-  const seeded = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
+  const seeded = newerDocText();
   await page.goto("/app/");
   await page.evaluate((s) => localStorage.setItem("prune:board", s), seeded);
   await page.reload();
@@ -123,7 +124,7 @@ test("a board from a newer version is read-only, and Export hands back the store
 });
 
 test("the newer-version banner offers a download of the stored data", async ({ page }) => {
-  const seeded = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
+  const seeded = newerDocText();
   await page.goto("/app/");
   await page.evaluate((s) => localStorage.setItem("prune:board", s), seeded);
   await page.reload();

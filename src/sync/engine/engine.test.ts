@@ -333,14 +333,22 @@ describe("what the server holds", () => {
     const r = await rig();
     const before = (await state(r))!;
     const newer = await sealBoard({
-      doc: { schemaVersion: SCHEMA_VERSION + 1 } as unknown as BoardDoc,
+      doc: {
+        schemaVersion: SCHEMA_VERSION + 1,
+        projects: [],
+        purged: [],
+        tasks: [{ ...makeTask({ title: "dated" }), due: "2026-12-15" }],
+      } as unknown as BoardDoc,
       dek: r.keys.dek,
       boardId: r.keys.boardId,
       ver: 2,
     });
+    const docBefore = structuredClone(r.dev.port.doc());
     r.server.rollback(r.keys.boardId, newer);
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");
+    // Nothing of the newer document (a dated task) is merged into, or dropped from, the board.
+    expect(r.dev.port.doc()).toEqual(docBefore);
     // Only maxSeenVer advances; ver, document and nonce stay together, from the old record.
     const kept = (await state(r))!;
     expect(kept.maxSeenVer).toBe(2);

@@ -12,7 +12,16 @@ import {
   type Project,
   type Task,
 } from "../lib/model";
-import { DAY, HOUR, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
+import {
+  DAY,
+  HOUR,
+  T0,
+  boardOf,
+  makeProject,
+  makeTask,
+  memoryKV,
+  newerDocText,
+} from "../lib/test-fixtures";
 import { writeMarker } from "../../sync/marker";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
@@ -318,21 +327,36 @@ describe("storage failures", () => {
 });
 
 describe("read-only", () => {
-  const V2 = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
+  const NEWER = newerDocText();
 
   test("a newer stored board: no edits, Export returns the stored text and keeps the reminder", () => {
-    const { kv } = storage({ [KEYS.board]: V2 });
+    const { kv } = storage({ [KEYS.board]: NEWER });
     const s = tab(kv);
     expect(s.readonly?.reason).toBe("newer");
     expect(s.canEdit).toBe(false);
     const set = vi.spyOn(kv, "set");
     expect(s.addTask("a", null)).toBe(false);
     // Named apart from an export: Import refuses the stored text, so it must not look like one.
-    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: V2 });
-    expect(s.readonlyDownload()).toEqual({ filename: "prune-stored-2026-12-01.json", text: V2 });
+    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: NEWER });
+    expect(s.readonlyDownload()).toEqual({ filename: "prune-stored-2026-12-01.json", text: NEWER });
     expect(set).not.toHaveBeenCalled();
     expect(s.prefs.lastExportAt).toBeNull();
-    expect(kv.dump()[KEYS.board]).toBe(V2);
+    expect(kv.dump()[KEYS.board]).toBe(NEWER);
+  });
+
+  test("a tab that hears a newer board in storage goes read-only and writes nothing", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    expect(s.addTask("mine", null)).toBe(true);
+    kv.set(KEYS.board, NEWER);
+    const set = vi.spyOn(kv, "set");
+    s.onStorage({ key: KEYS.board });
+    expect(s.readonly?.reason).toBe("newer");
+    expect(s.editTask(Object.keys(Object.fromEntries(s.board.tasks))[0] ?? X, { title: "x" })).toBe(
+      false,
+    );
+    expect(boardWrites(set)).toBe(0);
+    expect(kv.dump()[KEYS.board]).toBe(NEWER);
   });
 
   test("readonlyDownload is null when not read-only", () => {

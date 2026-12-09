@@ -36,7 +36,7 @@ describe("openRemote", () => {
     expect(await openRemote({ nope: true }, k)).toEqual({ ok: false, reason: "integrity" });
   });
 
-  test("schemaVersion 3 asks for an update without consulting the schema", async () => {
+  test("a newer schemaVersion asks for an update without consulting the schema", async () => {
     expect(
       await openRemote(await seal({ schemaVersion: SCHEMA_VERSION + 1, junk: 1 }), await keys),
     ).toEqual({

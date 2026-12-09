@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { MSG } from "./messages";
-import { iso, toDoc, type Project, type Task } from "./model";
+import { SCHEMA_VERSION, iso, toDoc, type Project, type Task } from "./model";
 import { exportDoc, parseImport } from "./transfer";
 import { DAY, HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
 
@@ -117,13 +117,19 @@ describe("parseImport", () => {
   });
 
   test("a newer schemaVersion gets the newer-version message, whatever its shape", () => {
-    expect(importFile({ ...file(), schemaVersion: 3 })).toEqual({ ok: false, error: MSG.newer });
-    expect(importFile({ app: "prune", schemaVersion: 3 })).toEqual({
+    expect(importFile({ ...file(), schemaVersion: SCHEMA_VERSION + 1 })).toEqual({
+      ok: false,
+      error: MSG.newer,
+    });
+    expect(importFile({ app: "prune", schemaVersion: SCHEMA_VERSION + 1 })).toEqual({
       ok: false,
       error: MSG.newer,
     });
     // Not a prune file at all, so not a newer prune file either.
-    expect(importFile({ schemaVersion: 3 })).toEqual({ ok: false, error: MSG.importInvalid });
+    expect(importFile({ schemaVersion: SCHEMA_VERSION + 1 })).toEqual({
+      ok: false,
+      error: MSG.importInvalid,
+    });
   });
 
   test("a v1 file is migrated: v2 doc with an empty purge list", () => {
