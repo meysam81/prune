@@ -12,6 +12,7 @@ require (
 	github.com/meysam81/x/chimux v0.0.0-20260914104220-b9e8862c3944
 	github.com/meysam81/x/logging v0.0.0-20260914104220-b9e8862c3944
 	github.com/meysam81/x/sqlite v0.0.0-20261208160010-4525e583687d
+	github.com/prometheus/client_golang v1.23.2
 	github.com/rs/zerolog v1.35.1
 	github.com/urfave/cli/v3 v3.13.0
 )
@@ -49,8 +50,7 @@ require (
 	github.com/pingcap/log v1.1.0 // indirect
 	github.com/pingcap/tidb/pkg/parser v0.0.0-20260418072757-ce92298d1124 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	github.com/prometheus/client_golang v1.23.2 // indirect
-	github.com/prometheus/client_model v0.6.2 // indirect
+	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.67.5 // indirect
 	github.com/prometheus/procfs v0.20.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
