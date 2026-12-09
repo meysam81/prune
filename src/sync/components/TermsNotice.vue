@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserKV, KEYS } from "../../board/lib/kv";
 import notices from "../../notices.json";
 import { noticeDue } from "../notice";
@@ -23,6 +23,13 @@ readSeen();
 // read it again whenever the status moves, or this device would be told about a change it
 // has just been shown.
 watch(() => [props.syncOn, props.status], readSeen);
+
+// Another tab of this device dismissed it (or recorded the date): follow without a reload.
+function onStorage(e: StorageEvent): void {
+  if (e.key === null || e.key === KEYS.noticeSeen) readSeen();
+}
+onMounted(() => window.addEventListener("storage", onStorage));
+onBeforeUnmount(() => window.removeEventListener("storage", onStorage));
 
 const due = computed(() => noticeDue({ changedOn, seen: seen.value, syncOn: props.syncOn }));
 

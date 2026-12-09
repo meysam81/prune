@@ -14,7 +14,10 @@ describe("noticeDue", () => {
     expect(noticeDue({ changedOn, seen, syncOn })).toBe(want);
   });
 
-  test("an unreadable stored date counts as never seen", () => {
-    expect(noticeDue({ changedOn, seen: "yesterday", syncOn: true })).toBe(true);
-  });
+  test.each(["yesterday", "2030-01-01junk", "junk2030-01-01", "2030-01-01\n"])(
+    "an unreadable stored date (%j) counts as never seen",
+    (seen) => {
+      expect(noticeDue({ changedOn, seen, syncOn: true })).toBe(true);
+    },
+  );
 });

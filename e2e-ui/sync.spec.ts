@@ -170,6 +170,47 @@ test.describe("the terms notice", () => {
     await other.close();
   });
 
+  test("the notice never shows while sync is still being turned on", async ({ page, api }) => {
+    await open(page);
+    const code = await showKit(page);
+    api.delayPutMs = 2500;
+    await page.getByLabel(/Third group/).fill(third(code));
+    await page.getByRole("button", { name: "Continue" }).click();
+    // Sample the page for the whole create: sync is on from the first moment, the board is not.
+    const seenWhileSyncing = await page.evaluate(async () => {
+      let shown = false;
+      const end = Date.now() + 2200;
+      while (Date.now() < end) {
+        if (document.body.innerText.includes("changed on")) shown = true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return shown;
+    });
+    expect(seenWhileSyncing).toBe(false);
+    await expect(page.getByTestId("sync-message")).toHaveText("Sync is on.");
+  });
+
+  test("dismissing in one tab hides the notice in the other tab of the device", async ({
+    context,
+  }) => {
+    const a = await context.newPage();
+    await open(a);
+    await turnOn(a);
+    await a.keyboard.press("Escape");
+    await a.evaluate(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
+    await a.reload();
+    const b = await context.newPage();
+    await open(b);
+    await expect(notice(a)).toBeVisible();
+    await expect(notice(b)).toBeVisible();
+    await a
+      .getByRole("region", { name: "Notice about the terms" })
+      .getByRole("button", { name: "Dismiss" })
+      .click();
+    await expect(notice(a)).toHaveCount(0);
+    await expect(notice(b)).toHaveCount(0);
+  });
+
   test("a device that never turned sync on is not told", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
     await open(page);
@@ -295,6 +336,24 @@ test.describe("the dialog follows the status", () => {
 });
 
 test.describe("the Data menu", () => {
+  test("a sync build whose sync is off asks nothing about another device", async ({ page }) => {
+    await open(page);
+    await page.getByLabel("New task").fill("doomed task");
+    await page.getByLabel("New task").press("Enter");
+    await page.getByRole("button", { name: "Task actions" }).first().click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByText("Task deleted.").waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    let message = "";
+    page.once("dialog", (d) => {
+      message = d.message();
+      void d.dismiss();
+    });
+    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
+    expect(message).toContain("This removes 1 deleted task");
+    expect(message).not.toContain("another device");
+  });
+
   test("the purge confirmation tells a syncing device that an edit elsewhere comes back", async ({
     page,
   }) => {

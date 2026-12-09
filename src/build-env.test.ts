@@ -128,6 +128,7 @@ test.each([
   expect(operator).toBeNull();
   expect(errors).toHaveLength(1);
   for (const name of missing) expect(errors[0]).toContain(name);
+  expect(errors[0]).toContain(missing.length === 1 ? " is missing." : " are missing.");
   for (const name of given) expect(errors[0]).not.toMatch(new RegExp(`${name} (is|are) missing`));
 });
 
