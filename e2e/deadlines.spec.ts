@@ -368,6 +368,20 @@ test.describe("the date field", () => {
     expect((await stored(page, OTHER)).updatedAt).toBe(STAMP);
   });
 
+  test("a date whose save failed does not follow the user to the next task", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, { ...doc(), tasks: [task(), other({ due: "2026-12-22" })] });
+    const panel = await openPanel(page);
+    await fillStorage(page);
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await switchTo(page, "other task");
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("2026-12-22");
+    await freeStorage(page);
+    await page.clock.runFor(1000);
+    expect((await stored(page, OTHER)).due).toBe("2026-12-22");
+    expect((await stored(page)).due).toBeNull();
+  });
+
   test("a save that fails keeps the date in the field and lands once storage frees up", async ({
     page,
   }) => {
