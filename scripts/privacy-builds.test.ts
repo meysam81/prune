@@ -49,7 +49,8 @@ function privacyText(extra: Record<string, string>): string {
   });
   expect(r.status, r.stderr + r.stdout).toBe(0);
   return readFileSync(join(out, "privacy", "index.html"), "utf8")
-    .replace(/<[^>]*>/g, "")
+    .split(/<[^>]*>/)
+    .join("")
     .replace(/&#39;|&apos;/g, "'")
     .replace(/\s+/g, " ");
 }
