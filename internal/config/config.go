@@ -39,8 +39,7 @@ type Config struct {
 }
 
 // DefaultAltchaCost is the cost used when PRUNE_ALTCHA_COST is 0. It is the
-// library default (about 240 ms); the owner's answer to spec 13.2 (O6)
-// changes this one constant.
+// library default (about 240 ms), the value the owner chose (spec 13.2).
 const DefaultAltchaCost = 5000
 
 // MinAltchaCost and MaxAltchaCost bound an explicit PRUNE_ALTCHA_COST (spec

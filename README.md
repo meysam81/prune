@@ -32,7 +32,14 @@ just release-check  # snapshot-build the release binaries and check the host's o
 
 ### Sync API
 
-`prune server` also serves the signed board API under `/api/v1`: `GET /altcha/challenge`, and `PUT`, `GET` and `DELETE /board`. Requests are signed with `Authorization: Prune-Sig`; the server stores only ciphertext it cannot read. The wire formats, limits and error codes are in the design spec, `docs/superpowers/specs/2026-12-08-prune-sync-v1-small-design.md` (sections 5 to 9).
+`prune server` also serves the signed board API under `/api/v1`, for the site's optional encrypted sync. The server stores one ciphertext envelope per board and never sees the key.
+
+- `GET /altcha/challenge` hands out a proof-of-work challenge; creating a board costs one solved challenge.
+- `PUT /board` creates a board (`201`) or replaces its envelope (`200`) when the caller's `baseVer` is still the stored version; a lost race is `409` with the current envelope.
+- `GET /board` returns the envelope with `ETag: "<ver>.<n>"` (`n` is the envelope's nonce); `If-None-Match` with that exact value answers `304`.
+- `DELETE /board` removes the board.
+
+Board requests carry `Authorization: Prune-Sig id=…, t=…, d=…, sig=…[, k=…]`: an Ed25519 signature over the method, the board id, a timestamp (within 120 seconds of the server's clock) and the SHA-256 of the request body. The board id never appears in a URL. Errors are `{"code","message"}` with one of `invalid`, `altcha`, `unauthorized`, `clock_skew`, `not_found`, `method_not_allowed`, `conflict`, `too_large`, `unsupported_media_type`, `rate_limited`, `unavailable` or `full`. Limits: 512 KiB of ciphertext per board, 64 MiB of writes per board per hour, 5 board creations per address per hour, 30 challenges per address per minute, 8 transfers in flight (2 per address), and `PRUNE_MAX_BOARDS` boards.
 
 ### Commands
 
