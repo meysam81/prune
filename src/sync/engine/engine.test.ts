@@ -109,6 +109,28 @@ describe("push and pull", () => {
   });
 });
 
+describe("a device that never turned sync on", () => {
+  const broken = (): SyncStore => ({
+    ...newDevice().store,
+    loadPending: () => Promise.reject(new DOMException("denied", "UnknownError")),
+  });
+
+  test("a failing store is off, not paused, and makes no request", async () => {
+    const r = bareRig({ dev: newDevice(undefined, { store: broken() }) });
+    await r.engine.start();
+    expect(r.engine.status()).toEqual({ kind: "off" });
+    expect(r.statuses.some((s) => s.kind === "paused")).toBe(false);
+    expect(r.seen).toEqual([]);
+  });
+
+  test("with a marker the same failure still pauses with error", async () => {
+    const r = bareRig({ dev: newDevice(undefined, { store: broken() }) });
+    writeMarker(r.dev.kv, { v: 1, boardId: "F0E48QNTG6MN1BRCVDQRVQX86M", state: "on" });
+    await r.engine.start();
+    expect(r.engine.status()).toEqual({ kind: "paused", reason: "error" });
+  });
+});
+
 describe("the content-bound validator", () => {
   const tag = (e: { ver: number; n: string }) => `"${e.ver}.${e.n}"`;
   /** One more ordinary poll: it must carry the validator of what the server holds and get 304. */
@@ -212,6 +234,16 @@ describe("the content-bound validator", () => {
     expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(old), status: 304 });
   });
 
+  test("a state record with a nonce but no stored document pulls without If-None-Match", async () => {
+    const r = await rig();
+    await r.engine.syncNow();
+    const s = (await state(r))!;
+    await r.dev.store.advanceState(r.keys.boardId, { ...s, lastServerDoc: null });
+    // 304 can not be applied without a document, so the engine must not ask for it.
+    await r.engine.syncNow();
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: null, status: 200 });
+  });
+
   test("a state record without lastServerNonce pulls without If-None-Match", async () => {
     const r = await rig();
     await r.engine.syncNow();
@@ -298,6 +330,7 @@ describe("what the server holds", () => {
 
   test("a newer schemaVersion pauses with update and never pushes, even after an edit", async () => {
     const r = await rig();
+    const before = (await state(r))!;
     const newer = await sealBoard({
       doc: { schemaVersion: SCHEMA_VERSION + 1 } as unknown as BoardDoc,
       dek: r.keys.dek,
@@ -307,7 +340,13 @@ describe("what the server holds", () => {
     r.server.rollback(r.keys.boardId, newer);
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");
-    expect((await state(r))!.maxSeenVer).toBe(2);
+    // Only maxSeenVer advances; ver, document and nonce stay together, from the old record.
+    const kept = (await state(r))!;
+    expect(kept.maxSeenVer).toBe(2);
+    expect(kept.lastServerVer).toBe(before.lastServerVer);
+    expect(kept.lastServerNonce).toBe(before.lastServerNonce);
+    expect(kept.lastServerNonce).not.toBeNull();
+    expect(kept.lastServerDoc).toEqual(before.lastServerDoc);
     r.dev.port.add("edit");
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");

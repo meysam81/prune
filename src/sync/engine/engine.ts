@@ -267,7 +267,17 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   async function oneCycle(auto: boolean): Promise<void> {
     if (flowDepth > 0) return;
     try {
-      const pending = await store.loadPending();
+      let pending: Awaited<ReturnType<typeof store.loadPending>>;
+      try {
+        pending = await store.loadPending();
+      } catch (err) {
+        // A device that never turned sync on has nothing to resume and nothing to show.
+        if (readMarker(kv) === null) {
+          setStatus({ kind: "off" });
+          return;
+        }
+        throw err;
+      }
       if (pending) {
         setStatus({ kind: "syncing" });
         const ran = await lock.tryRun(() => flows.resume());
