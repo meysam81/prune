@@ -55,3 +55,23 @@ func TestGateNoKeyLeak(t *testing.T) {
 		t.Fatalf("leak: %d keys, %d used", n, g.used)
 	}
 }
+
+func TestGateInUseAndLen(t *testing.T) {
+	g := NewGate[string](3, 2)
+	r1, _ := g.Acquire("a")
+	r2, _ := g.Acquire("a")
+	r3, _ := g.Acquire("b")
+	if g.InUse() != 3 || g.Len() != 2 {
+		t.Fatalf("in use %d, keys %d", g.InUse(), g.Len())
+	}
+	r1()
+	r1() // idempotent
+	if g.InUse() != 2 || g.Len() != 2 {
+		t.Fatalf("after one release: %d, %d", g.InUse(), g.Len())
+	}
+	r2()
+	r3()
+	if g.InUse() != 0 || g.Len() != 0 {
+		t.Fatalf("after all: %d, %d", g.InUse(), g.Len())
+	}
+}

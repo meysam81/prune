@@ -33,19 +33,25 @@ func (q *Queries) DeleteBoard(ctx context.Context, id []byte) (int64, error) {
 }
 
 const getHeader = `-- name: GetHeader :one
-SELECT public_key, ver, last_seen_day FROM boards WHERE id = ?1
+SELECT public_key, ver, nonce, last_seen_day FROM boards WHERE id = ?1
 `
 
 type GetHeaderRow struct {
 	PublicKey   []byte `json:"public_key"`
 	Ver         int64  `json:"ver"`
+	Nonce       []byte `json:"nonce"`
 	LastSeenDay int64  `json:"last_seen_day"`
 }
 
 func (q *Queries) GetHeader(ctx context.Context, id []byte) (GetHeaderRow, error) {
 	row := q.db.QueryRowContext(ctx, getHeader, id)
 	var i GetHeaderRow
-	err := row.Scan(&i.PublicKey, &i.Ver, &i.LastSeenDay)
+	err := row.Scan(
+		&i.PublicKey,
+		&i.Ver,
+		&i.Nonce,
+		&i.LastSeenDay,
+	)
 	return i, err
 }
 

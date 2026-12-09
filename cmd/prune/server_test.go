@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -15,8 +17,11 @@ import (
 	"testing"
 	"time"
 
+	lib "github.com/altcha-org/altcha-lib-go/v2"
 	"github.com/goccy/go-json"
 
+	"github.com/meysam81/prune/internal/board"
+	"github.com/meysam81/prune/internal/boardtest"
 	"github.com/meysam81/prune/internal/server"
 )
 
@@ -188,5 +193,191 @@ func TestListenErrorsNeverEchoTheValue(t *testing.T) {
 				t.Fatalf("error %q echoes %q", err, leak)
 			}
 		}
+	}
+}
+
+// boot starts runServer on a loopback listener with a fresh database and
+// returns its base URL and a stop function that cancels and waits for it.
+func boot(t *testing.T, env map[string]string) (base, dbPath string, stop func() error) {
+	t.Helper()
+	dbPath = filepath.Join(t.TempDir(), "prune.db")
+	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "critical")
+	t.Setenv("PRUNE_DB_PATH", dbPath)
+	t.Setenv("PRUNE_ALTCHA_COST", "1000")
+	// Set within one test, an earlier boot's value would carry over.
+	t.Setenv("PRUNE_WEB_ORIGIN", "")
+	t.Setenv("PRUNE_TRUSTED_PROXIES", "")
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- runServer(ctx, "1.2.3", ln) }()
+	var once sync.Once
+	var result error
+	stop = func() error {
+		once.Do(func() {
+			cancel()
+			select {
+			case result = <-done:
+			case <-time.After(15 * time.Second):
+				result = errors.New("runServer did not return after cancel")
+			}
+		})
+		return result
+	}
+	t.Cleanup(func() { _ = stop() })
+	return "http://" + ln.Addr().String(), dbPath, stop
+}
+
+func TestServerRefusesWithoutDBPath(t *testing.T) {
+	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "info")
+	t.Setenv("PRUNE_DB_PATH", "")
+	read := captureStderr(t)
+	err := runServer(t.Context(), "1.2.3", nil)
+	out := read()
+	if !errors.Is(err, errReported) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(out, "PRUNE_DB_PATH") {
+		t.Fatalf("stderr does not name PRUNE_DB_PATH:\n%s", out)
+	}
+	for _, other := range []string{"PRUNE_LISTEN", "PRUNE_ALTCHA_COST", "PRUNE_MAX_BOARDS", "PRUNE_WEB_ORIGIN"} {
+		if strings.Contains(out, other) {
+			t.Fatalf("stderr names %s too:\n%s", other, out)
+		}
+	}
+}
+
+func TestServerRefusesBadAltchaCost(t *testing.T) {
+	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "info")
+	t.Setenv("PRUNE_DB_PATH", filepath.Join(t.TempDir(), "prune.db"))
+	t.Setenv("PRUNE_ALTCHA_COST", "60000")
+	read := captureStderr(t)
+	err := runServer(t.Context(), "1.2.3", nil)
+	out := read()
+	if !errors.Is(err, errReported) || !strings.Contains(out, "PRUNE_ALTCHA_COST") || strings.Contains(out, "60000") {
+		t.Fatalf("err = %v, stderr:\n%s", err, out)
+	}
+}
+
+func TestServerRefusesUnusableDatabase(t *testing.T) {
+	dir := "nodir-" + "s3cr3t-dir"
+	path := filepath.Join(t.TempDir(), dir, "prune.db")
+	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
+	t.Setenv("PRUNE_LOG_LEVEL", "info")
+	t.Setenv("PRUNE_DB_PATH", path)
+	read := captureStderr(t)
+	err := runServer(t.Context(), "1.2.3", nil)
+	out := read()
+	if err == nil {
+		t.Fatal("started with an unusable database")
+	}
+	for _, leak := range []string{dir, "prune.db", filepath.Dir(path)} {
+		if strings.Contains(err.Error(), leak) || strings.Contains(out, leak) {
+			t.Fatalf("path fragment %q leaked: err %q, stderr:\n%s", leak, err, out)
+		}
+	}
+	if !strings.Contains(out, "open") {
+		t.Fatalf("the failing step is not logged:\n%s", out)
+	}
+}
+
+func TestServerServesBoardAPI(t *testing.T) {
+	base, _, _ := boot(t, nil)
+	var ch struct {
+		Parameters struct {
+			Algorithm string `json:"algorithm"`
+		} `json:"parameters"`
+	}
+	if err := json.Unmarshal(get(t, base+"/api/v1/altcha/challenge"), &ch); err != nil || ch.Parameters.Algorithm == "" {
+		t.Fatalf("challenge: %v %+v", err, ch)
+	}
+	resp, err := http.Get(base + "/api/v1/board") //nolint:noctx // loopback test
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // test
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("GET /board without a header = %d", resp.StatusCode)
+	}
+}
+
+// createBoard creates the board of kit secret 00..0f over HTTP, solving the
+// server's challenge.
+func createBoard(t *testing.T, base string) {
+	t.Helper()
+	var ch lib.Challenge
+	if err := json.Unmarshal(get(t, base+"/api/v1/altcha/challenge"), &ch); err != nil {
+		t.Fatal(err)
+	}
+	sol, err := lib.SolveChallenge(lib.SolveChallengeOptions{Challenge: ch, DeriveKey: lib.DeriveKeyPBKDF2(), Timeout: time.Minute})
+	if err != nil || sol == nil {
+		t.Fatalf("solve: %v", err)
+	}
+	raw, err := json.Marshal(lib.Payload{Challenge: ch, Solution: *sol})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := base64.RawURLEncoding
+	body, err := json.Marshal(board.PutRequest{Envelope: &board.Envelope{V: 1, Ver: 1,
+		N: e.EncodeToString(make([]byte, 12)), Ct: e.EncodeToString(make([]byte, 32))},
+		Altcha: base64.StdEncoding.EncodeToString(raw)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := make([]byte, 16)
+	for i := range secret {
+		secret[i] = byte(i)
+	}
+	k := boardtest.DeriveKeys(secret)
+	req, err := http.NewRequest(http.MethodPut, base+"/api/v1/board", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", boardtest.AuthHeader(k, "PUT", time.Now().Unix(), body, true))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // test
+	if resp.StatusCode != http.StatusCreated {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("create = %d %s", resp.StatusCode, b)
+	}
+}
+
+func TestMetricsExposesBoards(t *testing.T) {
+	base, _, _ := boot(t, nil)
+	if out := string(get(t, base+"/metrics")); !strings.Contains(out, "\nprune_boards 0\n") {
+		t.Fatalf("before a create:\n%s", out)
+	}
+	createBoard(t, base)
+	if out := string(get(t, base+"/metrics")); !strings.Contains(out, "\nprune_boards 1\n") {
+		t.Fatalf("after a create:\n%s", out)
+	}
+}
+
+func TestServerStopsCleanlyOnCancel(t *testing.T) {
+	base, dbPath, stop := boot(t, nil)
+	createBoard(t, base)
+	if err := stop(); err != nil {
+		t.Fatalf("runServer after cancel: %v", err)
+	}
+	// The pool is closed after the goroutines: the WAL is folded into the
+	// database (empty or gone) and the data is there.
+	if fi, err := os.Stat(dbPath + "-wal"); err == nil && fi.Size() != 0 {
+		t.Fatalf("-wal holds %d bytes after a clean stop", fi.Size())
+	}
+	if fi, err := os.Stat(dbPath); err != nil || fi.Size() == 0 {
+		t.Fatalf("database: %v", err)
 	}
 }

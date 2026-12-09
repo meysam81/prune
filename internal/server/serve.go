@@ -18,6 +18,11 @@ import (
 // manager's stop timeout must be longer.
 const ShutdownTimeout = 10 * time.Second
 
+// WriteTimeout is how long a response has to be written. net/http starts the
+// clock when the request headers are in, so a handler that reads a slow body
+// restarts it (http.ResponseController.SetWriteDeadline) once the body is read.
+const WriteTimeout = 30 * time.Second
+
 // NewHTTPServer returns the hardened server: bounded header, read, write and
 // idle times, and a 16 KiB header cap. The caller sets the rest.
 func NewHTTPServer(h http.Handler) *http.Server {
@@ -25,7 +30,7 @@ func NewHTTPServer(h http.Handler) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      WriteTimeout,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}

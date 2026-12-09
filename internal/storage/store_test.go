@@ -54,6 +54,9 @@ func TestCreateThenReadWritesDays(t *testing.T) {
 	if h.Ver != 1 || h.LastSeenDay != 20000 || !bytes.Equal(h.PublicKey, bytes.Repeat([]byte{1}, 32)) {
 		t.Fatalf("header = %+v", h)
 	}
+	if !bytes.Equal(h.Nonce, sample(1, 20000).Nonce) {
+		t.Fatalf("header nonce after Create = %x", h.Nonce)
+	}
 	r, err := s.Read(t.Context(), id(1))
 	if err != nil || r.Ver != 1 || len(r.Nonce) != 12 || len(r.Ct) != 32 {
 		t.Fatalf("record = %+v, %v", r, err)
@@ -106,6 +109,9 @@ func TestUpdateCompareAndSwap(t *testing.T) {
 	h, _ := s.Header(t.Context(), id(1))
 	if r.Ver != 2 || r.Ct[0] != 2 || h.LastSeenDay != 5 {
 		t.Fatalf("record = %+v header = %+v", r, h)
+	}
+	if h.Ver != 2 || !bytes.Equal(h.Nonce, upd(2).Nonce) {
+		t.Fatalf("header nonce after Update = %x (ver %d)", h.Nonce, h.Ver)
 	}
 }
 
