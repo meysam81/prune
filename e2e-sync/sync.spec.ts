@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { API, expect, test } from "./fixtures";
-import { holdTransferSlots } from "./raw";
+import { holdUploadSlots } from "./raw";
 import {
   addTask,
   closeSync,
@@ -107,16 +107,11 @@ test("a second tab opened after turn-on is Synced and sends no create (navigator
   expect(device.board("PUT").map((c) => c.status)).toEqual([201]);
 });
 
-// FINDING F1: a tab that is open while a sibling turns sync on (its start() runs while the sibling's
-// flow holds the lock) shows "Syncing" until the 60 s poll: nothing re-runs it when the flow ends.
-// The tab that loses the lock at a reload does the same, but only when it loses: not deterministic.
+// Found by this suite (F1) and fixed in prune#12: a tab that is open while a sibling turns sync on
+// used to stay on "Syncing" until the 60 s poll.
 test("a tab that was open before another tab turned sync on becomes Synced promptly", async ({
   context,
 }) => {
-  test.fail(
-    true,
-    "F1: the tab stays on Syncing until the 60 s poll (start() lost the flow lock and nothing retries)",
-  );
   const [a, b] = [await context.newPage(), await context.newPage()];
   await openApp(a);
   await openApp(b);
@@ -458,17 +453,16 @@ test("a browser without Ed25519 gets 'Sync needs a newer browser' and a working 
   await addTask(page, "still works");
 });
 
-test("a kit shown in one tab while another turns sync on is told it will not work", async ({
+test("a kit shown in one tab while another turns sync on is told it will not work, by itself", async ({
   context,
   device,
 }) => {
   const [a, b] = [await context.newPage(), await context.newPage()];
   await openApp(a);
   await openApp(b);
-  const code = await showKit(a);
+  await showKit(a); // never confirmed: this kit is not the board's
   await turnOn(b);
-  await a.getByLabel(/Third group/).fill(thirdGroup(code));
-  await a.getByRole("button", { name: "Continue" }).click();
+  // No Continue: the tab watches for the other tab's turn-on and moves to the manage view.
   await expect(message(a)).toHaveText(ELSEWHERE);
   await expect(a.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
   expect(device.board("PUT").map((c) => c.status)).toEqual([201]);
@@ -491,18 +485,12 @@ test("two tabs press Continue together: one board is created", async ({ context,
   expect(device.board("PUT").map((c) => c.status)).toEqual([201]);
 });
 
-// FINDING F3: the real create takes a moment (proof of work, a round trip), and the loser's refusal
-// is read while the winner's `pending` record still exists, so the store shows the "still finishing
-// something" sentence instead of the lost-race sentence (owner decision 6b) and leaves the kit that
-// will not work on screen. Whether B's check runs before or after A's create ends decides it, so
-// the create is held until B has answered.
+// Found by this suite (F3) and fixed in prune#12: the real create takes a moment, so the loser's
+// second turn-on is read while the winner's `pending` record exists. The create is held until B has
+// answered, so that the order does not depend on timing.
 test("a turn-on that loses the race while the winner's create is in flight is told so", async ({
   context,
 }) => {
-  test.fail(
-    true,
-    "F3: the loser is told 'still finishing something' and keeps the unusable kit on screen",
-  );
   const [a, b] = [await context.newPage(), await context.newPage()];
   await openApp(a);
   await openApp(b);
@@ -531,7 +519,7 @@ test("a turn-on that loses the race while the winner's create is in flight is to
   await expect(b.getByRole("button", { name: "Replace Recovery Kit" })).toBeVisible();
 });
 
-test("a busy transfer gate (503, Retry-After 1) keeps the status on Syncing, never Offline, and sync recovers", async ({
+test("busy upload slots (the push is answered 503, Retry-After 1) keep the status on Syncing, never Offline, and sync recovers", async ({
   page,
   device,
   ip,
@@ -539,10 +527,10 @@ test("a busy transfer gate (503, Retry-After 1) keeps the status on Syncing, nev
   await openApp(page);
   await turnOn(page);
   await closeSync(page);
-  await addTask(page, "waits for the gate");
-  await syncNow(page); // the edit is on the server before the gate closes
-  await addTask(page, "pushed once the gate opens");
-  const releases = await holdTransferSlots(ip);
+  await addTask(page, "before the slots fill");
+  await syncNow(page); // this edit is on the server before the slots fill
+  await addTask(page, "pushed once the slots free");
+  const releases = await holdUploadSlots(ip);
   const seen = new Set<string>();
   try {
     await openSync(page);
@@ -559,7 +547,7 @@ test("a busy transfer gate (503, Retry-After 1) keeps the status on Syncing, nev
   expect(busy[0]!.retryAfter).toBe("1");
   expect([...seen].filter((t) => /Offline|Paused/.test(t))).toEqual([]);
   await waitSynced(page, 30_000);
-  // The push the gate refused went through once it opened.
+  // The push the server refused went through once the slots were free.
   await expect.poll(() => device.board("PUT").at(-1)?.status).toBe(200);
   expect(
     device

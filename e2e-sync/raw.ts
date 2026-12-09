@@ -52,10 +52,10 @@ export function authorization(
 }
 
 /**
- * Holds both transfer slots of one address (two signed uploads that never finish) and returns the
+ * Holds both upload slots of one address (two signed PUT bodies that never finish arriving) and returns the
  * functions that free them. Each hold is a create attempt: it spends one of the address's five tokens.
  */
-export async function holdTransferSlots(ip: string): Promise<Array<() => void>> {
+export async function holdUploadSlots(ip: string): Promise<Array<() => void>> {
   const hold = (): Promise<() => void> =>
     new Promise((resolve, reject) => {
       const body = Buffer.alloc(1000, 0x20);

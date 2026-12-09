@@ -1,6 +1,6 @@
 import { expect, test as base } from "@playwright/test";
 import { API, SITE, nextIp } from "./fixtures";
-import { authorization, holdTransferSlots, newKey } from "./raw";
+import { authorization, holdUploadSlots, newKey } from "./raw";
 
 // The browser client cannot send these (`request()` fixes the method, the headers and refuses a query
 // string), so they go straight at the real server. Each is a difference from the fake API that the
@@ -162,31 +162,39 @@ test("every create attempt is charged, and the limit answers before the key is c
   expect(other.status()).toBe(400);
 });
 
-test("503 with Retry-After 1 while one address holds its two transfer slots", async ({
+test("a third concurrent slow upload from one address is 503 with Retry-After 1; another address is served", async ({
   request,
   ip,
 }) => {
-  const releases = await holdTransferSlots(ip);
+  // A PUT body that is still arriving holds an upload slot (2 per address, 32 on the instance);
+  // the transfer slots are taken only once the body is in.
+  const releases = await holdUploadSlots(ip);
   try {
-    const k = newKey();
-    const res = await request.get(board, {
-      headers: { "x-forwarded-for": ip, authorization: authorization(k, "GET", Buffer.alloc(0)) },
-    });
-    // A GET of an unknown board is answered before the gate; a PUT is not.
-    expect(res.status()).toBe(404);
     const body = Buffer.from("{}");
-    const put = await request.put(board, {
+    const put = (from: string) =>
+      request.put(board, {
+        headers: {
+          "x-forwarded-for": from,
+          "content-type": "application/json",
+          authorization: authorization(newKey(), "PUT", body, { withKey: true }),
+        },
+        data: body,
+      });
+    const third = await put(ip);
+    expect(third.status()).toBe(503);
+    expect(third.headers()["retry-after"]).toBe("1");
+    expect((await third.json()).code).toBe("unavailable");
+    hasDate(third);
+    // Another address has its own upload slots: its (empty) body is read and refused as invalid, not as busy.
+    expect((await put(nextIp())).status()).toBe(400);
+    // Reads are not held up by uploads: a GET from the busy address is answered (unknown board: 404).
+    const get = await request.get(board, {
       headers: {
         "x-forwarded-for": ip,
-        "content-type": "application/json",
-        authorization: authorization(newKey(), "PUT", body, { withKey: true }),
+        authorization: authorization(newKey(), "GET", Buffer.alloc(0)),
       },
-      data: body,
     });
-    expect(put.status()).toBe(503);
-    expect(put.headers()["retry-after"]).toBe("1");
-    expect((await put.json()).code).toBe("unavailable");
-    hasDate(put);
+    expect(get.status()).toBe(404);
   } finally {
     for (const r of releases) r();
   }
