@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -909,60 +908,6 @@ func TestParsePutBoundaries(t *testing.T) {
 	}
 }
 
-func TestTransfersInFlightPut(t *testing.T) {
-	d := newDirect(t)
-	d.seed(1, 1)
-	proxies := prefixes(t, "127.0.0.0/8")
-	addr, _ := rawServer(t, d, func(dp *board.Deps) { dp.Proxies = proxies })
-	hold := func(xff string) net.Conn {
-		auth := boardtest.AuthHeader(kit(), "PUT", d.clk.Now().Unix(), []byte("x"), false)
-		head := fmt.Sprintf("PUT /api/v1/board HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: 5000\r\nX-Forwarded-For: %s\r\n\r\nab", auth, xff)
-		_, c := rawRequest(t, addr, head)
-		return c
-	}
-	probe := func(xff string) int {
-		req, _ := http.NewRequest("GET", "http://"+addr+"/api/v1/board", nil)
-		req.Header.Set("Authorization", d.sign("GET", nil, false))
-		req.Header.Set("X-Forwarded-For", xff)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode == 503 && resp.Header.Get("Retry-After") != "1" {
-			t.Errorf("Retry-After = %q", resp.Header.Get("Retry-After"))
-		}
-		return resp.StatusCode
-	}
-	waitFor := func(xff string, want int) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for probe(xff) != want {
-			if time.Now().After(deadline) {
-				t.Fatalf("%s never answered %d", xff, want)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	a1, a2 := hold("198.51.100.1"), hold("198.51.100.1")
-	waitFor("198.51.100.1", 503) // two PUT bodies hold both slots of that IP
-	if got := probe("198.51.100.2"); got != 200 {
-		t.Fatalf("another IP = %d", got)
-	}
-	var rest []net.Conn
-	for _, xff := range []string{"198.51.100.2", "198.51.100.2", "198.51.100.3", "198.51.100.3", "198.51.100.4", "198.51.100.4"} {
-		rest = append(rest, hold(xff))
-	}
-	waitFor("198.51.100.5", 503) // eight held: a ninth, from a fifth IP, is refused
-	// A disconnect mid-upload frees the slots.
-	_ = a1.Close()
-	_ = a2.Close()
-	waitFor("198.51.100.1", 200)
-	for _, c := range rest {
-		_ = c.Close()
-	}
-}
-
 func TestLogsCarryNoIdentifiers(t *testing.T) {
 	svc := newAltcha(t)
 	d := newDirect(t, withAltcha(svc))
@@ -1062,7 +1007,7 @@ func TestParserPanicIs400AndSlotIsReleased(t *testing.T) {
 	svc := newAltcha(t)
 	d := newDirect(t, withAltcha(svc))
 	d.seed(1, 1)
-	board.SetParser(d.h, func([]byte) (board.PutRequest, board.Record, error) { panic("parser bug: index out of range") })
+	board.SetParser(d.h, func(b []byte) (board.PutRequest, board.Record, error) { panic("decoder read " + string(b)) })
 	secret := []byte(`{"baseVer":1,"envelope":{"secret-ciphertext":"c2VjcmV0"}}`)
 
 	// More panics than the 2 slots per IP: each must give its slot back.
@@ -1086,7 +1031,11 @@ func TestParserPanicIs400AndSlotIsReleased(t *testing.T) {
 	if !strings.Contains(out, "parser panicked") {
 		t.Fatalf("the panic was not logged:\n%s", out)
 	}
-	if w := contains(out, "secret-ciphertext", "c2VjcmV0"); w != "" {
-		t.Fatalf("log carries the body (%q)", w)
+	// A parser panic value can carry bytes of the body: only its type is logged.
+	if w := contains(out, "secret-ciphertext", "c2VjcmV0", "decoder read"); w != "" {
+		t.Fatalf("log carries the panic value or the body (%q)", w)
+	}
+	if !strings.Contains(out, `"panic_type":"string"`) {
+		t.Fatalf("the panic type is not logged:\n%s", out)
 	}
 }

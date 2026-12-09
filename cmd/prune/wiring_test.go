@@ -250,3 +250,34 @@ func TestWiringHousekeeperRuns(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// The housekeeper runs on the injected clock, not on the wall clock.
+func TestWiringHousekeeperUsesTheServerClock(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "prune.db")
+	st, err := storage.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Created today and never seen again: only a clock 40 days ahead reaps it.
+	err = st.Create(t.Context(), board.NewRecord{ID: board.ID{1}, PublicKey: make([]byte, 32),
+		Record: board.Record{Ver: 1, Nonce: make([]byte, 12), Ct: make([]byte, 32)}, Day: storage.Day(time.Now())}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	clk := &testClock{}
+	clk.offset.Store(int64(40 * 24 * time.Hour))
+	origNow, origReap := nowFn, reapEvery
+	t.Cleanup(func() { nowFn, reapEvery = origNow, origReap })
+	nowFn, reapEvery = clk.Now, 20*time.Millisecond
+	base, _, _ := boot(t, map[string]string{"PRUNE_DB_PATH": dbPath})
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(string(get(t, base+"/metrics")), "\nprune_boards 0\n") {
+		if time.Now().After(deadline) {
+			t.Fatal("the board was not reaped on the injected clock")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

@@ -36,7 +36,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.unavailable(w, "read", err, 5)
+		h.fault(w, "read", err)
 		return
 	}
 	w.Header().Set("ETag", etag(rec.Ver, rec.Nonce))
@@ -54,7 +54,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	removed, err := h.d.Store.Delete(r.Context(), a.ID)
 	if err != nil {
-		h.unavailable(w, "delete", err, 5)
+		h.fault(w, "delete", err)
 		return
 	}
 	if !removed {

@@ -15,7 +15,7 @@ func (h *Handler) challenge(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, err := h.d.Altcha.NewChallenge()
 	if err != nil {
-		h.unavailable(w, "challenge", err, 5)
+		h.fault(w, "challenge", err)
 		return
 	}
 	noStore(w)

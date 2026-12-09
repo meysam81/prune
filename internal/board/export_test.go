@@ -31,3 +31,9 @@ func SetParser(h *Handler, f func([]byte) (PutRequest, Record, error)) { h.parse
 
 // AcquireForTest takes a transfer slot for an address, as an upload would.
 func AcquireForTest(h *Handler, a netip.Addr) (func(), bool) { return h.gate.Acquire(a) }
+
+// AcquireUploadForTest takes an upload slot for an address.
+func AcquireUploadForTest(h *Handler, a netip.Addr) (func(), bool) { return h.uploads.Acquire(a) }
+
+// Held is the number of upload and transfer slots in use.
+func Held(h *Handler) (uploads, transfers int) { return h.uploads.InUse(), h.gate.InUse() }

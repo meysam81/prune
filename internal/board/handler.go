@@ -62,7 +62,8 @@ type Handler struct {
 	challenges *limit.Window[netip.Addr]
 	creates    *limit.Window[netip.Addr]
 	committed  *limit.Window[ID]
-	gate       *limit.Gate[netip.Addr]
+	gate       *limit.Gate[netip.Addr] // transfers: GET responses and PUTs whose body has arrived
+	uploads    *limit.Gate[netip.Addr] // PUT bodies still arriving
 
 	// parse decodes a PUT body; a field so a test can make it panic.
 	parse func([]byte) (PutRequest, Record, error)
@@ -89,6 +90,7 @@ func New(d Deps) *Handler {
 		creates:    limit.NewWindow[netip.Addr](CreatesPerIPPerHour, time.Hour, maxLimiterKeys, d.Now),
 		committed:  limit.NewWindow[ID](CommittedPerHour, time.Hour, d.MaxBoards+committedSlack, d.Now),
 		gate:       limit.NewGate[netip.Addr](TransfersInstance, TransfersPerIP),
+		uploads:    limit.NewGate[netip.Addr](UploadsInstance, UploadsPerIP),
 		parse:      parsePut,
 	}
 }
@@ -98,27 +100,9 @@ func New(d Deps) *Handler {
 func (h *Handler) Routes() server.RouteFunc {
 	return func(api chi.Router) {
 		api.Get("/altcha/challenge", h.challenge)
-		api.With(bodyLimit(MaxPutBody)).Put("/board", h.put)
-		api.With(bodyLimit(MaxOtherBody)).Get("/board", h.get)
-		api.With(bodyLimit(MaxOtherBody)).Delete("/board", h.delete)
-	}
-}
-
-// bodyLimit is server.BodyLimit plus Connection: close while a body may be
-// unread. Without it net/http drains up to 256 KiB of an unread body before
-// it sends the response, so a refusal (401, 404, 413) would wait for a client
-// that sends its body slowly or never. readBody lifts the header once the
-// body is consumed.
-func bodyLimit(n int64) func(http.Handler) http.Handler {
-	limited := server.BodyLimit(n)
-	return func(next http.Handler) http.Handler {
-		inner := limited(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.ContentLength != 0 {
-				w.Header().Set("Connection", "close")
-			}
-			inner.ServeHTTP(w, r)
-		})
+		api.With(server.BodyLimit(MaxPutBody)).Put("/board", h.put)
+		api.With(server.BodyLimit(MaxOtherBody)).Get("/board", h.get)
+		api.With(server.BodyLimit(MaxOtherBody)).Delete("/board", h.delete)
 	}
 }
 
@@ -132,7 +116,7 @@ func (h *Handler) Sweep() {
 // TrackedKeys is the number of limiter keys held in memory (a diagnostic, and
 // how a test sees the sweeper work).
 func (h *Handler) TrackedKeys() int {
-	return h.challenges.Len() + h.creates.Len() + h.committed.Len()
+	return h.challenges.Len() + h.creates.Len() + h.committed.Len() + h.gate.Len() + h.uploads.Len()
 }
 
 // RunSweeper sweeps every interval until ctx ends.
@@ -168,14 +152,15 @@ func (h *Handler) clientIP(r *http.Request) netip.Addr {
 func noStore(w http.ResponseWriter) { w.Header().Set("Cache-Control", "no-store") }
 
 // unavailable answers a store or internal fault: logged without identifiers,
-// 503 with a Retry-After of retry seconds.
-func (h *Handler) unavailable(w http.ResponseWriter, op string, err error, retry int) {
+// 503 with Retry-After of retry seconds and the message that fits that delay.
+func (h *Handler) unavailable(w http.ResponseWriter, op string, err error, retry int, msg string) {
 	h.log.Error().Str("op", op).Err(err).Msg("board request failed")
-	msg := httperr.MsgBusy
-	if retry >= 60 {
-		msg = httperr.MsgUnavailable
-	}
 	httperr.WriteRetry(w, http.StatusServiceUnavailable, httperr.CodeUnavailable, msg, retry)
+}
+
+// fault is unavailable for a store or internal fault: retry in a few seconds.
+func (h *Handler) fault(w http.ResponseWriter, op string, err error) {
+	h.unavailable(w, op, err, 5, httperr.MsgBusy)
 }
 
 func invalid(w http.ResponseWriter) {
@@ -217,7 +202,7 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request, method st
 		httperr.NotFound(w)
 		return a, hdr, false, false
 	case err != nil:
-		h.unavailable(w, "header", err, 5)
+		h.fault(w, "header", err)
 		return a, hdr, false, false
 	}
 	if !a.Verify(method, hdr.PublicKey) {
@@ -237,7 +222,7 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request, method st
 func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, a Auth, maxBytes int64) ([]byte, bool) {
 	rc := http.NewResponseController(w)
 	if err := rc.SetReadDeadline(time.Now().Add(h.timeout)); err != nil {
-		h.unavailable(w, "read deadline", err, 5)
+		h.fault(w, "read deadline", err)
 		return nil, false
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
@@ -254,7 +239,7 @@ func (h *Handler) readBody(w http.ResponseWriter, r *http.Request, a Auth, maxBy
 	// The server's write clock started with the headers: give the answer its
 	// whole window now that a slow upload is over.
 	if err := rc.SetWriteDeadline(time.Now().Add(server.WriteTimeout)); err != nil {
-		h.unavailable(w, "write deadline", err, 5)
+		h.fault(w, "write deadline", err)
 		return nil, false
 	}
 	if sha256.Sum256(body) != a.D {

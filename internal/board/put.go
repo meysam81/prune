@@ -105,32 +105,54 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) {
 	h.create(w, r, a)
 }
 
-// readPut reads the body (the caller holds a transfer slot) and parses it.
-func (h *Handler) readPut(w http.ResponseWriter, r *http.Request, a Auth) (req PutRequest, rec Record, ok bool) {
-	body, ok := h.readBody(w, r, a, MaxPutBody)
-	if !ok {
-		return req, rec, false
-	}
-	req, rec, err := h.parseBody(body)
-	if err != nil {
-		refuseParse(w, err)
-		return req, rec, false
-	}
-	return req, rec, true
-}
-
 // parseBody runs the parser and turns a panic in it into a refusal: the body
 // is attacker bytes and a decoder bug must never take a request, let alone a
-// transfer slot, down with it. The log carries the panic value (a runtime
-// error text), never the body.
+// transfer slot, down with it. The log carries the panic's type, never its
+// value or the body: a parser's panic text can quote the bytes it choked on.
 func (h *Handler) parseBody(body []byte) (req PutRequest, rec Record, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			h.log.Error().Str("panic", fmt.Sprint(v)).Msg("request body parser panicked")
+			h.log.Error().Str("panic_type", fmt.Sprintf("%T", v)).Msg("request body parser panicked")
 			req, rec, err = PutRequest{}, Record{}, errBadRequest
 		}
 	}()
 	return h.parse(body)
+}
+
+// servePut receives a PUT body and hands it parsed to handle. While the body
+// is arriving the request holds an upload slot and no transfer slot, so a slow
+// uploader cannot starve other boards' transfers; the upload slot is given back
+// the moment the body is in (or fails), and only then is a transfer slot taken
+// and held until handle returns. Every slot is released by a defer.
+func (h *Handler) servePut(w http.ResponseWriter, r *http.Request, a Auth, handle func(PutRequest, Record)) {
+	if !jsonContentType(r) {
+		unsupportedMedia(w)
+		return
+	}
+	ip := h.clientIP(r)
+	uploadDone, got := h.uploads.Acquire(ip)
+	if !got {
+		busy(w)
+		return
+	}
+	defer uploadDone()
+	body, ok := h.readBody(w, r, a, MaxPutBody)
+	uploadDone() // idempotent: the upload is over, whatever happened
+	if !ok {
+		return
+	}
+	release, got := h.gate.Acquire(ip)
+	if !got {
+		busy(w) // the body that arrived is dropped
+		return
+	}
+	defer release()
+	req, rec, err := h.parseBody(body)
+	if err != nil {
+		refuseParse(w, err)
+		return
+	}
+	handle(req, rec)
 }
 
 func (h *Handler) update(w http.ResponseWriter, r *http.Request, a Auth) {
@@ -138,24 +160,14 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request, a Auth) {
 		rateLimited(w, retry)
 		return
 	}
-	if !jsonContentType(r) {
-		unsupportedMedia(w)
-		return
-	}
-	release, got := h.gate.Acquire(h.clientIP(r))
-	if !got {
-		busy(w)
-		return
-	}
-	defer release()
-	req, rec, ok := h.readPut(w, r, a)
-	if !ok {
-		return
-	}
+	h.servePut(w, r, a, func(req PutRequest, rec Record) { h.applyUpdate(w, r, a, req, rec) })
+}
+
+func (h *Handler) applyUpdate(w http.ResponseWriter, r *http.Request, a Auth, req PutRequest, rec Record) {
 	if rec.Ver > req.BaseVer {
 		won, err := h.d.Store.Update(r.Context(), a.ID, req.BaseVer, rec, dayOf(h.d.Now()))
 		if err != nil {
-			h.unavailable(w, "update", err, 5)
+			h.fault(w, "update", err)
 			return
 		}
 		if won {
@@ -172,7 +184,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request, a Auth) {
 		return
 	}
 	if err != nil {
-		h.unavailable(w, "read", err, 5)
+		h.fault(w, "read", err)
 		return
 	}
 	env := envelope(cur)
@@ -189,7 +201,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, a Auth) {
 	}
 	n, err := h.d.Store.Count(r.Context())
 	if err != nil {
-		h.unavailable(w, "count", err, 5)
+		h.fault(w, "count", err)
 		return
 	}
 	if n >= h.d.MaxBoards {
@@ -204,20 +216,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, a Auth) {
 		unauthorized(w)
 		return
 	}
-	if !jsonContentType(r) {
-		unsupportedMedia(w)
-		return
-	}
-	release, got := h.gate.Acquire(h.clientIP(r))
-	if !got {
-		busy(w)
-		return
-	}
-	defer release()
-	req, rec, ok := h.readPut(w, r, a)
-	if !ok {
-		return
-	}
+	h.servePut(w, r, a, func(req PutRequest, rec Record) { h.applyCreate(w, r, a, req, rec) })
+}
+
+func (h *Handler) applyCreate(w http.ResponseWriter, r *http.Request, a Auth, req PutRequest, rec Record) {
 	if req.BaseVer != 0 {
 		invalid(w)
 		return
@@ -225,7 +227,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, a Auth) {
 	if !h.spendProof(w, r, req.Altcha) {
 		return
 	}
-	err = h.d.Store.Create(r.Context(), NewRecord{ID: a.ID, PublicKey: a.Key, Record: rec, Day: dayOf(h.d.Now())}, h.d.MaxBoards)
+	err := h.d.Store.Create(r.Context(), NewRecord{ID: a.ID, PublicKey: a.Key, Record: rec, Day: dayOf(h.d.Now())}, h.d.MaxBoards)
 	switch {
 	case errors.Is(err, ErrExists):
 		// A lost create race: the caller's key is unproven here, so no board.
@@ -233,7 +235,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, a Auth) {
 	case errors.Is(err, ErrFull):
 		httperr.Write(w, http.StatusInsufficientStorage, httperr.CodeFull, httperr.MsgFull)
 	case err != nil:
-		h.unavailable(w, "create", err, 5)
+		h.fault(w, "create", err)
 	default:
 		h.committed.Charge(a.ID, int64(len(rec.Ct)))
 		httperr.WriteJSON(w, http.StatusCreated, PutResponse{Ver: rec.Ver})
@@ -254,7 +256,7 @@ func (h *Handler) spendProof(w http.ResponseWriter, r *http.Request, payload str
 	case errors.Is(err, altcha.ErrInvalid), errors.Is(err, altcha.ErrReplayed):
 		httperr.Write(w, http.StatusBadRequest, httperr.CodeAltcha, httperr.MsgAltcha)
 	default:
-		h.unavailable(w, "altcha", err, 60)
+		h.unavailable(w, "altcha", err, 60, httperr.MsgUnavailable)
 	}
 	return false
 }

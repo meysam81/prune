@@ -357,3 +357,5 @@ func withProxies(t *testing.T, cidrs ...string) directOpt {
 }
 
 var ip = netip.MustParseAddr
+
+func netipAddr(s string) netip.Addr { return netip.MustParseAddr(s) }
