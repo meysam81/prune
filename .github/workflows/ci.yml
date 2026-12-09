@@ -187,6 +187,8 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL || 'http://localhost:4321' }}
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
+      # After test:e2e, never beside it: both use dist/ (this one rebuilds it as the sync build).
+      - run: bun run test:e2e:ui
 
   pr-title:
     if: github.event_name == 'pull_request'

@@ -212,6 +212,29 @@ test.describe("the dialog follows the status", () => {
   });
 });
 
+test.describe("the Data menu", () => {
+  test("the purge confirmation tells a syncing device that an edit elsewhere comes back", async ({
+    page,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.getByLabel("New task").fill("doomed task");
+    await page.getByLabel("New task").press("Enter");
+    await page.getByRole("button", { name: "Task actions" }).first().click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByText("Task deleted.").waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    let message = "";
+    page.once("dialog", (d) => {
+      message = d.message();
+      void d.dismiss();
+    });
+    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
+    expect(message).toContain("A task edited on another device after this comes back.");
+  });
+});
+
 test.describe("what the dialog says out loud", () => {
   test("a replaced kit is said inside the dialog too", async ({ page }) => {
     await open(page);
