@@ -46,14 +46,36 @@ async function defaultRoundTrip(pair: CryptoKeyPair): Promise<CryptoKeyPair> {
   }
 }
 
-/** True or false is an answer; null is a store that did not answer (see `probeSync`). */
+/**
+ * The only errors that mean "this browser cannot do it": an unknown algorithm (NotSupportedError),
+ * unusable usages (SyntaxError), a key that cannot sign (InvalidAccessError). Anything else, an
+ * OperationError above all (WebKit throws it from generateKey now and then), is transient.
+ */
+const DEFINITE_NO = new Set(["NotSupportedError", "SyntaxError", "InvalidAccessError"]);
+const isNo = (err: unknown): boolean => err instanceof DOMException && DEFINITE_NO.has(err.name);
+
+const CRYPTO_ATTEMPTS = 3;
+
+/** Runs one crypto call, again after a transient failure; a definite no or the last error throws. */
+async function retryCrypto<T>(call: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (err) {
+      if (isNo(err) || attempt >= CRYPTO_ATTEMPTS) throw err;
+    }
+  }
+}
+
+/** True or false is an answer; null is "could not tell" (see `probeSync`). */
 async function check(deps: ProbeDeps): Promise<boolean | null> {
   if (!deps.roundTrip && typeof indexedDB === "undefined") return false;
+  if (!deps.generate && typeof crypto?.subtle === "undefined") return false;
   let pair: CryptoKeyPair;
   try {
-    pair = await (deps.generate ?? defaultGenerate)();
-  } catch {
-    return false; // the browser answered "no" to Ed25519 (or has no WebCrypto subtle)
+    pair = await retryCrypto(deps.generate ?? defaultGenerate);
+  } catch (err) {
+    return isNo(err) ? false : null;
   }
   let back: CryptoKeyPair;
   try {
@@ -63,8 +85,12 @@ async function check(deps: ProbeDeps): Promise<boolean | null> {
     return err instanceof DOMException && err.name === "DataCloneError" ? false : null;
   }
   const message = new TextEncoder().encode("prune/v1/probe");
-  const sig = await crypto.subtle.sign("Ed25519", back.privateKey, message);
-  return crypto.subtle.verify("Ed25519", back.publicKey, sig, message);
+  try {
+    const sig = await retryCrypto(() => crypto.subtle.sign("Ed25519", back.privateKey, message));
+    return await retryCrypto(() => crypto.subtle.verify("Ed25519", back.publicKey, sig, message));
+  } catch (err) {
+    return isNo(err) ? false : null;
+  }
 }
 
 export async function probeSync(deps: ProbeDeps = {}): Promise<boolean | null> {
@@ -75,7 +101,7 @@ export async function probeSync(deps: ProbeDeps = {}): Promise<boolean | null> {
   try {
     return await Promise.race([check(deps), timeout]);
   } catch {
-    return false; // a key pair that cannot sign or verify
+    return null;
   } finally {
     clearTimeout(timer);
   }
