@@ -44,3 +44,13 @@ export function doneThisWeek(tasks: Iterable<Task>, now: number): number {
   for (const t of tasks) if (t.completedAt !== null && Date.parse(t.completedAt) >= start) n++;
   return n;
 }
+
+/**
+ * Epoch ms of the next local 00:00 (the first instant of the next local date when
+ * 00:00 does not exist). Built from the date parts, never `24h - msSinceMidnight`,
+ * so a 23 or 25 hour day lands on the right date.
+ */
+export function nextLocalMidnight(now: number): number {
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+}

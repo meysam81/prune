@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { MSG } from "../lib/messages";
+import { readDueInput } from "../lib/due";
 import { INBOX_ID, LIMITS, type Priority, type Status, type Task } from "../lib/model";
 import { titleValid } from "../lib/quickadd";
 import { effectiveProjectId } from "../lib/view";
@@ -13,9 +14,19 @@ const emit = defineEmits<{ close: [] }>();
 
 const store = useBoardStore();
 const DEBOUNCE_MS = 300;
+// A date field emits a complete date per keystroke while a year is typed (0002, 0020, 0202, 2027).
+const DUE_DEBOUNCE_MS = 800;
 
 const dialog = ref<HTMLDialogElement | null>(null);
 const titleInput = ref<HTMLInputElement | null>(null);
+const dueInput = ref<HTMLInputElement | null>(null);
+
+/**
+ * A complete, valid date typed and not saved yet. Its own state with its own commit: it never
+ * goes through the title/notes path, and an empty or half-typed field never becomes a draft.
+ */
+const dueDraft = ref<{ value: string } | null>(null);
+let dueTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Typed text the field shows instead of the store's value. Local state, never a store record. */
 const drafts = reactive(new Map<TextField, string>());
@@ -83,6 +94,47 @@ function commitPending(id: string): void {
   }
 }
 
+/** Saves the date draft; no edit when the task already holds it (a no-op would move updatedAt). */
+function commitDue(id: string): void {
+  clearTimeout(dueTimer);
+  const draft = dueDraft.value;
+  if (draft === null || !live(id) || !store.canEdit) return;
+  if (live(id)?.due !== draft.value) store.editTask(id, { due: draft.value });
+  // The store is the proof: a save that failed keeps the draft in the field.
+  if (live(id)?.due === draft.value) dueDraft.value = null;
+}
+
+function onDueInput(e: Event): void {
+  const id = draftsFor;
+  if (id === null) return;
+  const read = readDueInput((e.target as HTMLInputElement).value);
+  if (read.kind === "ignore") return;
+  dueDraft.value = { value: read.due };
+  clearTimeout(dueTimer);
+  dueTimer = setTimeout(() => commitDue(id), DUE_DEBOUNCE_MS);
+}
+
+/** Leaving the field shows the saved date again: a half-typed value never stays on screen. */
+function onDueBlur(e: Event): void {
+  if (dueDraft.value === null) (e.target as HTMLInputElement).value = task.value?.due ?? "";
+}
+
+/** The only way to remove a date. */
+function clearDue(): void {
+  const id = draftsFor;
+  if (id === null) return;
+  clearTimeout(dueTimer);
+  dueDraft.value = null;
+  if (live(id)?.due != null) store.editTask(id, { due: null });
+  // The button disables itself once the date is gone; focus would fall to the dialog.
+  dueInput.value?.focus();
+}
+
+const dueValue = computed(() => dueDraft.value?.value ?? task.value?.due ?? "");
+const canClear = computed(
+  () => !locked.value && (task.value?.due != null || dueDraft.value !== null),
+);
+
 function onInput(f: TextField, e: Event): void {
   const id = draftsFor;
   if (id === null) return;
@@ -108,9 +160,13 @@ watch(
     }
     if (id !== draftsFor) {
       // One more try for a draft whose save failed, before another task's drafts take over.
-      if (draftsFor !== null) commitPending(draftsFor);
+      if (draftsFor !== null) {
+        commitPending(draftsFor);
+        commitDue(draftsFor);
+      }
       drafts.clear();
       pending.clear();
+      dueDraft.value = null;
       draftsFor = id;
     }
     if (!el.open) el.showModal();
@@ -121,7 +177,9 @@ watch(
 
 /** Saves what can be saved now; an invalid title is skipped, as on close. */
 function flush(): void {
-  if (draftsFor !== null) commitPending(draftsFor);
+  if (draftsFor === null) return;
+  commitPending(draftsFor);
+  commitDue(draftsFor);
 }
 
 /** Saves as the close is asked for: the dialog's `close` event comes a frame later. */
@@ -145,6 +203,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(dueTimer);
   window.removeEventListener("pagehide", flush);
   document.removeEventListener("visibilitychange", onVisibility);
 });
@@ -158,6 +217,7 @@ function onClose(): void {
     pending.delete("title");
   }
   commitPending(id);
+  commitDue(id);
   for (const f of drafts.keys()) if (!pending.has(f)) drafts.delete(f);
   emit("close");
   // The menu's Open item is gone by now, so focus returns to the card itself.
@@ -171,6 +231,7 @@ function remove(): void {
   if (id === null) return;
   // Saved first, so Undo brings the task back with what was typed.
   commitPending(id);
+  commitDue(id);
   store.deleteTask(id);
   if (!live(id)) dialog.value?.close();
 }
@@ -281,6 +342,30 @@ function onProject(e: Event): void {
           <option :value="INBOX_ID">{{ MSG.inbox }}</option>
           <option v-for="p in store.liveProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
+      </div>
+      <div class="field">
+        <label for="panel-due">{{ MSG.due.field }}</label>
+        <div class="due-row">
+          <input
+            id="panel-due"
+            ref="dueInput"
+            type="date"
+            max="9999-12-31"
+            :value="dueValue"
+            :disabled="locked"
+            @input="onDueInput"
+            @blur="onDueBlur"
+          />
+          <button
+            type="button"
+            class="clear"
+            :aria-label="MSG.due.clearLabel"
+            :disabled="!canClear"
+            @click="clearDue"
+          >
+            {{ MSG.due.clear }}
+          </button>
+        </div>
       </div>
       <div class="field">
         <label for="panel-body">Notes</label>
@@ -410,6 +495,24 @@ textarea {
   resize: vertical;
 }
 
+.due-row {
+  display: flex;
+  gap: 8px;
+}
+
+.clear {
+  flex: none;
+  min-height: var(--touch);
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--button-on-card-bg);
+  color: var(--color-text);
+  font-size: var(--text-15);
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .error {
   font-size: var(--text-13);
   color: var(--color-notice-text);
@@ -437,7 +540,8 @@ textarea {
 input:disabled,
 select:disabled,
 textarea:disabled,
-.delete:disabled {
+.delete:disabled,
+.clear:disabled {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }

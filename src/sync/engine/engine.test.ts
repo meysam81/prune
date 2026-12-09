@@ -333,14 +333,22 @@ describe("what the server holds", () => {
     const r = await rig();
     const before = (await state(r))!;
     const newer = await sealBoard({
-      doc: { schemaVersion: SCHEMA_VERSION + 1 } as unknown as BoardDoc,
+      doc: {
+        schemaVersion: SCHEMA_VERSION + 1,
+        projects: [],
+        purged: [],
+        tasks: [{ ...makeTask({ title: "dated" }), due: "2026-12-15" }],
+      } as unknown as BoardDoc,
       dek: r.keys.dek,
       boardId: r.keys.boardId,
       ver: 2,
     });
+    const docBefore = structuredClone(r.dev.port.doc());
     r.server.rollback(r.keys.boardId, newer);
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");
+    // Nothing of the newer document (a dated task) is merged into, or dropped from, the board.
+    expect(r.dev.port.doc()).toEqual(docBefore);
     // Only maxSeenVer advances; ver, document and nonce stay together, from the old record.
     const kept = (await state(r))!;
     expect(kept.maxSeenVer).toBe(2);
@@ -352,6 +360,27 @@ describe("what the server holds", () => {
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");
     expect(r.puts()).toBe(0);
+  });
+
+  test("a stored v2 snapshot does not break the first cycle after the upgrade", async () => {
+    const r = await rig();
+    r.dev.port.add("kept");
+    await r.engine.syncNow();
+    const s = (await state(r))!;
+    const v2 = {
+      ...s.lastServerDoc!,
+      schemaVersion: 2,
+      tasks: s.lastServerDoc!.tasks.map(({ due: _due, ...t }) => t),
+    } as unknown as BoardDoc;
+    await r.dev.store.advanceState(r.keys.boardId, { ...s, lastServerDoc: v2 });
+    const puts = r.puts();
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    expect(r.puts()).toBe(puts + 1);
+    expect((await serverDoc(r)).schemaVersion).toBe(SCHEMA_VERSION);
+    expect(titlesOf(await serverDoc(r))).toEqual(["kept"]);
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(puts + 1);
   });
 
   test("a board that fails the schema pauses unreadable", async () => {

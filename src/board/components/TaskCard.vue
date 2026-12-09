@@ -4,6 +4,7 @@ import { relativeDay } from "../lib/time";
 import type { Status, Task } from "../lib/model";
 import { useBoardStore } from "../stores/board";
 import ActionMenu from "./ActionMenu.vue";
+import DueChip from "./DueChip.vue";
 import PriorityChip from "./PriorityChip.vue";
 
 const props = defineProps<{ task: Task; projectName?: string }>();
@@ -64,6 +65,7 @@ const when = computed(() => {
     </div>
     <div class="meta">
       <PriorityChip :priority="task.priority" />
+      <DueChip :task="task" />
       <span>{{ when }}</span>
       <span v-if="projectName" class="project">{{ projectName }}</span>
     </div>

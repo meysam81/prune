@@ -9,6 +9,7 @@ import {
   type Project,
   type PurgeEntry,
   type Task,
+  SCHEMA_VERSION,
 } from "./model";
 import { boardDocSchema } from "./schema";
 import { effectiveProjectId, tasksInView } from "./view";
@@ -117,11 +118,12 @@ export function genDoc(r: Rand, cfg: GenConfig, normalized: boolean): BoardDoc {
       startedAt: null,
       completedAt: done ? iso(c) : null,
       deletedAt: r() < 0.25 ? iso(u) : null,
+      due: r() < 0.3 ? pick(["2026-12-15", "2026-12-16", "2027-01-01"]) : null,
     });
   }
   const purged: PurgeEntry[] = [];
   for (const id of [...PROJECT_IDS, ...TASK_IDS]) if (r() < 0.2) purged.push({ id, at: iso(T()) });
-  const d: BoardDoc = { schemaVersion: 2, projects, tasks, purged };
+  const d: BoardDoc = { schemaVersion: SCHEMA_VERSION, projects, tasks, purged };
   return normalized ? normalize(d) : d;
 }
 
@@ -167,7 +169,7 @@ export function oracle(docs: BoardDoc[]): BoardDoc {
     } else if (a !== undefined) purged.push({ id, at: a });
   }
   return {
-    schemaVersion: 2,
+    schemaVersion: SCHEMA_VERSION,
     projects: projects.sort(byId),
     tasks: tasks.sort(byId),
     purged: purged.sort(byId),

@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { iso } from "./model";
 import { doneThisWeek, isoWeekStart, localDate, relativeDay } from "./time";
 import { DAY, HOUR, makeTask } from "./test-fixtures";
+import { withTz } from "./test-tz";
 
 const NOW = new Date(2026, 11, 7, 12, 0).getTime();
 const daysAgo = (d: number) => iso(new Date(2026, 11, 7 - d, 12, 0).getTime());
@@ -71,4 +72,12 @@ test("doneThisWeek counts a deleted task completed Monday, skips the Sunday befo
   const sunday = makeTask({ completedAt: iso(Date.parse("2026-10-25T23:59:00+02:00")) });
   const open = makeTask();
   expect(doneThisWeek([monday, sunday, open], now)).toBe(1);
+});
+
+test.each([
+  ["America/Los_Angeles", "2026-12-14"],
+  ["Europe/Tallinn", "2026-12-15"],
+  ["Pacific/Auckland", "2026-12-15"],
+])("localDate of 2026-12-15T07:30Z in %s is %s", (zone, want) => {
+  expect(withTz(zone, () => localDate(Date.parse("2026-12-15T07:30:00Z")))).toBe(want);
 });

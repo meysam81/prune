@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { INBOX_ID, iso, toDoc, type BoardDoc, type Project, type Task } from "./model";
+import {
+  INBOX_ID,
+  iso,
+  toDoc,
+  type BoardDoc,
+  type Project,
+  type Task,
+  SCHEMA_VERSION,
+} from "./model";
 import { canonical, merge, undoMerge } from "./merge";
 import { editTask } from "./ops";
 import { HOUR, T0, boardOf, makeProject, makeTask } from "./test-fixtures";
@@ -12,7 +20,7 @@ const X = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const Y = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const docOf = (tasks: Task[], projects: Project[] = []): BoardDoc => ({
-  schemaVersion: 2,
+  schemaVersion: SCHEMA_VERSION,
   projects,
   tasks,
   purged: [],

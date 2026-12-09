@@ -11,6 +11,11 @@ const store = useBoardStore();
 const sync = __PRUNE_SYNC__ ? useSyncStore() : null;
 const fileInput = ref<HTMLInputElement | null>(null);
 
+function exportDue(): void {
+  const file = store.exportDue();
+  if (file) saveFile(file.filename, file.text, "text/calendar");
+}
+
 function exportJson(): void {
   const { filename, json } = store.exportData();
   saveFile(filename, json, "application/json");
@@ -39,16 +44,32 @@ function purge(): void {
   if (window.confirm(MSG.confirmPurge(tasks, projects, sync?.isOn ?? false))) store.purgeDeleted();
 }
 
+/** `setDesktopReminder` is the first thing this runs: the permission prompt belongs to the click. */
+async function toggleReminders(): Promise<void> {
+  const result = await store.setDesktopReminder(!store.desktopOn);
+  if (result === "blocked") store.notify(MSG.due.remindBlocked);
+  else if (result === "unsupported") store.notify(MSG.due.remindUnsupported);
+}
+
 const items = computed<MenuItem[]>(() => {
   const { tasks, projects } = store.pendingPurge;
   return [
     { label: "Export", onSelect: exportJson },
+    { label: MSG.due.exportDue, onSelect: exportDue, disabled: store.dueExportCount === 0 },
     { label: "Import", onSelect: () => fileInput.value?.click(), disabled: !store.canEdit },
     {
       label: "Remove deleted tasks permanently…",
       onSelect: purge,
       disabled: !store.canEdit || (tasks === 0 && projects === 0),
     },
+    ...(store.desktopSupported
+      ? [
+          {
+            label: store.desktopOn ? MSG.due.stopRemind : MSG.due.remindMe,
+            onSelect: () => void toggleReminders(),
+          },
+        ]
+      : []),
   ];
 });
 </script>

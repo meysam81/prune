@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { canonical } from "./merge";
 import { canonicalDoc, mergeSync } from "./merge-sync";
-import { INBOX_ID, iso, type BoardDoc, type Project, type PurgeEntry, type Task } from "./model";
+import {
+  INBOX_ID,
+  iso,
+  type BoardDoc,
+  type Project,
+  type PurgeEntry,
+  type Task,
+  SCHEMA_VERSION,
+} from "./model";
 import { BASE, GEN_CONFIGS, LAWS, genDoc, lawFailures, mulberry32, type Join } from "./test-merge";
 
 afterEach(() => {
@@ -192,10 +200,11 @@ const task = (u: number, o: Partial<Task> = {}): Task => ({
   startedAt: null,
   completedAt: null,
   deletedAt: null,
+  due: null,
   ...o,
 });
 const doc = (o: Partial<BoardDoc> = {}): BoardDoc => ({
-  schemaVersion: 2,
+  schemaVersion: SCHEMA_VERSION,
   projects: [inbox()],
   tasks: [],
   purged: [],
