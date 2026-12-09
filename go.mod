@@ -7,6 +7,7 @@ require (
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/goccy/go-json v0.10.6
 	github.com/golang-migrate/migrate/v4 v4.20.1
+	github.com/meysam81/x/altcha v0.0.0-20261208160010-4525e583687d
 	github.com/meysam81/x/chimux v0.0.0-20260914104220-b9e8862c3944
 	github.com/meysam81/x/logging v0.0.0-20260914104220-b9e8862c3944
 	github.com/meysam81/x/sqlite v0.0.0-20261208160010-4525e583687d
@@ -17,6 +18,7 @@ require (
 require (
 	cel.dev/expr v0.25.3 // indirect
 	filippo.io/edwards25519 v1.1.1 // indirect
+	github.com/altcha-org/altcha-lib-go/v2 v2.4.1 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
@@ -65,6 +67,7 @@ require (
 	go.uber.org/zap v1.27.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect

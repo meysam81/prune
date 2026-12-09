@@ -2,7 +2,6 @@ package board_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -201,7 +200,7 @@ func TestVerifyWrongLengthKeysNeverPanic(t *testing.T) {
 			t.Fatalf("len %d verified", n)
 		}
 	}
-	pub := ed25519.PublicKey(kit().Pub)
+	pub := kit().Pub
 	a.Sig[0] ^= 1
 	if a.Verify("PUT", pub) {
 		t.Fatal("tampered signature verified")
