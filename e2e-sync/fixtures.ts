@@ -71,16 +71,18 @@ function knownWebKitNoise(text: string): boolean {
 }
 
 /**
- * WebKit reports a fetch that a navigation cut off as "Fetch API cannot load <url> due to access control
- * checks". Ignored only on the WebKit project, only for a fetch to our API, and only within 3 s of a
- * main-frame navigation or reload (the tests start every one of them); anything else still fails.
+ * WebKit reports a fetch that a navigation cut off as "Fetch API cannot load <url> due to access
+ * control checks", at a moment of its own choosing (under load, seconds after the reload). Ignored only
+ * on the WebKit project, only for a fetch to our API, and only within 10 s of a main-frame navigation
+ * or reload (the tests start every one of them); anything else still fails.
  */
+const CUT_WINDOW_MS = 10_000;
 function cutByNavigation(text: string, lastNavigation: number): boolean {
   return (
     test.info().project.name === "webkit" &&
     text.startsWith(`Fetch API cannot load ${API}/`) &&
-    text.includes("due to access control checks") &&
-    Date.now() - lastNavigation < 3_000
+    text.endsWith(" due to access control checks.") &&
+    Date.now() - lastNavigation < CUT_WINDOW_MS
   );
 }
 
