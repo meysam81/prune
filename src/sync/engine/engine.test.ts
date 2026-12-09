@@ -109,6 +109,69 @@ describe("push and pull", () => {
   });
 });
 
+describe("the content-bound validator", () => {
+  test("a restored board with the same ver and another nonce is pulled and merged on the next ordinary poll", async () => {
+    const r = await rig();
+    await r.engine.syncNow(); // an ordinary poll: 304, state holds ver 1 and its nonce
+    expect(r.seen.at(-1)).toEqual({ method: "GET", status: 304 });
+    const before = r.server.board(r.keys.boardId)!;
+    const restored = await sealBoard({
+      doc: toDoc(boardOf([makeTask({ title: "theirs", body: "" })])),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: before.ver,
+    });
+    expect(restored.ver).toBe(before.ver);
+    expect(restored.n).not.toBe(before.n);
+    r.server.rollback(r.keys.boardId, restored);
+    r.dev.port.add("mine");
+    r.seen.length = 0;
+    await r.engine.syncNow(); // no start() in between
+    expect(r.seen[0]).toEqual({ method: "GET", status: 200 });
+    expect(titlesOf(r.dev.port.doc())).toEqual(["mine", "theirs"]);
+    expect(r.server.board(r.keys.boardId)!.ver).toBe(before.ver + 1);
+    expect(titlesOf(await serverDoc(r))).toEqual(["mine", "theirs"]);
+    expect((await state(r))!.lastServerNonce).toBe(r.server.board(r.keys.boardId)!.n);
+  });
+
+  test("the state keeps the nonce of the envelope behind lastServerDoc after a pull, a 409 and a push", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const b = attach(newDevice(), server, a.keys);
+    const nonce = (r: Rig) => state(r).then((s) => s!.lastServerNonce);
+    expect(await nonce(a)).toBe(server.board(a.keys.boardId)!.n); // seeded
+    a.dev.port.add("a1");
+    await a.engine.syncNow(); // own push
+    expect(await nonce(a)).toBe(server.board(a.keys.boardId)!.n);
+    await b.engine.syncNow(); // a pull (b was never synced: no state)
+    expect(await nonce(b)).toBe(server.board(a.keys.boardId)!.n);
+    a.dev.port.add("a2");
+    await a.engine.syncNow();
+    b.dev.port.add("b1"); // b is behind: its PUT gets a 409 carrying a's board
+    await b.engine.syncNow();
+    expect(b.seen.some((s) => s.status === 409)).toBe(true);
+    expect(await nonce(b)).toBe(server.board(a.keys.boardId)!.n);
+  });
+
+  test("a state record without lastServerNonce pulls without If-None-Match", async () => {
+    const r = await rig();
+    await r.engine.syncNow();
+    expect(r.seen.at(-1)).toEqual({ method: "GET", status: 304 }); // control: the nonce is there
+    const s = (await state(r))!;
+    await r.dev.store.advanceState(r.keys.boardId, {
+      ...s,
+      lastServerNonce: undefined as unknown as null, // a record that predates the field
+    });
+    r.seen.length = 0;
+    await r.engine.syncNow();
+    expect(r.seen[0]).toEqual({ method: "GET", status: 200 });
+    expect((await state(r))!.lastServerNonce).toBe(r.server.board(r.keys.boardId)!.n);
+    r.seen.length = 0;
+    await r.engine.syncNow();
+    expect(r.seen).toEqual([{ method: "GET", status: 304 }]);
+  });
+});
+
 describe("a server that replays an older board", () => {
   test("the device keeps its data, heals once, and says so once", async () => {
     const r = await rig();
