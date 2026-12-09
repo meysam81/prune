@@ -146,6 +146,33 @@ describe("start and listeners", () => {
   });
 });
 
+describe("site data blocked", () => {
+  test("a browser that throws on localStorage makes sync unavailable and registers nothing", () => {
+    vi.stubGlobal("window", {
+      get localStorage(): Storage {
+        throw new DOMException("denied", "SecurityError");
+      },
+    });
+    try {
+      setActivePinia(createPinia());
+      const dbl = engineDouble();
+      const sync = useSyncStore();
+      sync.init({
+        engine: dbl.engine,
+        available: true,
+        toast: () => {},
+        win: new EventTarget(),
+        doc: new EventTarget(),
+      });
+      expect(sync.available).toBe(false);
+      expect(sync.ready).toBe(false);
+      expect(dbl.fns.start).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("the probe", () => {
   test("runs once; when it fails the entry actions refuse and no engine call is made", async () => {
     const probe = vi.fn(async () => false);
@@ -184,7 +211,12 @@ describe("turn on", () => {
   test("a marker or a pending record blocks turn on and replace before any engine call and says busy", async () => {
     const withMarker = setup({ status: { kind: "synced" } });
     on(withMarker.kv);
-    expect(await withMarker.sync.turnOn(secret, job())).toEqual({ ok: false, text: M.out.busy });
+    // A marker at submit time means another tab turned sync on first.
+    expect(await withMarker.sync.turnOn(secret, job())).toEqual({
+      ok: false,
+      text: M.out.turnedOnElsewhere,
+      refresh: true,
+    });
     const withPending = setup();
     await withPending.store.savePending({ kind: "create", boardId: BOARD });
     expect(await withPending.sync.turnOn(secret, job())).toEqual({ ok: false, text: M.out.busy });
@@ -192,11 +224,26 @@ describe("turn on", () => {
       ok: false,
       text: M.out.busy,
     });
+    // Sync was turned off, or this device stopped, under the open dialog: show the right view.
     const noMarker = setup();
-    expect(await noMarker.sync.replaceKit(secret, job())).toEqual({ ok: false, text: M.out.busy });
+    expect(await noMarker.sync.replaceKit(secret, job())).toEqual({
+      ok: false,
+      text: "",
+      refresh: true,
+    });
     const stopped = setup({ status: { kind: "stopped" } });
     on(stopped.kv);
-    expect(await stopped.sync.replaceKit(secret, job())).toEqual({ ok: false, text: M.out.busy });
+    expect(await stopped.sync.replaceKit(secret, job())).toEqual({
+      ok: false,
+      text: "",
+      refresh: true,
+    });
+    // On, with a record still pending: the pending check runs before the engine is called.
+    const onPending = setup({ status: { kind: "synced" } });
+    on(onPending.kv);
+    await onPending.store.savePending({ kind: "create", boardId: BOARD });
+    expect(await onPending.sync.replaceKit(secret, job())).toEqual({ ok: false, text: M.out.busy });
+    expect(onPending.dbl.fns.replaceKit).not.toHaveBeenCalled();
     for (const t of [withMarker, withPending, noMarker, stopped]) {
       expect(t.dbl.fns.turnOn).not.toHaveBeenCalled();
       expect(t.dbl.fns.replaceKit).not.toHaveBeenCalled();
@@ -215,7 +262,11 @@ describe("turn on", () => {
   test("a `refused` after another tab turned sync on moves the dialog to the new status", async () => {
     const t = setup();
     t.dbl.fns.turnOn!.mockImplementation(async () => (on(t.kv), { kind: "refused" }));
-    expect(await t.sync.turnOn(secret, job())).toEqual({ ok: false, text: "", refresh: true });
+    expect(await t.sync.turnOn(secret, job())).toEqual({
+      ok: false,
+      text: "Sync was turned on from another tab, with that tab's Recovery Kit. The kit shown here was not used and will not work: keep the other one, or replace the Recovery Kit below.",
+      refresh: true,
+    });
   });
 
   test("a `refused` with the preconditions still holding is the proof refusal", async () => {
@@ -243,10 +294,13 @@ describe("turn on", () => {
 });
 
 describe("replace the kit", () => {
-  test("success returns ok and leaves the toast to the engine's notice", async () => {
+  test("success says Recovery Kit replaced in the dialog too (the engine's notice is the toast)", async () => {
     const t = setup({ status: { kind: "synced" } });
     on(t.kv);
-    expect(await t.sync.replaceKit(secret, job())).toEqual({ ok: true, text: "" });
+    expect(await t.sync.replaceKit(secret, job())).toEqual({
+      ok: true,
+      text: "Recovery Kit replaced",
+    });
   });
 
   test("replaced elsewhere pauses with the replaced sentence and refreshes", async () => {
@@ -323,7 +377,7 @@ describe("join", () => {
     t.dbl.fns.joinWithKit!.mockResolvedValue({ kind: "joined", merged: true });
     expect(await t.sync.join(code)).toEqual({
       ok: true,
-      text: "Merged this device's board into the synced board.",
+      text: "Sync is on. Your synced board is now on this device, merged with what was here.",
     });
     t.dbl.fns.joinWithKit!.mockResolvedValue({ kind: "joined", merged: false });
     expect(await t.sync.join(code)).toEqual({ ok: true, text: "Sync is on." });

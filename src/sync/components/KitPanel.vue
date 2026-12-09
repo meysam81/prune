@@ -31,9 +31,9 @@ defineExpose({ focusInput: () => input.value?.focus() });
 <template>
   <div class="kit">
     <section class="kit-sheet" aria-labelledby="kit-title">
-      <h3 id="kit-title" class="sheet-title">{{ SYNC_MSG.kit.title }}</h3>
+      <h3 id="kit-title" class="sheet-title">{{ SYNC_MSG.kit.printHeading }}</h3>
       <p class="sheet-body">{{ SYNC_MSG.kit.body }}</p>
-      <p class="code" data-testid="kit-code" aria-label="Recovery Kit code">{{ code }}</p>
+      <p class="code" data-testid="kit-code">{{ code }}</p>
     </section>
     <div class="actions">
       <button type="button" class="action" @click="print">
@@ -73,9 +73,9 @@ defineExpose({ focusInput: () => input.value?.focus() });
   gap: 14px;
 }
 
+/* On screen the view's own heading says it; the sheet's title is for the printout. */
 .sheet-title {
-  font-size: var(--text-17);
-  font-weight: 700;
+  display: none;
 }
 
 .sheet-body {
@@ -159,6 +159,11 @@ input {
 <style>
 /* Printing the kit: hide the page, show only the sheet. `:has` keeps this inert elsewhere. */
 @media print {
+  body:has(.kit-sheet) .kit-sheet .sheet-title {
+    display: block;
+    font-weight: 700;
+  }
+
   body:has(.kit-sheet) * {
     visibility: hidden;
   }

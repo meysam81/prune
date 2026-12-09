@@ -40,6 +40,19 @@ test("every verbatim string is exactly as the spec has it", () => {
   expect(M.out.clockOff).toBe("This device's clock is off; prune is correcting for it.");
 });
 
+test("the rows the owner added after the review", () => {
+  expect(M.out.turnedOnElsewhere).toBe(
+    "Sync was turned on from another tab, with that tab's Recovery Kit. The kit shown here was not used and will not work: keep the other one, or replace the Recovery Kit below.",
+  );
+  expect(M.out.merged).toBe(
+    "Sync is on. Your synced board is now on this device, merged with what was here.",
+  );
+  expect(M.privacy.before + M.privacy.link + M.privacy.after).toBe(
+    "How sync handles your data is on the privacy page.",
+  );
+  expect(M.privacy.link).toBe("privacy page");
+});
+
 test("the drafted rows match the plan's table", () => {
   expect(M.intro).toBe(
     "Sync keeps the same board on every device you use. Your board is encrypted on this device before it leaves it. The server can't read it and we can't recover it for you: the Recovery Kit is the only way back in.",

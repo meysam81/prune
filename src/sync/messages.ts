@@ -31,6 +31,12 @@ export const SYNC_MSG = {
   },
   intro:
     "Sync keeps the same board on every device you use. Your board is encrypted on this device before it leaves it. The server can't read it and we can't recover it for you: the Recovery Kit is the only way back in.",
+  privacy: {
+    before: "How sync handles your data is on the ",
+    link: "privacy page",
+    after: ".",
+    opensNew: " (opens in a new tab)",
+  },
   safari:
     "Safari clears this device's data after 7 days unused. Your synced board stays safe; you need your Recovery Kit to restore it. Keep the kit somewhere other than this device.", // V
   unsupported: "Sync needs a newer browser", // V
@@ -80,7 +86,9 @@ export const SYNC_MSG = {
     replaced: "Recovery Kit replaced", // V
     clockOff: "This device's clock is off; prune is correcting for it.", // V
     on: "Sync is on.",
-    merged: "Merged this device's board into the synced board.",
+    merged: "Sync is on. Your synced board is now on this device, merged with what was here.",
+    turnedOnElsewhere:
+      "Sync was turned on from another tab, with that tab's Recovery Kit. The kit shown here was not used and will not work: keep the other one, or replace the Recovery Kit below.",
     rollback:
       "The synced board went back to an earlier version. prune restored it from this device.",
     restart: "That code was already in use, so prune made a new Recovery Kit. Save the new one.",
@@ -103,6 +111,5 @@ export const SYNC_MSG = {
     delete:
       "Type delete to remove your synced board from the server. Other devices will stop syncing; the board stays on every device.",
     deleteField: "Type delete to confirm",
-    working: "Working…",
   },
 } as const;

@@ -201,6 +201,8 @@ export const useSyncStore = defineStore("sync", () => {
   }
 
   const busyOutcome = (): Outcome => ({ ok: false, text: SYNC_MSG.out.busy });
+  /** A turn-on that lost to another tab: the kit on screen was never used. */
+  const raced = (): Outcome => ({ ok: false, text: SYNC_MSG.out.turnedOnElsewhere, refresh: true });
 
   /** A create or replace result the two share. */
   function createFailure(
@@ -221,7 +223,9 @@ export const useSyncStore = defineStore("sync", () => {
     return guarded(async () => {
       if (supported.value === false) return unsupported();
       const pre = await preconditions();
-      if (pre.marker !== null || pre.pending) return busyOutcome();
+      if (pre.pending) return busyOutcome();
+      // Turn on is only offered without a marker, so one here means another tab got there first.
+      if (pre.marker !== null) return raced();
       const r = await engine!.turnOn(secret, job);
       switch (r.kind) {
         case "on":
@@ -233,7 +237,7 @@ export const useSyncStore = defineStore("sync", () => {
           // another tab; only the first is a message about the check.
           const now = await preconditions();
           if (now.pending) return busyOutcome();
-          if (now.marker !== null) return { ok: false, text: "", refresh: true };
+          if (now.marker !== null) return raced();
           return createFailure(r);
         }
         default:
@@ -246,14 +250,17 @@ export const useSyncStore = defineStore("sync", () => {
     return guarded(async () => {
       if (supported.value === false) return unsupported();
       const pre = await preconditions();
-      if (pre.marker === null || status.value.kind === "stopped" || pre.pending) {
-        return busyOutcome();
+      if (pre.pending) return busyOutcome();
+      // Sync was turned off, or this device stopped, since the dialog showed the manage view.
+      if (pre.marker === null || status.value.kind === "stopped") {
+        return { ok: false, text: "", refresh: true };
       }
       const before = pre.marker.boardId;
       const r = await engine!.replaceKit(secret, job);
       switch (r.kind) {
         case "replaced":
-          return { ok: true, text: "" }; // the engine's notice toasts "Recovery Kit replaced"
+          // The engine's notice toasts it; the dialog's live region says it too (it is modal).
+          return { ok: true, text: SYNC_MSG.out.replaced };
         case "replacedElsewhere":
           return { ok: false, text: pauseText("replaced"), refresh: true };
         case "offline":

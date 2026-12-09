@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { newKitSecret, formatKit } from "../crypto/kit";
 import type { AltchaJob } from "../altcha/client";
 import type { Bytes } from "../crypto/bytes";
@@ -19,6 +19,7 @@ const emit = defineEmits<{ close: [] }>();
 const sync = useSyncStore();
 const dialog = ref<HTMLDialogElement | null>(null);
 const heading = ref<HTMLElement | null>(null);
+const kitPanel = ref<InstanceType<typeof KitPanel> | null>(null);
 
 const view = ref<DialogView>("intro");
 const message = ref<{ text: string; ok: boolean } | null>(null);
@@ -46,6 +47,19 @@ const safari = computed(
 const blocked = computed(() => sync.supported === false);
 const status = computed(() => sync.status);
 const pausedReason = computed(() => (status.value.kind === "paused" ? status.value.reason : null));
+
+/** Views that only show state: they follow the status. Kit, join and switch are mid-flow. */
+const FOLLOWS_STATUS: readonly DialogView[] = ["intro", "manage", "gone"];
+
+// Another tab, a poll or "Sync now" can change the status under an open dialog.
+watch(
+  () => [sync.status, sync.marker] as const,
+  () => {
+    if (!dialog.value?.open || !FOLLOWS_STATUS.includes(view.value)) return;
+    const next = viewForStatus(sync.status);
+    if (next !== view.value) setView(next);
+  },
+);
 
 function setView(next: DialogView): void {
   view.value = next;
@@ -107,6 +121,8 @@ function requestClose(): void {
 /** Every close ends here, Esc included. */
 function onClose(): void {
   reset();
+  // Nothing of a kit stays in the page after Esc: the next open starts from the status.
+  view.value = viewForStatus(sync.status);
   emit("close");
 }
 
@@ -136,6 +152,7 @@ async function submitKit(): Promise<void> {
     await freshKit();
     return;
   }
+  if (!out.ok && !out.refresh) void nextTick(() => kitPanel.value?.focusInput());
   after(out, () => {
     dropKit();
     setView("manage");
@@ -216,6 +233,12 @@ defineExpose({ open });
     <section v-if="view === 'intro'" class="view" aria-labelledby="sync-view-title">
       <h3 id="sync-view-title" ref="heading" tabindex="-1">{{ M.buttons.turnOn }}</h3>
       <p>{{ M.intro }}</p>
+      <p>
+        {{ M.privacy.before
+        }}<a href="/privacy/" target="_blank" rel="noopener"
+          >{{ M.privacy.link }}<span class="sr-only">{{ M.privacy.opensNew }}</span></a
+        >{{ M.privacy.after }}
+      </p>
       <p v-if="safari" class="notice">{{ M.safari }}</p>
       <div class="actions">
         <button
@@ -241,7 +264,7 @@ defineExpose({ open });
       <h3 id="sync-view-title" ref="heading" tabindex="-1">{{ M.kit.title }}</h3>
       <p v-if="view === 'rotation-kit'">{{ M.out.replaceIntro }}</p>
       <p v-if="safari" class="notice">{{ M.safari }}</p>
-      <KitPanel :code="code" :busy="sync.busy" @continue="submitKit" />
+      <KitPanel :key="code" ref="kitPanel" :code="code" :busy="sync.busy" @continue="submitKit" />
       <div v-if="retryable" class="actions">
         <button type="button" class="action" :disabled="sync.busy" @click="tryAgain">
           {{ M.buttons.tryAgain }}
@@ -322,7 +345,7 @@ defineExpose({ open });
 
     <!-- manage -->
     <section v-else class="view" aria-labelledby="sync-view-title">
-      <h3 id="sync-view-title" ref="heading" tabindex="-1">{{ statusLabel(status) }}</h3>
+      <h3 id="sync-view-title" ref="heading" tabindex="-1">{{ statusLabel(status) || M.title }}</h3>
       <div class="actions">
         <button type="button" class="action" :disabled="sync.busy" @click="sync.syncNow()">
           {{ M.buttons.syncNow }}
