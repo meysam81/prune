@@ -38,6 +38,8 @@ export const MSG = {
     field: "Due date",
     clear: "Clear",
     clearLabel: "Clear due date",
+    srPrefix: "Due ",
+    overdueSince: (date: string) => `, due ${date}`,
   },
   empty: {
     todo: "Nothing here. Add a task above.",

@@ -17,12 +17,16 @@ test("with sync on, the purge confirm adds the other-device sentence", () => {
 });
 
 test("the due strings", () => {
-  expect(MSG.due).toEqual({
+  expect(MSG.due.srPrefix).toBe("Due ");
+  expect(MSG.due.overdueSince("14 Dec")).toBe(", due 14 Dec");
+  expect({ ...MSG.due, srPrefix: undefined, overdueSince: undefined }).toEqual({
     today: "Today",
     tomorrow: "Tomorrow",
     overdue: "Overdue",
     field: "Due date",
     clear: "Clear",
     clearLabel: "Clear due date",
+    srPrefix: undefined,
+    overdueSince: undefined,
   });
 });

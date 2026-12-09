@@ -249,3 +249,96 @@ test.describe("the date field", () => {
     await expect(panel.getByRole("button", { name: "Clear due date" })).toBeDisabled();
   });
 });
+
+const UUIDS = [1, 2, 3, 4, 5, 6].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
+
+/** One task per chip kind, titles that name the kind. Today is 2026-12-15. */
+function chipBoard() {
+  const [a, b, c, d, e, f] = UUIDS;
+  const mk = (id, title, over) => task({ id, title, ...over });
+  return doc({ id: a, title: "due today", due: "2026-12-15" }, [
+    mk(b, "due tomorrow", { due: "2026-12-16" }),
+    mk(c, "due 20 Dec", { due: "2026-12-20" }),
+    mk(d, "due next year", { due: "2027-01-02" }),
+    mk(e, "overdue one", { due: "2026-12-14" }),
+    mk(f, "done one", {
+      due: "2026-12-14",
+      status: "done",
+      startedAt: STAMP,
+      completedAt: STAMP,
+    }),
+  ]);
+}
+
+const chipOf = (page, title) =>
+  page.locator(`[data-task-id="${chipBoardIds[title]}"] [data-due-kind]`);
+const chipBoardIds = {
+  "due today": UUIDS[0],
+  "due tomorrow": UUIDS[1],
+  "due 20 Dec": UUIDS[2],
+  "due next year": UUIDS[3],
+  "overdue one": UUIDS[4],
+  "done one": UUIDS[5],
+};
+
+test.describe("the chip", () => {
+  test.use({ locale: "en-GB", timezoneId: "Europe/Tallinn" });
+
+  test("reads Today, Tomorrow, 20 Dec, 2 Jan 2027 and Overdue, each with its screen-reader text", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: Date.parse("2026-12-15T10:00:00+02:00") });
+    await seedBoard(page, chipBoard());
+    const want = [
+      ["due today", "today", "Due Today"],
+      ["due tomorrow", "tomorrow", "Due Tomorrow"],
+      ["due 20 Dec", "date", "Due 20 Dec"],
+      ["due next year", "date", "Due 2 Jan 2027"],
+      ["overdue one", "overdue", "Overdue, due 14 Dec"],
+    ];
+    for (const [title, kind, text] of want) {
+      const chip = chipOf(page, title);
+      await expect(chip).toHaveAttribute("data-due-kind", kind);
+      await expect(chip).toHaveText(text);
+    }
+    // The word, not the colour, says overdue.
+    await expect(chipOf(page, "overdue one")).toContainText("Overdue");
+  });
+
+  test("a done task shows only its muted date, never Overdue", async ({ page }) => {
+    await page.clock.install({ time: Date.parse("2026-12-15T10:00:00+02:00") });
+    await seedBoard(page, chipBoard());
+    const chip = chipOf(page, "done one");
+    await expect(chip).toHaveAttribute("data-due-kind", "done");
+    await expect(chip).toHaveText("Due 14 Dec");
+    await expect(page.locator(`[data-task-id="${UUIDS[5]}"]`)).not.toContainText("Overdue");
+  });
+
+  test("moving a task to Done turns its Overdue chip into a muted date", async ({ page }) => {
+    await page.clock.install({ time: Date.parse("2026-12-15T10:00:00+02:00") });
+    await seedBoard(page, chipBoard());
+    const card = page.locator(`[data-task-id="${UUIDS[4]}"]`);
+    await card.getByRole("button", { name: "Task actions" }).click();
+    await page.getByRole("button", { name: "Move to Done" }).click();
+    await expect(chipOf(page, "overdue one")).toHaveAttribute("data-due-kind", "done");
+    await expect(chipOf(page, "overdue one")).not.toContainText("Overdue");
+  });
+
+  test.describe("west of UTC", () => {
+    test.use({ timezoneId: "America/Los_Angeles" });
+    test("at 23:30 a task due the 15th says Tomorrow, and Today after midnight, with no reload", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: Date.parse("2026-12-14T23:30:00-08:00") });
+      await seedBoard(page, chipBoard());
+      await page.clock.pauseAt(Date.parse("2026-12-14T23:30:05-08:00"));
+      const chip = chipOf(page, "due today"); // due 2026-12-15
+      await expect(chip).toHaveAttribute("data-due-kind", "tomorrow");
+      await expect(chipOf(page, "overdue one")).toHaveAttribute("data-due-kind", "today");
+      await page.clock.runFor(30 * 60 * 1000);
+      await expect(chip).toHaveAttribute("data-due-kind", "today");
+      await expect(chipOf(page, "due tomorrow")).toHaveAttribute("data-due-kind", "tomorrow");
+      await expect(chipOf(page, "overdue one")).toHaveAttribute("data-due-kind", "overdue");
+    });
+  });
+});
