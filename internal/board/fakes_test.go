@@ -8,11 +8,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/goccy/go-json"
+	"github.com/meysam81/x/altcha"
 	"github.com/rs/zerolog"
 
 	"github.com/meysam81/prune/internal/board"
@@ -264,6 +266,10 @@ func (d *direct) do(method, path, auth string, body io.Reader, hdr map[string]st
 		r.Header.Set("Authorization", auth)
 	}
 	for k, v := range hdr {
+		if v == "" {
+			r.Header.Del(k)
+			continue
+		}
 		r.Header.Set(k, v)
 	}
 	rec := deadlineRecorder{httptest.NewRecorder()}
@@ -313,4 +319,36 @@ func chiRouter(h *board.Handler) chi.Router {
 	rt := chi.NewRouter()
 	h.Routes()(rt)
 	return rt
+}
+
+// Note records a call made outside the store (the proof-of-work service).
+func (s *fakeStore) Note(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, name)
+}
+
+// recAltcha records Verify into the store's call log and counts calls.
+type recAltcha struct {
+	inner board.Altcha
+	st    *fakeStore
+	n     atomic.Int64
+}
+
+func (a *recAltcha) NewChallenge() (altcha.Challenge, error) { return a.inner.NewChallenge() }
+
+func (a *recAltcha) Verify(ctx context.Context, payload string) error {
+	a.n.Add(1)
+	a.st.Note("Altcha.Verify")
+	return a.inner.Verify(ctx, payload)
+}
+
+func withAltcha(a board.Altcha) directOpt { return func(d *board.Deps) { d.Altcha = a } }
+
+func withStore(s board.Store) directOpt { return func(d *board.Deps) { d.Store = s } }
+
+func withMax(n int) directOpt { return func(d *board.Deps) { d.MaxBoards = n } }
+
+func withProxies(t *testing.T, cidrs ...string) directOpt {
+	return func(d *board.Deps) { d.Proxies = prefixes(t, cidrs...) }
 }

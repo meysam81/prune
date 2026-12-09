@@ -326,7 +326,7 @@ func rawRequest(t *testing.T, addr, head string) (*bufio.Reader, net.Conn) {
 }
 
 func TestNoBodyReadBeforeSignatureOverTheWire(t *testing.T) {
-	for _, method := range []string{"GET", "DELETE"} {
+	for _, method := range []string{"GET", "DELETE", "PUT"} {
 		t.Run(method, func(t *testing.T) {
 			d := newDirect(t)
 			d.seed(1, 1)

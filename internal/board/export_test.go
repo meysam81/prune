@@ -17,3 +17,9 @@ func CommittedKeys(h *Handler) int { return h.committed.Len() }
 
 // ChargeCommitted charges n bytes to a board's hourly budget.
 func ChargeCommitted(h *Handler, id ID, n int64) { h.committed.Charge(id, n) }
+
+// ParsePut exposes parsePut.
+var ParsePut = parsePut
+
+// ErrTooLarge exposes errTooLarge.
+var ErrTooLarge = errTooLarge

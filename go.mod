@@ -3,6 +3,7 @@ module github.com/meysam81/prune
 go 1.27.4
 
 require (
+	github.com/altcha-org/altcha-lib-go/v2 v2.4.1
 	github.com/caarlos0/env/v11 v11.4.1
 	github.com/go-chi/chi/v5 v5.4.0
 	github.com/goccy/go-json v0.10.6
@@ -18,7 +19,6 @@ require (
 require (
 	cel.dev/expr v0.25.3 // indirect
 	filippo.io/edwards25519 v1.1.1 // indirect
-	github.com/altcha-org/altcha-lib-go/v2 v2.4.1 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
