@@ -143,6 +143,33 @@ test.describe("the terms notice", () => {
     await expect(notice(page)).toHaveCount(0);
   });
 
+  test("turning sync on does not show the notice at once, and joining does not either", async ({
+    page,
+    browser,
+    api,
+  }) => {
+    await open(page);
+    await page.getByLabel("New task").fill("from the first device");
+    await page.getByLabel("New task").press("Enter");
+    const code = await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    await expect(notice(page)).toHaveCount(0);
+    const other = await browser.newContext();
+    await api.install(other);
+    const second = await other.newPage();
+    await open(second);
+    await openDialog(second);
+    await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await second.locator("#sync-join").fill(code);
+    await second.getByRole("button", { name: "Sync this device" }).click();
+    await expect(second.getByTestId("sync-message")).toHaveText(MERGED);
+    await second.keyboard.press("Escape");
+    await second.waitForTimeout(300);
+    await expect(notice(second)).toHaveCount(0);
+    await other.close();
+  });
+
   test("a device that never turned sync on is not told", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
     await open(page);

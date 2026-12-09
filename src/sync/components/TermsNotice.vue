@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { browserKV, KEYS } from "../../board/lib/kv";
 import notices from "../../notices.json";
 import { noticeDue } from "../notice";
@@ -7,14 +7,22 @@ import { noticeDue } from "../notice";
 // Loaded only by the sync build (`Banners.vue`): a device that never syncs is never told.
 defineOptions({ name: "TermsNotice" });
 
-const props = defineProps<{ syncOn: boolean }>();
+const props = defineProps<{ syncOn: boolean; status: string }>();
 const changedOn = notices.termsChangedOn;
 const seen = ref<string | null>(null);
-try {
-  seen.value = browserKV(window.localStorage).get(KEYS.noticeSeen);
-} catch {
-  // storage blocked: the notice shows until the page is closed
+
+function readSeen(): void {
+  try {
+    seen.value = browserKV(window.localStorage).get(KEYS.noticeSeen);
+  } catch {
+    // storage blocked: the notice shows until the page is closed
+  }
 }
+readSeen();
+// Turning sync on or joining records today's date as it finishes, after sync is already on:
+// read it again whenever the status moves, or this device would be told about a change it
+// has just been shown.
+watch(() => [props.syncOn, props.status], readSeen);
 
 const due = computed(() => noticeDue({ changedOn, seen: seen.value, syncOn: props.syncOn }));
 

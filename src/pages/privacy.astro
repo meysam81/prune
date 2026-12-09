@@ -34,10 +34,9 @@ const GITHUB_PRIVACY =
 
   <h2>Logs and backups</h2>
   <p>
-    The edge keeps access logs with IP addresses for 12 months. The board id is not in them: it
-    travels in a request header, not in the address. Backups age out within 5 weeks. A deleted board
-    leaves the live database at once; its encrypted bytes may remain in freed pages and in backups
-    until those age out.
+    The edge keeps access logs with IP addresses. The board id is not in them: it travels in a
+    request header, not in the address. A deleted board leaves the live database at once; its
+    encrypted bytes may remain in freed pages and in backups.
   </p>
 
   <h2>What we cannot do, and when boards go</h2>

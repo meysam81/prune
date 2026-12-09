@@ -45,7 +45,11 @@ function downloadReadonly(): void {
 </script>
 
 <template>
-  <TermsNotice v-if="TermsNotice" :sync-on="sync?.isOn ?? false" />
+  <TermsNotice
+    v-if="TermsNotice"
+    :sync-on="sync?.isOn ?? false"
+    :status="sync?.status.kind ?? ''"
+  />
   <div v-if="banners.length" class="banners">
     <div v-for="b in banners" :key="b.key" class="banner" role="alert">
       <div class="row">

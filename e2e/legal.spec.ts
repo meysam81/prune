@@ -51,11 +51,11 @@ for (const path of ["/privacy/", "/terms/"]) {
   });
 }
 
-test("the privacy page says how long the logs and the backups are kept", async ({ page }) => {
+test("the privacy page's hosting sentence reads cleanly around its link", async ({ page }) => {
   await page.goto("/privacy/");
-  const text = await page.locator("main").innerText();
-  expect(text).toContain("12 months");
-  expect(text).toContain("5 weeks");
+  await expect(page.locator("main")).toContainText(
+    "GitHub's own logs record visitor IP addresses: see GitHub's privacy statement. Cloudflare hosts the DNS zone",
+  );
 });
 
 test("a build without operator variables says so on both pages", async ({ page }) => {
