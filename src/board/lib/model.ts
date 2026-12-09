@@ -15,6 +15,8 @@ export interface Task {
   startedAt: Timestamp | null;
   completedAt: Timestamp | null;
   deletedAt: Timestamp | null;
+  /** A local calendar date, `YYYY-MM-DD`, year 0001 to 9999: no time, no zone. */
+  due: string | null;
 }
 
 export interface Project {
@@ -32,7 +34,7 @@ export interface PurgeEntry {
 }
 
 export interface BoardDoc {
-  schemaVersion: 2;
+  schemaVersion: 3;
   projects: Project[];
   tasks: Task[];
   purged: PurgeEntry[];
@@ -44,6 +46,10 @@ export interface Prefs {
   hideDone: boolean;
   lastExportAt: Timestamp | null;
   persisted: boolean | null;
+  /** Desktop reminders opted into on this device (the in-page reminder needs no opt-in). */
+  remind: boolean;
+  /** The local date the reminder last showed on this device. */
+  remindedOn: string | null;
 }
 
 export interface Board {
@@ -53,7 +59,7 @@ export interface Board {
 }
 
 export const INBOX_ID = "inbox";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const STATUSES = ["todo", "doing", "done"] as const;
 
 export const LIMITS = {
@@ -68,6 +74,8 @@ export const DEFAULT_PREFS: Prefs = {
   hideDone: false,
   lastExportAt: null,
   persisted: null,
+  remind: false,
+  remindedOn: null,
 };
 
 export function iso(ms: number): Timestamp {

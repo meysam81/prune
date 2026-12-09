@@ -1,6 +1,6 @@
 // Test-only helpers: never import from app code.
 import type { KV } from "./kv";
-import { INBOX_ID, iso, type Board, type Project, type Task } from "./model";
+import { INBOX_ID, SCHEMA_VERSION, iso, type Board, type Project, type Task } from "./model";
 
 export const T0 = Date.parse("2026-12-01T09:00:00.000Z");
 export const HOUR = 60 * 60 * 1000;
@@ -19,8 +19,37 @@ export function makeTask(p: Partial<Task> = {}): Task {
     startedAt: null,
     completedAt: null,
     deletedAt: null,
+    due: null,
     ...p,
   };
+}
+
+/**
+ * The text of a board saved by the next schema version: a real v3-shaped document
+ * (dated task, purge list) so it stays well formed whatever the next version adds.
+ */
+export function newerDocText(marker = "newer"): string {
+  const task = {
+    id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    projectId: INBOX_ID,
+    title: "Dated",
+    body: "",
+    priority: null,
+    status: "todo",
+    createdAt: iso(T0),
+    updatedAt: iso(T0),
+    startedAt: null,
+    completedAt: null,
+    deletedAt: null,
+    due: "2026-12-15",
+  };
+  return JSON.stringify({
+    schemaVersion: SCHEMA_VERSION + 1,
+    projects: [],
+    tasks: [task],
+    purged: [],
+    marker,
+  });
 }
 
 export function makeProject(p: Partial<Project> = {}): Project {

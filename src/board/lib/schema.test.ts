@@ -1,12 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { DEFAULT_PREFS, INBOX_ID, iso, toBoard, toDoc, type BoardDoc } from "./model";
-import { parseBoardDoc, parsePrefs, salvageBoardDoc } from "./schema";
+import {
+  DEFAULT_PREFS,
+  INBOX_ID,
+  iso,
+  toBoard,
+  toDoc,
+  type BoardDoc,
+  SCHEMA_VERSION,
+} from "./model";
+import { parseBoardDoc, parsePrefs, salvageBoardDoc, taskSchema } from "./schema";
 import { DAY, HOUR, T0, makeProject, makeTask } from "./test-fixtures";
 
 function validDoc(): BoardDoc {
   const proj = makeProject({ name: "Work" });
   return {
-    schemaVersion: 2,
+    schemaVersion: SCHEMA_VERSION,
     projects: [makeProject({ id: INBOX_ID, name: "Inbox" }), proj],
     tasks: [
       makeTask({ projectId: proj.id, status: "todo" }),
@@ -76,6 +84,41 @@ describe("parseBoardDoc", () => {
   });
 });
 
+describe("due", () => {
+  test("a task needs due", () => {
+    const { due: _due, ...without } = makeTask();
+    expect(taskSchema.safeParse(without).success).toBe(false);
+  });
+  test.each([null, "2026-12-15", "0001-01-01", "9999-12-31"])("%j is valid", (due) => {
+    expect(parseBoardDoc(withTask({ due }))).not.toBeNull();
+  });
+  test.each(["0000-01-01", "2026-02-30", "275760-09-13", "2026-12-15T00:00", "20261215", 5])(
+    "%j is refused",
+    (due) => {
+      expect(parseBoardDoc(withTask({ due }))).toBeNull();
+    },
+  );
+  test("the task shape and SCHEMA_VERSION move together", () => {
+    expect([SCHEMA_VERSION, Object.keys(taskSchema.shape).sort()]).toEqual([
+      3,
+      [
+        "body",
+        "completedAt",
+        "createdAt",
+        "deletedAt",
+        "due",
+        "id",
+        "priority",
+        "projectId",
+        "startedAt",
+        "status",
+        "title",
+        "updatedAt",
+      ],
+    ]);
+  });
+});
+
 describe("salvageBoardDoc", () => {
   test("keeps the valid task and counts the invalid one", () => {
     const good = makeTask();
@@ -133,6 +176,25 @@ describe("parsePrefs", () => {
       ...DEFAULT_PREFS,
       hideDone: true,
       lastExportAt: null,
+    });
+  });
+});
+
+describe("reminder prefs", () => {
+  test("stored prefs without the new keys get their defaults", () => {
+    expect(parsePrefs({ view: "all", hideDone: true })).toMatchObject({
+      hideDone: true,
+      remind: false,
+      remindedOn: null,
+    });
+  });
+  test.each(["tomorrow", "2026-02-30", 5])("remindedOn %j falls back to null", (v) => {
+    expect(parsePrefs({ remindedOn: v }).remindedOn).toBeNull();
+  });
+  test("a valid date and remind true are kept", () => {
+    expect(parsePrefs({ remindedOn: "2026-12-15", remind: true })).toMatchObject({
+      remindedOn: "2026-12-15",
+      remind: true,
     });
   });
 });

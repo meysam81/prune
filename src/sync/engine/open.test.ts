@@ -36,7 +36,7 @@ describe("openRemote", () => {
     expect(await openRemote({ nope: true }, k)).toEqual({ ok: false, reason: "integrity" });
   });
 
-  test("schemaVersion 3 asks for an update without consulting the schema", async () => {
+  test("a newer schemaVersion asks for an update without consulting the schema", async () => {
     expect(
       await openRemote(await seal({ schemaVersion: SCHEMA_VERSION + 1, junk: 1 }), await keys),
     ).toEqual({
@@ -48,6 +48,16 @@ describe("openRemote", () => {
   test("schemaVersion 1 migrates", async () => {
     const { purged: _purged, ...v1 } = good;
     const r = await openRemote(await seal({ ...v1, schemaVersion: 1 }), await keys);
+    expect(r).toEqual({ ok: true, doc: good });
+  });
+
+  test("schemaVersion 2 migrates: every task opens with due: null", async () => {
+    const v2 = {
+      ...good,
+      schemaVersion: 2,
+      tasks: good.tasks.map(({ due: _due, ...t }) => t),
+    };
+    const r = await openRemote(await seal(v2), await keys);
     expect(r).toEqual({ ok: true, doc: good });
   });
 

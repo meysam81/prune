@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { type DesktopPermission } from "../lib/desktop";
 import { KEYS, damagedKey, type KV } from "../lib/kv";
 import { MSG } from "../lib/messages";
 import {
@@ -12,8 +13,18 @@ import {
   type Project,
   type Task,
 } from "../lib/model";
-import { DAY, HOUR, T0, boardOf, makeProject, makeTask, memoryKV } from "../lib/test-fixtures";
+import {
+  DAY,
+  HOUR,
+  T0,
+  boardOf,
+  makeProject,
+  makeTask,
+  memoryKV,
+  newerDocText,
+} from "../lib/test-fixtures";
 import { writeMarker } from "../../sync/marker";
+import { withTz } from "../lib/test-tz";
 import { exportDoc, parseImport } from "../lib/transfer";
 import { useBoardStore } from "./board";
 
@@ -317,22 +328,53 @@ describe("storage failures", () => {
   });
 });
 
+describe("due through editTask", () => {
+  test("an impossible date is refused and writes nothing; a real one is saved", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    s.addTask("x", null);
+    const id = [...s.board.tasks.keys()][0]!;
+    const set = vi.spyOn(kv, "set");
+    expect(s.editTask(id, { due: "2026-02-30" })).toBe(false);
+    expect(boardWrites(set)).toBe(0);
+    expect(s.editTask(id, { due: "2026-12-15" })).toBe(true);
+    expect(s.board.tasks.get(id)?.due).toBe("2026-12-15");
+    expect(s.editTask(id, { due: null })).toBe(true);
+    expect(s.board.tasks.get(id)?.due).toBeNull();
+  });
+});
+
 describe("read-only", () => {
-  const V2 = JSON.stringify({ schemaVersion: 3, projects: [], tasks: [], marker: "v3" });
+  const NEWER = newerDocText();
 
   test("a newer stored board: no edits, Export returns the stored text and keeps the reminder", () => {
-    const { kv } = storage({ [KEYS.board]: V2 });
+    const { kv } = storage({ [KEYS.board]: NEWER });
     const s = tab(kv);
     expect(s.readonly?.reason).toBe("newer");
     expect(s.canEdit).toBe(false);
     const set = vi.spyOn(kv, "set");
     expect(s.addTask("a", null)).toBe(false);
     // Named apart from an export: Import refuses the stored text, so it must not look like one.
-    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: V2 });
-    expect(s.readonlyDownload()).toEqual({ filename: "prune-stored-2026-12-01.json", text: V2 });
+    expect(s.exportData()).toEqual({ filename: "prune-stored-2026-12-01.json", json: NEWER });
+    expect(s.readonlyDownload()).toEqual({ filename: "prune-stored-2026-12-01.json", text: NEWER });
     expect(set).not.toHaveBeenCalled();
     expect(s.prefs.lastExportAt).toBeNull();
-    expect(kv.dump()[KEYS.board]).toBe(V2);
+    expect(kv.dump()[KEYS.board]).toBe(NEWER);
+  });
+
+  test("a tab that hears a newer board in storage goes read-only and writes nothing", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    expect(s.addTask("mine", null)).toBe(true);
+    kv.set(KEYS.board, NEWER);
+    const set = vi.spyOn(kv, "set");
+    s.onStorage({ key: KEYS.board });
+    expect(s.readonly?.reason).toBe("newer");
+    expect(s.editTask(Object.keys(Object.fromEntries(s.board.tasks))[0] ?? X, { title: "x" })).toBe(
+      false,
+    );
+    expect(boardWrites(set)).toBe(0);
+    expect(kv.dump()[KEYS.board]).toBe(NEWER);
   });
 
   test("readonlyDownload is null when not read-only", () => {
@@ -840,5 +882,401 @@ describe("sync hooks", () => {
     expect(snap).toEqual(toDoc(s.board));
     snap.tasks[0]!.title = "changed";
     expect(s.board.tasks.get(X)!.title).toBe("x");
+  });
+});
+
+describe("today", () => {
+  const MIN = 60_000;
+  function dayTab(
+    deviceNow: () => number = () => Date.now(),
+    now: () => number = () => Date.now(),
+  ) {
+    setActivePinia(createPinia());
+    const store = useBoardStore();
+    store.init({ kv: memoryKV(), now, uuid, deviceNow });
+    return store;
+  }
+
+  test("today is the local date of the device clock, not of the sync-corrected clock", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00+02:00"));
+    const s = dayTab(
+      () => Date.now(),
+      () => Date.now() + 36 * HOUR,
+    );
+    expect(s.today).toBe("2026-12-14");
+  });
+
+  test("the midnight timer moves today without a reload (Tallinn)", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T23:59:30+02:00"));
+    const s = dayTab();
+    const stop = s.startDayClock();
+    vi.advanceTimersByTime(29_999);
+    expect(s.today).toBe("2026-12-14");
+    vi.advanceTimersByTime(1001);
+    expect(s.today).toBe("2026-12-15");
+    vi.advanceTimersByTime(24 * HOUR);
+    expect(s.today).toBe("2026-12-16");
+    stop();
+  });
+
+  test("the timer never waits more than a minute", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T19:00:00+02:00"));
+    const s = dayTab();
+    const stop = s.startDayClock();
+    expect(vi.getTimerCount()).toBe(1);
+    vi.setSystemTime(Date.parse("2026-12-15T00:00:10+02:00"));
+    vi.advanceTimersByTime(MIN);
+    expect(s.today).toBe("2026-12-15");
+    stop();
+  });
+
+  test("a 23-hour day (Los Angeles) still lands on the right date", () => {
+    withTz("America/Los_Angeles", () => {
+      vi.setSystemTime(Date.parse("2026-03-08T00:30:00-08:00"));
+      const s = dayTab();
+      expect(s.today).toBe("2026-03-08");
+      const stop = s.startDayClock();
+      for (let i = 0; i < 22.5 * 60; i++) vi.advanceTimersByTime(MIN);
+      expect(s.today).toBe("2026-03-09");
+      stop();
+    });
+  });
+
+  test("a timer that slept: onVisible corrects today, the late timer then changes nothing", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00+02:00"));
+    const s = dayTab();
+    const stop = s.startDayClock();
+    vi.setSystemTime(Date.parse("2026-12-15T09:00:00+02:00"));
+    expect(s.today).toBe("2026-12-14");
+    s.onVisible();
+    expect(s.today).toBe("2026-12-15");
+    expect(s.refreshToday()).toBe(false);
+    vi.advanceTimersByTime(MIN);
+    expect(s.today).toBe("2026-12-15");
+    stop();
+  });
+
+  test("stop leaves no timer", () => {
+    vi.setSystemTime(Date.parse("2026-12-14T12:00:00+02:00"));
+    const s = dayTab();
+    s.startDayClock()();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("the daily reminder", () => {
+  const DAY1 = Date.parse("2026-12-15T10:00:00+02:00");
+  const tz = (d: string | null, over: Partial<Task> = {}) => makeTask({ due: d, ...over });
+
+  function fakeDesktop(permission: DesktopPermission = "granted") {
+    const d = {
+      perm: permission as DesktopPermission,
+      permission: vi.fn(() => d.perm),
+      request: vi.fn(async (): Promise<DesktopPermission> => d.next),
+      next: "granted" as DesktopPermission,
+      show: vi.fn((_text: string, _tag: string) => true),
+    };
+    return d;
+  }
+
+  function remTab(kv: KV, desktop = fakeDesktop(), prefs: Partial<Prefs> = {}) {
+    if (Object.keys(prefs).length > 0) kv.set(KEYS.prefs, JSON.stringify(prefs));
+    setActivePinia(createPinia());
+    const s = useBoardStore();
+    s.init({ kv, now: () => Date.now(), uuid, deviceNow: () => Date.now(), desktop });
+    return { s, desktop };
+  }
+
+  const withTasks = (tasks: Task[], extra: Record<string, string> = {}) =>
+    storage({ [KEYS.board]: boardText(tasks), ...extra });
+
+  beforeEach(() => vi.setSystemTime(DAY1));
+
+  test.each([
+    [[tz("2026-12-15"), tz("2026-12-15"), tz("2026-12-15")], "3 tasks due today"],
+    [[tz("2026-12-15")], "1 task due today"],
+    [
+      [tz("2026-12-15"), tz("2026-12-15"), tz("2026-12-15"), tz("2026-12-01"), tz("2026-12-14")],
+      "3 tasks due today, 2 overdue",
+    ],
+    [[tz("2026-12-14"), tz("2026-12-01")], "2 tasks overdue"],
+    [[tz("2026-12-14")], "1 task overdue"],
+  ])("says the counts once a local day (%#)", (tasks, text) => {
+    const { kv } = withTasks(tasks);
+    const { s } = remTab(kv);
+    s.remindIfDue();
+    expect(s.dueNotice).toBe(text);
+    expect(storedPrefs(kv).remindedOn).toBe("2026-12-15");
+    s.dismissDueNotice();
+    s.remindIfDue();
+    expect(s.dueNotice).toBeNull();
+  });
+
+  test("nothing due and nothing overdue: no notice, remindedOn untouched", () => {
+    const { kv } = withTasks([tz(null), tz("2026-12-16")]);
+    const { s } = remTab(kv);
+    s.remindIfDue();
+    expect(s.dueNotice).toBeNull();
+    expect(storedPrefs(kv).remindedOn).toBeUndefined();
+  });
+
+  test("counts skip done and deleted tasks, and include every project, a deleted one too", () => {
+    const gone = makeProject({ name: "Gone", deletedAt: iso(T0) });
+    const work = makeProject({ name: "Work" });
+    const tasks = [
+      tz("2026-12-15"),
+      tz("2026-12-15", { status: "done", completedAt: iso(T0), startedAt: iso(T0) }),
+      tz("2026-12-15", { deletedAt: iso(T0 + 1), updatedAt: iso(T0 + 1) }),
+      tz("2026-12-15", { projectId: work.id }),
+      tz("2026-12-15", { projectId: gone.id }),
+    ];
+    const { kv } = storage({ [KEYS.board]: boardText(tasks, [gone, work]) });
+    const { s } = remTab(kv);
+    s.setView(work.id);
+    s.remindIfDue();
+    expect(s.dueNotice).toBe("3 tasks due today");
+  });
+
+  test("a remindedOn of today or tomorrow shows nothing; two days ahead (a skewed clock) still shows", () => {
+    for (const [on, shown] of [
+      ["2026-12-15", false],
+      ["2026-12-16", false],
+      ["2026-12-17", true],
+      ["2026-12-14", true],
+    ] as const) {
+      const { kv } = withTasks([tz("2026-12-15")]);
+      const { s } = remTab(kv, fakeDesktop(), { remindedOn: on });
+      s.remindIfDue();
+      expect(s.dueNotice !== null, on).toBe(shown);
+    }
+  });
+
+  test("a heartbeat inside one day never reminds; the tick that crosses midnight does", () => {
+    vi.setSystemTime(Date.parse("2026-12-15T22:00:00+02:00"));
+    const { kv } = withTasks([tz("2026-12-16")]);
+    const { s } = remTab(kv);
+    const stop = s.startDayClock();
+    expect(s.dueNotice).toBeNull();
+    // The user dates a task for today at 22:00 ...
+    s.addTask("late", null);
+    const id = [...s.board.tasks.keys()].find((k) => s.board.tasks.get(k)?.title === "late")!;
+    s.editTask(id, { due: "2026-12-15" });
+    vi.advanceTimersByTime(60 * 60_000);
+    // ... and the heartbeats of the next hour leave it quiet.
+    expect(s.dueNotice).toBeNull();
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(s.today).toBe("2026-12-16");
+    expect(s.dueNotice).toBe("1 task due today, 1 overdue");
+    stop();
+  });
+
+  test("a new day replaces yesterday's notice, and dismiss does not clear remindedOn", () => {
+    const { kv } = withTasks([tz("2026-12-15"), tz("2026-12-16")]);
+    const { s } = remTab(kv);
+    s.remindIfDue();
+    expect(s.dueNotice).toBe("1 task due today");
+    vi.setSystemTime(Date.parse("2026-12-16T09:00:00+02:00"));
+    s.onVisible();
+    expect(s.dueNotice).toBe("1 task due today, 1 overdue");
+    s.dismissDueNotice();
+    expect(s.dueNotice).toBeNull();
+    expect(storedPrefs(kv).remindedOn).toBe("2026-12-16");
+  });
+
+  test("a read-only board never reminds", () => {
+    const { kv } = storage({ [KEYS.board]: newerDocText() });
+    const { s } = remTab(kv);
+    expect(s.readonly?.reason).toBe("newer");
+    s.remindIfDue();
+    expect(s.dueNotice).toBeNull();
+  });
+
+  test("a read-only board that still shows its tasks never reminds", () => {
+    // Blocked storage: the stored tasks are shown, nothing can be written.
+    const { kv, failWith } = storage({ [KEYS.board]: boardText([tz("2026-12-15")]) });
+    failWith((op, key) => (op === "set" && key === KEYS.probe ? new Error("denied") : null));
+    const { s } = remTab(kv);
+    expect(s.readonly?.reason).toBe("blocked");
+    expect(s.board.tasks.size).toBe(1);
+    s.remindIfDue();
+    expect(s.dueNotice).toBeNull();
+  });
+
+  test("a new day with nothing due clears yesterday's notice", () => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const { s } = remTab(kv);
+    s.remindIfDue();
+    expect(s.dueNotice).toBe("1 task due today");
+    const id = [...s.board.tasks.keys()][0]!;
+    s.moveTask(id, "done");
+    vi.setSystemTime(Date.parse("2026-12-16T09:00:00+02:00"));
+    s.onVisible();
+    expect(s.dueNotice).toBeNull();
+  });
+
+  test("Stop in one tab stops the desktop notification of every tab", () => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const b = remTab(kv, fakeDesktop("granted"), { remind: true }); // opened with reminders on
+    const a = remTab(kv, fakeDesktop("granted"));
+    expect(a.s.prefs.remind).toBe(true);
+    void a.s.setDesktopReminder(false);
+    expect(storedPrefs(kv).remind).toBe(false);
+    b.s.remindIfDue();
+    expect(b.s.dueNotice).toBe("1 task due today");
+    expect(b.desktop.show).not.toHaveBeenCalled();
+  });
+
+  test("Remind me in one tab lets a tab opened before it notify", () => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const b = remTab(kv, fakeDesktop("granted"));
+    expect(b.s.prefs.remind).toBe(false);
+    kv.set(KEYS.prefs, JSON.stringify({ remind: true }));
+    b.s.remindIfDue();
+    expect(b.desktop.show).toHaveBeenCalledOnce();
+  });
+
+  test("once a day holds across tabs and across a failed prefs write", () => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const b = remTab(kv).s; // built before A shows
+    const a = remTab(kv).s;
+    a.remindIfDue();
+    expect(a.dueNotice).not.toBeNull();
+    b.remindIfDue();
+    expect(b.dueNotice).toBeNull();
+
+    const bad = withTasks([tz("2026-12-15")]);
+    bad.failWith((op, key) => (op === "set" && key === KEYS.prefs ? new Error("denied") : null));
+    const c = remTab(bad.kv).s;
+    c.remindIfDue();
+    expect(c.dueNotice).not.toBeNull();
+    c.dismissDueNotice();
+    c.remindIfDue();
+    expect(c.dueNotice).toBeNull();
+  });
+
+  test("desktop: the same text with a per-day tag when opted in and granted", () => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const { s, desktop } = remTab(kv, fakeDesktop("granted"), { remind: true });
+    s.remindIfDue();
+    expect(desktop.show).toHaveBeenCalledOnce();
+    expect(desktop.show).toHaveBeenCalledWith("1 task due today", "prune-due-2026-12-15");
+  });
+
+  test.each([
+    ["revoked later", "denied", true],
+    ["never asked", "default", true],
+    ["not opted in", "granted", false],
+  ] as const)("desktop: no notification when %s, the in-page notice stays", (_, perm, remind) => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const { s, desktop } = remTab(kv, fakeDesktop(perm), { remind });
+    s.remindIfDue();
+    expect(desktop.show).not.toHaveBeenCalled();
+    expect(s.dueNotice).toBe("1 task due today");
+  });
+
+  test("desktop: show returning false does not stop the notice or throw", () => {
+    const { kv } = withTasks([tz("2026-12-15")]);
+    const d = fakeDesktop("granted");
+    d.show.mockReturnValue(false);
+    const { s } = remTab(kv, d, { remind: true });
+    expect(() => s.remindIfDue()).not.toThrow();
+    expect(s.dueNotice).toBe("1 task due today");
+  });
+
+  describe("setDesktopReminder", () => {
+    test("asks for permission before anything is awaited", async () => {
+      const { kv } = withTasks([]);
+      const { s, desktop } = remTab(kv, fakeDesktop("default"));
+      const p = s.setDesktopReminder(true);
+      expect(desktop.request).toHaveBeenCalledTimes(1);
+      expect(await p).toBe("on");
+      expect(desktop.show).toHaveBeenCalledWith("Desktop reminders are on.", "prune-remind-on");
+      expect(s.prefs.remind).toBe(true);
+      expect(s.desktopOn).toBe(true);
+    });
+
+    test("blocked before asking: no request, remind stays off", async () => {
+      const { kv } = withTasks([]);
+      const { s, desktop } = remTab(kv, fakeDesktop("denied"));
+      expect(await s.setDesktopReminder(true)).toBe("blocked");
+      expect(desktop.request).not.toHaveBeenCalled();
+      expect(s.prefs.remind).toBe(false);
+    });
+
+    test.each(["denied", "default"] as const)("a prompt answered %s is refused", async (answer) => {
+      const { kv } = withTasks([]);
+      const d = fakeDesktop("default");
+      d.next = answer;
+      const { s } = remTab(kv, d);
+      expect(await s.setDesktopReminder(true)).toBe("refused");
+      expect(s.prefs.remind).toBe(false);
+      expect(d.show).not.toHaveBeenCalled();
+    });
+
+    test("a constructor that throws (Android): unsupported, remind stays off", async () => {
+      const { kv } = withTasks([]);
+      const d = fakeDesktop("default");
+      d.show.mockReturnValue(false);
+      const { s } = remTab(kv, d);
+      expect(await s.setDesktopReminder(true)).toBe("unsupported");
+      expect(s.prefs.remind).toBe(false);
+    });
+
+    test("no Notification at all: unsupported and the menu item is hidden", async () => {
+      const { kv } = withTasks([]);
+      const { s } = remTab(kv, fakeDesktop("unsupported"));
+      expect(s.desktopSupported).toBe(false);
+      expect(await s.setDesktopReminder(true)).toBe("unsupported");
+    });
+
+    test("off turns the preference off", async () => {
+      const { kv } = withTasks([]);
+      const { s } = remTab(kv, fakeDesktop("granted"), { remind: true });
+      expect(await s.setDesktopReminder(false)).toBe("off");
+      expect(storedPrefs(kv).remind).toBe(false);
+    });
+  });
+});
+
+describe("exportDue", () => {
+  const dt = (due: string | null, over: Partial<Task> = {}) => makeTask({ due, ...over });
+
+  test("null with no qualifying task; ignores done, deleted and undated", () => {
+    const { kv } = storage({
+      [KEYS.board]: boardText([
+        dt(null),
+        dt("2026-12-15", { status: "done", completedAt: iso(T0), startedAt: iso(T0) }),
+        dt("2026-12-15", { deletedAt: iso(T0 + 1), updatedAt: iso(T0 + 1) }),
+      ]),
+    });
+    const s = tab(kv);
+    expect(s.dueExportCount).toBe(0);
+    expect(s.exportDue()).toBeNull();
+  });
+
+  test("includes tasks of every project whatever the view; named by today's date", () => {
+    const work = makeProject({ name: "Work" });
+    const a = dt("2026-12-20", { title: "in inbox" });
+    const b = dt("2026-12-18", { title: "in work", projectId: work.id });
+    const { kv } = storage({ [KEYS.board]: boardText([a, b], [work]) });
+    // The device clock names the file, not the injected board clock (a day behind here).
+    vi.setSystemTime(T0 + DAY);
+    const s = tab(kv);
+    s.setView(work.id);
+    const out = s.exportDue()!;
+    expect(out.filename).toBe("prune-due-2026-12-02.ics");
+    expect(out.text.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+    expect(s.dueExportCount).toBe(2);
+  });
+
+  test("leaves lastExportAt and the export reminder alone", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([dt("2026-12-20")]) });
+    const s = tab(kv);
+    const reminder = s.exportReminder;
+    const set = vi.spyOn(kv, "set");
+    s.exportDue();
+    expect(set).not.toHaveBeenCalled();
+    expect(s.prefs.lastExportAt).toBeNull();
+    expect(s.exportReminder).toBe(reminder);
   });
 });
