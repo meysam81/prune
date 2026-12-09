@@ -1,4 +1,5 @@
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
+import { SCHEMA_VERSION } from "../src/board/lib/model";
 import notices from "../src/notices.json" with { type: "json" };
 import { MockApi } from "./mock";
 
@@ -209,6 +210,63 @@ test.describe("the terms notice", () => {
       .click();
     await expect(notice(a)).toHaveCount(0);
     await expect(notice(b)).toHaveCount(0);
+  });
+
+  test("with the due-date reminder both notices show, apart, keep the focus, and dismiss separately", async ({
+    page,
+  }) => {
+    const stamp = "2026-12-01T09:00:00.000Z";
+    const doc = {
+      schemaVersion: SCHEMA_VERSION,
+      projects: [
+        { id: "inbox", name: "Inbox", createdAt: stamp, updatedAt: stamp, deletedAt: null },
+      ],
+      purged: [],
+      tasks: [
+        {
+          id: "6f1c1b7e-4d0a-4f43-9a51-2a4f0e8d7c11",
+          projectId: "inbox",
+          title: "late task",
+          body: "",
+          priority: null,
+          status: "todo",
+          createdAt: stamp,
+          updatedAt: stamp,
+          startedAt: null,
+          completedAt: null,
+          deletedAt: null,
+          due: "2000-01-01",
+        },
+      ],
+    };
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate((json) => {
+      localStorage.setItem("prune:board", json);
+      localStorage.setItem("prune:noticeSeen", "2000-01-01");
+      localStorage.removeItem("prune:prefs");
+    }, JSON.stringify(doc));
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.reload();
+      const terms = page.getByRole("region", { name: "Notice about the terms" });
+      const due = page.getByRole("status").filter({ hasText: "overdue" });
+      await expect(terms).toBeVisible();
+      await expect(due).toBeVisible();
+      const [a, b] = [await terms.boundingBox(), await due.boundingBox()];
+      expect(a && b && (a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1)).toBe(true);
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      await terms.getByRole("button", { name: "Dismiss" }).click();
+      await expect(terms).toHaveCount(0);
+      await expect(due).toBeVisible();
+      await due.getByRole("button", { name: "Dismiss" }).click();
+      await expect(due).toHaveCount(0);
+      await page.evaluate(() => {
+        localStorage.setItem("prune:noticeSeen", "2000-01-01");
+        localStorage.removeItem("prune:prefs");
+      });
+    }
   });
 
   test("a device that never turned sync on is not told", async ({ page }) => {
