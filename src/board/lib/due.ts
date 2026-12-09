@@ -98,7 +98,15 @@ export function datedOpenTasks(tasks: Iterable<Task>): (Task & { due: string })[
 
 export type DueInput = { kind: "set"; due: string } | { kind: "ignore" };
 
+/**
+ * The first year the date FIELD takes. A browser reports a half-typed year as a complete date
+ * ("1" typed in the year segment is 0001-12-20), so a year below 1000 is treated like any other
+ * half-typed value. The data rule is unchanged: the schema, an import and sync accept 0001 to 9999.
+ */
+export const FIELD_MIN_YEAR = 1000;
+
 /** An empty or half-typed field is never a command: only the Clear button clears. */
 export function readDueInput(value: string): DueInput {
-  return isDueDate(value) ? { kind: "set", due: value } : { kind: "ignore" };
+  const ok = isDueDate(value) && Number(value.slice(0, 4)) >= FIELD_MIN_YEAR;
+  return ok ? { kind: "set", due: value } : { kind: "ignore" };
 }

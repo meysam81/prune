@@ -203,6 +203,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(dueTimer);
   window.removeEventListener("pagehide", flush);
   document.removeEventListener("visibilitychange", onVisibility);
 });
@@ -349,7 +350,6 @@ function onProject(e: Event): void {
             id="panel-due"
             ref="dueInput"
             type="date"
-            min="0001-01-01"
             max="9999-12-31"
             :value="dueValue"
             :disabled="locked"

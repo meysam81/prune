@@ -55,6 +55,9 @@ describe("nextDueDate", () => {
     ["0001-01-01", "0001-01-02"],
     ["0001-12-31", "0002-01-01"],
     ["9998-12-31", "9999-01-01"],
+    ["2026-11-30", "2026-12-01"],
+    ["2026-10-31", "2026-11-01"],
+    ["2026-01-31", "2026-02-01"],
     ["9999-12-31", null],
   ])("%s -> %s", (a, b) => expect(nextDueDate(a)).toBe(b));
 });
@@ -151,6 +154,16 @@ describe("readDueInput", () => {
     expect(readDueInput("2026-12-15")).toEqual({ kind: "set", due: "2026-12-15" });
     for (const v of ["", "275760-09-13", "0000-01-01", "2026-02-30"])
       expect(readDueInput(v)).toEqual({ kind: "ignore" });
+  });
+
+  test("a year below 1000 is a half-typed year to the field, 1000 and up is a date", () => {
+    // "1", "20" and "202" typed in the year segment are reported as 0001, 0020 and 0202.
+    for (const v of ["0001-12-20", "0020-12-20", "0202-12-20", "0999-12-31"])
+      expect(readDueInput(v)).toEqual({ kind: "ignore" });
+    for (const v of ["1000-01-01", "2027-12-20", "9999-12-31"])
+      expect(readDueInput(v)).toEqual({ kind: "set", due: v });
+    // the data rule is not the field's: such a date is still a valid date
+    expect(isDueDate("0001-12-20")).toBe(true);
   });
 });
 

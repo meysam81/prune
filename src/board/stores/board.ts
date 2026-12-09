@@ -275,7 +275,14 @@ export const useBoardStore = defineStore("board", () => {
     const text = MSG.due.summary(n.today, n.overdue);
     dueNotice.value = text;
     patchPrefs({ remindedOn: day });
-    if (prefs.value.remind && desktop.permission() === "granted") {
+    // The preference is read at fire time: "Stop desktop reminders" in one tab stops every tab.
+    let remind = prefs.value.remind;
+    try {
+      remind = loadPrefs(kv).remind;
+    } catch {
+      // unreadable storage: this tab's own copy stands
+    }
+    if (remind && desktop.permission() === "granted") {
       desktop.show(text, `prune-due-${day}`);
     }
   }

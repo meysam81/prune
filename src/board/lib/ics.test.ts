@@ -21,6 +21,13 @@ describe("foldLine", () => {
     ["34 é", "SUMMARY:" + "é".repeat(34), [74, 3]],
     ["66 a and an emoji", "SUMMARY:" + "a".repeat(66) + "😀", [74, 5]],
     ["23 日", "SUMMARY:" + "日".repeat(23), [74, 4]],
+    // the edges of the 1, 2, 3 and 4 octet ranges: U+007F | U+0080, U+07FF | U+0800, U+FFFF | U+10000
+    ["34 U+0080", "SUMMARY:" + "\u0080".repeat(34), [74, 3]],
+    ["68 U+007F", "SUMMARY:" + "\u007f".repeat(68), [75, 2]],
+    ["34 U+07FF", "SUMMARY:" + "\u07ff".repeat(34), [74, 3]],
+    ["23 U+0800", "SUMMARY:" + "\u0800".repeat(23), [74, 4]],
+    ["23 U+FFFF", "SUMMARY:" + "\uffff".repeat(23), [74, 4]],
+    ["17 U+10000", "SUMMARY:" + "\u{10000}".repeat(17), [72, 5]],
   ])("%s", (_, line, want) => {
     expect(unfold(foldLine(line))).toBe(line);
     expect(lens(line)).toEqual(want);

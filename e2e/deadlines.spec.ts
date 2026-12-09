@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, seedBoard, test } from "./fixtures";
+import { expect, fillStorage, freeStorage, seedBoard, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
 import { SCHEMA_VERSION } from "../src/board/lib/model";
 import { newerDocText } from "../src/board/lib/test-fixtures";
@@ -234,9 +234,11 @@ test.describe("the date field", () => {
     expect((await stored(page)).due).toBe("2026-12-22");
   });
 
-  test("the field is disabled once the task is deleted elsewhere", async ({ page }) => {
+  test("the field and Clear are disabled once a dated task is deleted elsewhere", async ({
+    page,
+  }) => {
     await holdClock(page);
-    await seedBoard(page, doc());
+    await seedBoard(page, doc({ due: "2026-12-20" }));
     const panel = await openPanel(page);
     await page.evaluate(() => {
       const d = JSON.parse(localStorage.getItem("prune:board"));
@@ -248,6 +250,138 @@ test.describe("the date field", () => {
     });
     await expect(panel.getByLabel("Due date", { exact: true })).toBeDisabled();
     await expect(panel.getByRole("button", { name: "Clear due date" })).toBeDisabled();
+  });
+
+  const OTHER = "8b2d4c1a-3b5f-4e6d-8a7c-1f0b2e3d4c66";
+  const other = (over = {}) => task({ id: OTHER, title: "other task", ...over });
+
+  /** The year segment is the third: month, day, year. */
+  async function typeInYear(page, panel, digits) {
+    await panel.getByLabel("Due date", { exact: true }).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.type(digits);
+  }
+
+  /** A task switch while the panel is open, as a programmatic click on another card does. */
+  const switchTo = (page, name) =>
+    page.getByRole("button", { name, exact: true }).evaluate((el) => el.click());
+
+  // A browser reports a half-typed year as a complete date ("1" is 0001-12-20): it must not
+  // replace a saved date however the panel is left.
+  for (const digits of ["1", "20", "202"]) {
+    for (const exit of ["Escape", "Close", "a task switch"]) {
+      test(`year "${digits}" typed, then ${exit}: the saved date and updatedAt stay`, async ({
+        page,
+      }) => {
+        await holdClock(page);
+        await seedBoard(page, {
+          ...doc({ due: "2026-12-20" }),
+          tasks: [task({ due: "2026-12-20" }), other()],
+        });
+        const panel = await openPanel(page);
+        await typeInYear(page, panel, digits);
+        if (exit === "Escape") await page.keyboard.press("Escape");
+        else if (exit === "Close") await panel.getByRole("button", { name: "Close" }).click();
+        else await switchTo(page, "other task");
+        await page.clock.runFor(1000);
+        const t = await stored(page);
+        expect(t.due).toBe("2026-12-20");
+        expect(t.updatedAt).toBe(STAMP);
+      });
+    }
+  }
+
+  test("typing all four digits of the year still saves", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, doc({ due: "2026-12-20" }));
+    const panel = await openPanel(page);
+    await typeInYear(page, panel, "2027");
+    await page.clock.runFor(800);
+    expect((await stored(page)).due).toBe("2027-12-20");
+  });
+
+  test("a stored year below 1000 is shown, and Clear still works", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, doc({ due: "0500-03-04" }));
+    const panel = await openPanel(page);
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("0500-03-04");
+    await panel.getByRole("button", { name: "Clear due date" }).click();
+    expect((await stored(page)).due).toBeNull();
+  });
+
+  test("the field's max is 9999-12-31", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, doc());
+    const panel = await openPanel(page);
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveAttribute(
+      "max",
+      "9999-12-31",
+    );
+  });
+
+  test("Clear while only a draft exists writes nothing and drops the draft", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, doc());
+    const panel = await openPanel(page);
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await panel.getByRole("button", { name: "Clear due date" }).click();
+    await page.clock.runFor(1000);
+    const t = await stored(page);
+    expect(t.due).toBeNull();
+    expect(t.updatedAt).toBe(STAMP);
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("");
+  });
+
+  test("a draft survives a re-render of the panel", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, doc({ due: "2026-12-20" }));
+    const panel = await openPanel(page);
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await panel.getByLabel("Priority").selectOption("2");
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("2026-12-24");
+  });
+
+  test("Delete task saves the pending date first, so Undo brings it back", async ({ page }) => {
+    await holdClock(page);
+    await seedBoard(page, doc());
+    const panel = await openPanel(page);
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await panel.getByRole("button", { name: "Delete task" }).click();
+    const t = await stored(page);
+    expect(t.deletedAt).not.toBeNull();
+    expect(t.due).toBe("2026-12-24");
+  });
+
+  test("a task switch saves the pending date and shows the other task's own date", async ({
+    page,
+  }) => {
+    await holdClock(page);
+    await seedBoard(page, { ...doc(), tasks: [task(), other({ due: "2026-12-22" })] });
+    const panel = await openPanel(page);
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await switchTo(page, "other task");
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("2026-12-22");
+    await page.clock.runFor(1000);
+    expect((await stored(page)).due).toBe("2026-12-24");
+    expect((await stored(page, OTHER)).due).toBe("2026-12-22");
+    expect((await stored(page, OTHER)).updatedAt).toBe(STAMP);
+  });
+
+  test("a save that fails keeps the date in the field and lands once storage frees up", async ({
+    page,
+  }) => {
+    await holdClock(page);
+    await seedBoard(page, doc({ due: "2026-12-20" }));
+    const panel = await openPanel(page);
+    await fillStorage(page);
+    await panel.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await page.clock.runFor(800);
+    await expect(panel.getByLabel("Due date", { exact: true })).toHaveValue("2026-12-24");
+    await freeStorage(page);
+    expect((await stored(page)).due).toBe("2026-12-20");
+    await page.keyboard.press("Escape");
+    expect((await stored(page)).due).toBe("2026-12-24");
   });
 });
 
@@ -330,9 +464,10 @@ test.describe("the chip", () => {
     test("at 23:30 a task due the 15th says Tomorrow, and Today after midnight, with no reload", async ({
       page,
     }) => {
+      // Held before anything loads: a clock that runs while the page seeds can pass the target.
       await page.clock.install({ time: Date.parse("2026-12-14T23:30:00-08:00") });
-      await seedBoard(page, chipBoard());
       await page.clock.pauseAt(Date.parse("2026-12-14T23:30:05-08:00"));
+      await seedBoard(page, chipBoard());
       const chip = chipOf(page, "due today"); // due 2026-12-15
       await expect(chip).toHaveAttribute("data-due-kind", "tomorrow");
       await expect(chipOf(page, "overdue one")).toHaveAttribute("data-due-kind", "today");
@@ -354,9 +489,10 @@ test.describe("the reminder", () => {
     page.evaluate(() => JSON.parse(localStorage.getItem("prune:prefs") ?? "{}"));
 
   async function start(page, tasks) {
+    // Held before anything loads: a clock that runs while the page seeds can pass the target.
     await page.clock.install({ time: EVE });
-    await seedBoard(page, doc({ id: D(0), title: "first", due: null }, tasks));
     await page.clock.pauseAt(EVE + 1000);
+    await seedBoard(page, doc({ id: D(0), title: "first", due: null }, tasks));
   }
   /** Runs the fake clock past local midnight (two minutes from 23:59). */
   const nextDay = (page) => page.clock.runFor(2 * 60 * 1000);
@@ -406,9 +542,9 @@ test.describe("the reminder", () => {
   // Wraps the real Notification. Headless Chromium keeps `Notification.permission` at "denied"
   // whatever the context grants, so the wrapper tracks what a normal browser would report:
   // "default" until the page asks, then the answer; `window.revoke()` is the user's later "Block".
-  const SPY = () => {
+  const SPY = (initial) => {
     window.made = [];
-    let state = "default";
+    let state = initial ?? "default";
     const Orig = window.Notification;
     class Spy extends Orig {
       constructor(t, o) {
@@ -454,6 +590,30 @@ test.describe("the reminder", () => {
     await page.clock.runFor(24 * 60 * 60 * 1000);
     await expect(page.getByRole("status")).toHaveText(/1 task due today/);
     expect(await page.evaluate(() => window.made.length)).toBe(2);
+  });
+
+  test("Stop desktop reminders in one tab stops a tab that opened with reminders on", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["notifications"], { origin: "http://localhost:14321" });
+    await context.addInitScript(SPY, "granted");
+    await start(page, [mk(1, "a", { due: "2026-12-16" })]);
+    await btn(page, "Data").click();
+    await btn(page, "Remind me").click();
+    await expect.poll(() => page.evaluate(() => window.made.length)).toBe(1);
+    // A second tab opens now: it loads the preference "on".
+    const b = await context.newPage();
+    await b.goto("/app/");
+    await expect(b.getByRole("button", { name: "first" })).toBeVisible();
+    // The first tab stops desktop reminders, then goes away so only the second tab ticks.
+    await btn(page, "Data").click();
+    await btn(page, "Stop desktop reminders").click();
+    expect((await prefs(page)).remind).toBe(false);
+    await page.close();
+    await nextDay(b);
+    await expect(b.getByRole("status")).toHaveText(/1 task due today/);
+    expect(await b.evaluate(() => window.made.length)).toBe(0);
   });
 
   test("revoked later: no notification, no error, and the item reads Remind me again", async ({
