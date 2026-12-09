@@ -137,7 +137,18 @@ describe("the content-bound validator", () => {
   test("the state keeps the nonce of the envelope behind lastServerDoc after a pull, a 409 and a push", async () => {
     const server = createFakeServer();
     const a = await rig({ server });
-    const b = attach(newDevice(), server, a.keys);
+    const devB = newDevice();
+    await seedDevice(devB, server, await testSecret(0), { create: false });
+    let racing = false;
+    const b = attach(devB, server, a.keys, {
+      before: async (m) => {
+        if (m === "PUT" && racing) {
+          racing = false;
+          a.dev.port.add("a3"); // a pushes between b's GET and b's PUT
+          await a.engine.syncNow();
+        }
+      },
+    });
     const nonce = (r: Rig) => state(r).then((s) => s!.lastServerNonce);
     expect(await nonce(a)).toBe(server.board(a.keys.boardId)!.n); // seeded
     a.dev.port.add("a1");
@@ -145,9 +156,8 @@ describe("the content-bound validator", () => {
     expect(await nonce(a)).toBe(server.board(a.keys.boardId)!.n);
     await b.engine.syncNow(); // a pull (b was never synced: no state)
     expect(await nonce(b)).toBe(server.board(a.keys.boardId)!.n);
-    a.dev.port.add("a2");
-    await a.engine.syncNow();
-    b.dev.port.add("b1"); // b is behind: its PUT gets a 409 carrying a's board
+    b.dev.port.add("b1");
+    racing = true;
     await b.engine.syncNow();
     expect(b.seen.some((s) => s.status === 409)).toBe(true);
     expect(await nonce(b)).toBe(server.board(a.keys.boardId)!.n);

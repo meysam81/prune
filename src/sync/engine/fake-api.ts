@@ -129,7 +129,7 @@ export function createFakeServer(opts: { now?: () => number } = {}): FakeServer 
 
     if (method === "GET") {
       log.push({ method });
-      const etag = `"${row!.env.ver}"`;
+      const etag = `"${row!.env.ver}.${row!.env.n}"`;
       return init.headers?.["If-None-Match"] === etag
         ? ok<T>(304, undefined, etag)
         : ok(200, structuredClone(row!.env) as T, etag);

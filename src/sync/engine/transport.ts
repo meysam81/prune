@@ -10,7 +10,8 @@ export type PutOutcome =
   { kind: "ok"; created: boolean } | { kind: "conflict"; board: Envelope | null };
 
 export interface BoardTransport {
-  get(ifNoneMatchVer: number | null): Promise<GetOutcome>;
+  /** `validator` is the `ver` and `n` of the envelope the caller already holds; it makes a `304` possible. */
+  get(validator: { ver: number; n: string } | null): Promise<GetOutcome>;
   /** `baseVer` 0 is a create: it sends the public key. */
   put(p: { baseVer: number; envelope: Envelope; altcha?: string }): Promise<PutOutcome>;
   delete(): Promise<"deleted" | "notFound">;
@@ -73,12 +74,12 @@ export function createBoardTransport(p: {
   const isNotFound = (err: unknown) => err instanceof ApiError && err.code === "not_found";
 
   return {
-    async get(ver) {
+    async get(validator) {
       try {
         const res = await signed<Envelope>(
           "GET",
           undefined,
-          ver === null ? {} : { "If-None-Match": `"${ver}"` },
+          validator === null ? {} : { "If-None-Match": `"${validator.ver}.${validator.n}"` },
         );
         if (res.status === 304) return { kind: "notModified" };
         if (res.data === undefined)

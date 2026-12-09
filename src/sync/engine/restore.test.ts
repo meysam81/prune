@@ -102,7 +102,7 @@ describe("devices converge across crashes, lost responses and server restores", 
       }
       flags.forEach((f) => ((f.lose = false), (f.crash = false)));
       // Every tab is opened again (`start()`), then syncs a few more rounds. A tab that stays
-      // open across a server restore can keep a 304 until then (see the PR's "Known limits").
+      // open across a server restore can keep a 304 until then .
       for (let round = 0; round < 4; round++) {
         for (const r of rigs) await (round === 0 ? r.engine.start() : r.engine.syncNow());
       }

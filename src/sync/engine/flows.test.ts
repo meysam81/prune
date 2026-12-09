@@ -695,7 +695,6 @@ describe("replace the kit", () => {
         altcha: okJob,
       });
       const { keys } = await seedDevice(dev, server, await testSecret(0), { create: true });
-      await r.engine.syncNow(); // the first pull after a start is unconditional: do it before arming
       armed = true;
       const run = r.engine.replaceKit(await testSecret(1), okJob());
       if (crashAt === null) await run;

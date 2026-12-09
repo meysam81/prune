@@ -57,11 +57,6 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   let flowDepth = 0;
   /** The board that another device replaced (this tab's own replace lost): its 404 is `replaced`. */
   let replacedBoard: string | null = null;
-  /**
-   * The first pull after `start()` is unconditional: after a server restore two versions can
-   * share a number, so a `304` for a version this device saw earlier proves nothing.
-   */
-  let fresh = true;
   /** Set when the server asked us to wait (429, 503): automatic triggers keep to it. */
   let notBefore = 0;
 
@@ -127,6 +122,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
             maxSeenVer: Math.max(state?.maxSeenVer ?? 0, env.ver),
             lastServerVer: state?.lastServerVer ?? 0,
             lastServerDoc: state?.lastServerDoc ?? null,
+            lastServerNonce: state?.lastServerNonce ?? null,
           });
         }
         return pause(t.reason);
@@ -155,7 +151,11 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     }
 
     // Pull.
-    let ifNoneMatch = !fresh && state?.lastServerDoc ? state.lastServerVer : null;
+    // The validator names the stored document by ver and nonce, so a server restore that
+    // reuses a version number still gets a 200.
+    const nonce = state?.lastServerNonce ?? null;
+    let ifNoneMatch =
+      state?.lastServerDoc && nonce !== null ? { ver: state.lastServerVer, n: nonce } : null;
     for (let attempt = 0; ; attempt++) {
       const out = await transport.get(ifNoneMatch);
       if (out.kind === "notFound") pause(replacedBoard === keys.boardId ? "replaced" : "gone");
@@ -168,8 +168,6 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       if (attempt > 0) endForRace();
       ifNoneMatch = null;
     }
-
-    fresh = false;
 
     // Push, until the server holds everything this device has.
     let force = rollback;
@@ -216,6 +214,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
           maxSeenVer: Math.max(state!.maxSeenVer, ver),
           lastServerVer: ver,
           lastServerDoc: snapshot,
+          lastServerNonce: envelope.n,
         });
         return;
       }
@@ -366,14 +365,12 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   }
 
   async function start(): Promise<void> {
-    fresh = true;
     arm();
     await syncNow();
   }
 
   /** A flow that turned sync on or moved it to another board: arm, then one cycle. */
   function afterFlow(): Promise<void> {
-    fresh = false; // the flow just read or wrote this board itself
     arm();
     return syncNow();
   }

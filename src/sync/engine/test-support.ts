@@ -133,6 +133,7 @@ export async function seedDevice(
       maxSeenVer: 1,
       lastServerVer: 1,
       lastServerDoc: doc,
+      lastServerNonce: envelope.n,
     });
   }
   return { keys, transport };

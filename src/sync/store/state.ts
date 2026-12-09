@@ -10,5 +10,6 @@ export function nextState(stored: BoardState | null, given: BoardState): BoardSt
     maxSeenVer: Math.max(stored?.maxSeenVer ?? 0, given.maxSeenVer),
     lastServerVer: given.lastServerVer,
     lastServerDoc: given.lastServerDoc,
+    lastServerNonce: given.lastServerNonce,
   };
 }
