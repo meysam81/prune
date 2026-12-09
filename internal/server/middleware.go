@@ -46,6 +46,13 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		h.Set("Cache-Control", "no-store")
+		// net/http drains up to 256 KiB of an unread request body before it
+		// sends any response, so a body that stalls would hold back even a
+		// 404. Closing the connection skips the drain; a handler that
+		// consumes its body (the board routes) lifts the header again.
+		if r.ContentLength != 0 {
+			h.Set("Connection", "close")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

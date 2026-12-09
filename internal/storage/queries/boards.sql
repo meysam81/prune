@@ -1,5 +1,5 @@
 -- name: GetHeader :one
-SELECT public_key, ver, last_seen_day FROM boards WHERE id = sqlc.arg(id);
+SELECT public_key, ver, nonce, last_seen_day FROM boards WHERE id = sqlc.arg(id);
 
 -- name: GetRecord :one
 SELECT ver, nonce, ct FROM boards WHERE id = sqlc.arg(id);

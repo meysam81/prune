@@ -12,10 +12,13 @@ var (
 	ErrFull     = errors.New("board: full")
 )
 
-// Header is what a signature check needs from a stored board.
+// Header is what a signature check and a conditional GET need from a stored
+// board. Nonce is the stored envelope's nonce: with Ver it is the validator
+// of GET /board, and it is read without touching ct.
 type Header struct {
 	PublicKey   []byte
 	Ver         int64
+	Nonce       []byte
 	LastSeenDay int64
 }
 
@@ -38,7 +41,7 @@ type NewRecord struct {
 // Store is the persistence the board handlers need; internal/storage
 // satisfies it.
 type Store interface {
-	// Header returns the key, version and last-seen day. ErrNotFound.
+	// Header returns the key, version, nonce and last-seen day. ErrNotFound.
 	Header(ctx context.Context, id ID) (Header, error)
 	// Read returns a copy of the record; the connection is released on return.
 	// ErrNotFound.

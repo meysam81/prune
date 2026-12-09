@@ -4,6 +4,7 @@ package httperr
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/goccy/go-json"
 )
@@ -39,9 +40,11 @@ const (
 	MsgConflict             = "The board changed in the meantime. Try again."
 	MsgTooLarge             = "That request is too large."
 	MsgUnsupportedMediaType = "That content type is not supported."
-	MsgRateLimited          = "Too many requests. Wait a moment and try again."
+	MsgRateLimited          = "Too many requests. Try again later."
 	MsgUnavailable          = "Something went wrong on our side. Try again in a minute."
-	MsgFull                 = "This server is not taking new boards right now."
+	// MsgBusy answers a 503 whose Retry-After is a few seconds.
+	MsgBusy = "The server is busy. Try again in a moment."
+	MsgFull = "This server is not taking new boards right now."
 )
 
 // Body is the JSON shape of every error response.
@@ -53,6 +56,13 @@ type Body struct {
 // Write answers status with a Body.
 func Write(w http.ResponseWriter, status int, code Code, msg string) {
 	WriteJSON(w, status, Body{Code: code, Message: msg})
+}
+
+// WriteRetry answers like Write and tells the client when to come back:
+// Retry-After is set first, in whole seconds, never below 1.
+func WriteRetry(w http.ResponseWriter, status int, code Code, msg string, retrySeconds int) {
+	w.Header().Set("Retry-After", strconv.Itoa(max(retrySeconds, 1)))
+	Write(w, status, code, msg)
 }
 
 // writeFailure is the panic value of a response write that failed. The

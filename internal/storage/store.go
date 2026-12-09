@@ -27,7 +27,7 @@ func (s *Store) Header(ctx context.Context, id board.ID) (board.Header, error) {
 	if err != nil {
 		return board.Header{}, notFound(fmt.Errorf("storage: header: %w", err))
 	}
-	return board.Header{PublicKey: r.PublicKey, Ver: r.Ver, LastSeenDay: r.LastSeenDay}, nil
+	return board.Header{PublicKey: r.PublicKey, Ver: r.Ver, Nonce: r.Nonce, LastSeenDay: r.LastSeenDay}, nil
 }
 
 // Read returns a copy of the stored record. Scan finishes and the connection
