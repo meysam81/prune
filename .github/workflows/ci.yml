@@ -86,7 +86,8 @@ jobs:
   # here instead of on the release.
   goreleaser-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Every platform cross-compiles here.
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -99,17 +100,24 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ./go.mod
-          # The same build as the release, so the same rule: no cache.
-          cache: false
+          # A build cache of its own: the one the other jobs share is keyed on
+          # go.sum alone and never holds the cross-compiled targets. Nothing
+          # here publishes or signs, so a cache is safe.
+          cache-dependency-path: |
+            go.sum
+            .goreleaser.yaml
       - name: Install syft
         uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           syft-version: v1.57.2
       - name: Snapshot build
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "v2.20.3"
           args: release --snapshot --clean --skip=sign
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP_GITHUB_TOKEN: ""
       # The two scripts `just release-check` runs: the host's binary, laid out
       # as a downloaded release, checked the way a release is.
       - name: Check the snapshot binary
@@ -282,6 +290,8 @@ jobs:
     uses: ./.github/workflows/release.yml # zizmor: ignore[self-repository] the signer identity is this exact path
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
+    secrets:
+      HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
 
   # The default (fullstack) image from the release tag, signed keyless, with its SBOM and
   # provenance in the pushed index. Tagged vX.Y.Z (the release), the

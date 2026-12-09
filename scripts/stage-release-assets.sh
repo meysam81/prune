@@ -8,9 +8,10 @@
 #
 # Fails closed, before writing anything, unless the dist is the release
 # .goreleaser.yaml describes: exactly one linux amd64 and one linux arm64
-# binary, and a checksums.txt that lists each of them once and nothing else
-# but their SBOMs. <out-dir> must be new or empty and outside <dist-dir>,
-# which is never written. Run it from the directory goreleaser ran in:
+# binary (the other platforms' binaries are released but not staged), and a
+# checksums.txt that lists each release binary once and nothing else but their
+# SBOMs and the source tarball with its SBOM. <out-dir> must be new or empty
+# and outside <dist-dir>, which is never written. Run it from the directory goreleaser ran in:
 # artifacts.json paths are relative to it. Needs jq.
 set -euo pipefail
 
@@ -32,15 +33,10 @@ if [ -e "$out" ]; then
   [ -z "$(ls -A "$out")" ] || fail "$out is not empty"
 fi
 
-# goreleaser lists each binary twice: the linux build output `prune` and the
-# release asset prune_<ver>_linux_<arch> that points at it. Nothing else.
-unexpected=$(jq -r '.[] | select(.type == "Binary")
-  | select((.name == "prune" and .goos == "linux" and (.goarch == "amd64" or .goarch == "arm64"))
-      or (.name | test("^prune_[^_/]+_linux_(amd64|arm64)$")) | not)
-  | "\(.name) (\(.goos)/\(.goarch))"' "$artifacts")
-[ -z "$unexpected" ] || fail "unexpected binary in $artifacts: $(head -n 1 <<<"$unexpected")"
-
-assets=$(jq -r '.[] | select(.type == "Binary" and (.name | startswith("prune_"))) | "\(.path) \(.name)"' "$artifacts")
+# goreleaser lists each binary twice: the build output `prune` and the release
+# asset prune_<ver>_<os>_<arch>[.exe] that points at it. Only the linux
+# amd64/arm64 assets are staged: the host's binary is the one that runs.
+assets=$(jq -r '.[] | select(.type == "Binary" and (.name | test("^prune_[^_/]+_linux_(amd64|arm64)$"))) | "\(.path) \(.name)"' "$artifacts")
 for arch in amd64 arm64; do
   n=$(grep -c "_linux_${arch}\$" <<<"$assets" || true)
   [ "$n" -eq 1 ] || fail "expected one linux_$arch binary in $artifacts, found $n"
@@ -50,8 +46,9 @@ while read -r path name; do
 done <<<"$assets"
 names=$(awk '{ print $2 }' <<<"$assets")
 
-# checksums.txt (.goreleaser.yaml `checksum`) covers the uploaded binaries and
-# their SBOMs: one well-formed line per binary, and no other line.
+# checksums.txt (.goreleaser.yaml `checksum`) covers the uploaded binaries, the
+# source tarball and their SBOMs: one well-formed line per staged binary, and
+# no line that is not a release file.
 malformed=$(grep -v -E '^[0-9a-f]{64}  [^ /]+$' "$sums" || true)
 [ -z "$malformed" ] || fail "malformed line in $sums: $(head -n 1 <<<"$malformed")"
 listed=$(awk '{ print $2 }' "$sums")
@@ -60,8 +57,8 @@ dup=$(sort <<<"$listed" | uniq -d)
 while read -r name; do
   grep -qxF "$name" <<<"$listed" || fail "$sums has no line for $name"
 done <<<"$names"
-extra=$(grep -vxF -f <(sed 'p; s/$/.sbom.spdx.json/' <<<"$names") <<<"$listed" || true)
-[ -z "$extra" ] || fail "$sums lists $(head -n 1 <<<"$extra"), which is neither a release binary nor its SBOM"
+extra=$(grep -v -E '^prune_[^_/]+_(source\.tar\.gz(\.sbom\.json)?|[a-z0-9]+_[a-z0-9]+(\.exe)?(\.sbom\.spdx\.json)?)$' <<<"$listed" || true)
+[ -z "$extra" ] || fail "$sums lists $(head -n 1 <<<"$extra"), which is not a release file"
 
 mkdir -p "$out"
 while read -r path name; do

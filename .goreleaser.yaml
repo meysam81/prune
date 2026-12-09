@@ -9,30 +9,66 @@ project_name: prune
 
 dist: .goreleaser-dist
 
+before:
+  hooks:
+    - go mod download
+    - go mod verify
+
 builds:
   - id: prune
     main: ./cmd/prune
     binary: prune
     env:
       - CGO_ENABLED=0
+    # Every OS and architecture the code compiles for; goreleaser drops the
+    # pairs Go has no port for (darwin/386, windows/riscv64, ...).
     goos:
       - linux
+      - darwin
+      - windows
+      - freebsd
+      - openbsd
+      - netbsd
     goarch:
       - amd64
       - arm64
+      - "386"
+      - arm
+      - riscv64
+      - ppc64le
+      - s390x
+      - loong64
+    goarm:
+      - "6"
+      - "7"
     flags:
       - -trimpath
     ldflags:
       - -s -w
       - -X main.version={{ .Version }}
     mod_timestamp: "{{ .CommitTimestamp }}"
+    # modernc.org/sqlite (through the golang-migrate sqlite driver) has no port
+    # for these pairs; `go build` fails on them.
+    ignore:
+      - goos: openbsd
+        goarch: "386"
+      - goos: openbsd
+        goarch: arm
+      - goos: openbsd
+        goarch: riscv64
+      - goos: netbsd
+        goarch: "386"
+      - goos: netbsd
+        goarch: arm
+      - goos: netbsd
+        goarch: arm64
 
 archives:
   # Raw binaries, no tarball: a host verifies one file and swaps it in place.
   - id: binaries
     formats:
       - binary
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
 
 checksum:
   name_template: checksums.txt
@@ -58,13 +94,21 @@ signs:
       - ${artifact}
     output: true
 
-# One SPDX SBOM per binary (syft reads the Go build info).
+# Source tarball, so the source SBOM below has something to describe.
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+
+# One SPDX SBOM per binary (syft reads the Go build info), and one for the
+# source tarball.
 sboms:
   - id: binaries
     artifacts: binary
     documents:
-      - "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}.sbom.spdx.json"
+      - "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}.sbom.spdx.json"
     args: ["scan", "$artifact", "--output", "spdx-json=$document"]
+  - id: source
+    artifacts: source
 
 release:
   # The release already exists and carries release-please's notes.
@@ -73,3 +117,27 @@ release:
 
 changelog:
   disable: true
+
+# Homebrew cask (meysam81/homebrew-tap). There is no nix package: goreleaser's
+# nix pipe only takes archives, and the binaries ship raw (`formats: [binary]`)
+# because the self-updater downloads them by their exact names.
+homebrew_casks:
+  - name: prune
+    repository:
+      owner: meysam81
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: https://github.com/meysam81/prune
+    description: A personal kanban board that keeps your tasks in your browser.
+    license: AGPL-3.0-only
+    # Homebrew quarantines unsigned binaries on macOS; without this the first
+    # run is blocked by Gatekeeper.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/prune"]
+          end
+    caveats: |
+      Documentation:
+        https://github.com/meysam81/prune
