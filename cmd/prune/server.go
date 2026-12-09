@@ -23,8 +23,15 @@ import (
 	"github.com/meysam81/prune/internal/web"
 )
 
-// digestFn is a test seam for the running executable's digest.
-var digestFn = buildinfo.ExecutableDigest
+// Test seams: the executable's digest, the clock, how often the limiter
+// sweeper and the housekeeper run, and the board handler's constructor.
+var (
+	digestFn   = buildinfo.ExecutableDigest
+	nowFn      = time.Now
+	sweepEvery = time.Minute
+	reapEvery  = time.Hour
+	newBoard   = board.New
+)
 
 // runServer serves until ctx ends. A nil ln means listen on the configured
 // address. Configuration problems are logged once each and returned as
@@ -94,8 +101,8 @@ func runServer(ctx context.Context, version string, ln net.Listener) error {
 	if err != nil {
 		return fmt.Errorf("proof-of-work service: %w", err)
 	}
-	b := board.New(board.Deps{
-		Store: st, Altcha: pow, Log: log, Now: time.Now,
+	b := newBoard(board.Deps{
+		Store: st, Altcha: pow, Log: log, Now: nowFn,
 		MaxBoards: cfg.MaxBoards, Proxies: cfg.TrustedPrefixes(),
 	})
 
@@ -105,8 +112,8 @@ func runServer(ctx context.Context, version string, ln net.Listener) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer stop()
-	wg.Go(func() { b.RunSweeper(bg, time.Minute) })
-	wg.Go(func() { storage.Housekeeper{Store: st, Every: time.Hour, Now: time.Now, Log: log}.Run(bg) })
+	wg.Go(func() { b.RunSweeper(bg, sweepEvery) })
+	wg.Go(func() { storage.Housekeeper{Store: st, Every: reapEvery, Now: nowFn, Log: log}.Run(bg) })
 
 	h := server.NewHandler(server.Deps{
 		Log: log, Version: version, Digest: digest, Web: web.Handler(),

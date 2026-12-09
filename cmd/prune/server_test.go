@@ -205,6 +205,9 @@ func boot(t *testing.T, env map[string]string) (base, dbPath string, stop func()
 	t.Setenv("PRUNE_LOG_LEVEL", "critical")
 	t.Setenv("PRUNE_DB_PATH", dbPath)
 	t.Setenv("PRUNE_ALTCHA_COST", "1000")
+	// Set within one test, an earlier boot's value would carry over.
+	t.Setenv("PRUNE_WEB_ORIGIN", "")
+	t.Setenv("PRUNE_TRUSTED_PROXIES", "")
 	for k, v := range env {
 		t.Setenv(k, v)
 	}

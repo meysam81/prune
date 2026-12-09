@@ -129,6 +129,12 @@ func (h *Handler) Sweep() {
 	h.committed.Sweep()
 }
 
+// TrackedKeys is the number of limiter keys held in memory (a diagnostic, and
+// how a test sees the sweeper work).
+func (h *Handler) TrackedKeys() int {
+	return h.challenges.Len() + h.creates.Len() + h.committed.Len()
+}
+
 // RunSweeper sweeps every interval until ctx ends.
 func (h *Handler) RunSweeper(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
