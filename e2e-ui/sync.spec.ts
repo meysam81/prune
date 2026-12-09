@@ -546,3 +546,132 @@ test.describe("what the dialog says out loud", () => {
     await other.close();
   });
 });
+
+test.describe("a capability probe that stalls", () => {
+  const NEWER = "Sync needs a newer browser";
+  const PAST_TIMEOUT = 5_500;
+
+  /** The first open of the probe database never answers; later ones go through. */
+  const stallFirstProbeOpen = () => {
+    const w = window as unknown as { __probeOpens: number };
+    w.__probeOpens = 0;
+    const real = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name: string, version?: number) {
+      if (name !== "prune-probe") return real.call(this, name, version);
+      w.__probeOpens += 1;
+      if (w.__probeOpens === 1) return {} as IDBOpenDBRequest;
+      return real.call(this, name, version);
+    };
+  };
+  const probeOpens = (page: Page) =>
+    page.evaluate(() => (window as unknown as { __probeOpens: number }).__probeOpens);
+  const close = async (page: Page) => {
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toBeHidden();
+  };
+
+  test("is tried again at the next open, and sync turns on without a reload", async ({ page }) => {
+    await page.addInitScript(stallFirstProbeOpen);
+    await open(page);
+    await openDialog(page);
+    await page.waitForTimeout(PAST_TIMEOUT);
+    expect(await probeOpens(page)).toBe(1);
+    await expect(page.getByText(NEWER)).toHaveCount(0);
+    await close(page);
+    await openDialog(page);
+    await expect.poll(() => probeOpens(page)).toBe(2);
+    await page.waitForTimeout(500);
+    await expect(page.getByText(NEWER)).toHaveCount(0);
+    await page.getByRole("button", { name: "Turn on sync" }).click();
+    await expect(page.getByTestId("kit-code")).toBeVisible();
+    const code = (await page.getByTestId("kit-code").textContent())!.trim();
+    await page.getByLabel(/Third group/).fill(third(code));
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByTestId("sync-message")).toHaveText("Sync is on.");
+  });
+
+  test("two opens while the first probe is still running share it", async ({ page }) => {
+    await page.addInitScript(stallFirstProbeOpen);
+    await open(page);
+    await openDialog(page);
+    await close(page);
+    await openDialog(page);
+    await close(page);
+    await openDialog(page);
+    expect(await probeOpens(page)).toBe(1);
+  });
+
+  for (const [label, press] of [
+    ["Turn on sync", async (p: Page) => p.getByRole("button", { name: "Turn on sync" }).click()],
+    ["Join", async (p: Page) => p.getByRole("button", { name: /Already syncing/ }).click()],
+  ] as const) {
+    test(`pressing ${label} tries a probe that is still unknown again, without waiting for it`, async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        const w = window as unknown as { __probeOpens: number };
+        w.__probeOpens = 0;
+        const real = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function (name: string, version?: number) {
+          if (name !== "prune-probe") return real.call(this, name, version);
+          w.__probeOpens += 1;
+          return {} as IDBOpenDBRequest; // every probe open stalls
+        };
+      });
+      await open(page);
+      await openDialog(page);
+      await page.waitForTimeout(PAST_TIMEOUT);
+      expect(await probeOpens(page)).toBe(1);
+      await press(page);
+      await expect.poll(() => probeOpens(page)).toBe(2);
+      // The probe is stalled again, yet the next view is already there.
+      await expect(page.locator("dialog[open] h3").first()).not.toHaveText("Turn on sync", {
+        timeout: 2_000,
+      });
+    });
+  }
+
+  for (const failures of [1, 3]) {
+    test(`an OperationError from generateKey ${failures}x does not block turning on`, async ({
+      page,
+    }) => {
+      await page.addInitScript((times) => {
+        const real = crypto.subtle.generateKey.bind(crypto.subtle);
+        let n = 0;
+        (crypto.subtle as { generateKey: unknown }).generateKey = (
+          alg: unknown,
+          ...rest: unknown[]
+        ) => {
+          if (alg === "Ed25519" && n++ < times)
+            return Promise.reject(new DOMException("operation failed", "OperationError"));
+          return (real as (...a: unknown[]) => Promise<unknown>)(alg, ...rest);
+        };
+      }, failures);
+      await open(page);
+      await openDialog(page);
+      await page.waitForTimeout(500);
+      await expect(page.getByText(NEWER)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Turn on sync" })).toBeEnabled();
+      await page.getByRole("button", { name: "Turn on sync" }).click();
+      await expect(page.getByTestId("kit-code")).toBeVisible();
+      const code = (await page.getByTestId("kit-code").textContent())!.trim();
+      await page.getByLabel(/Third group/).fill(third(code));
+      await page.getByRole("button", { name: "Continue" }).click();
+      await expect(page.getByTestId("sync-message")).toHaveText("Sync is on.");
+    });
+  }
+
+  test("a device that already syncs is not degraded by it", async ({ context }) => {
+    const first = await context.newPage();
+    await open(first);
+    await turnOn(first);
+    await first.close();
+    const page = await context.newPage();
+    await page.addInitScript(stallFirstProbeOpen);
+    await open(page);
+    await openDialog(page);
+    await page.waitForTimeout(PAST_TIMEOUT);
+    await expect(page.getByText(NEWER)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Replace Recovery Kit" })).toBeEnabled();
+  });
+});

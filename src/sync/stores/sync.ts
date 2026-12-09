@@ -50,7 +50,7 @@ export interface SyncStoreDeps {
   kv?: KV;
   store?: SyncStore;
   clock?: Clock;
-  probe?: () => Promise<boolean>;
+  probe?: () => Promise<boolean | null>;
   newJob?: () => AltchaJob;
   /** The board, as the engine sees it (required unless `engine` is given). */
   port?: BoardPort;
@@ -78,10 +78,10 @@ export const useSyncStore = defineStore("sync", () => {
   let engine: SyncEngine | null = null;
   let kv: KV | null = null;
   let store: SyncStore | null = null;
-  let probeFn: () => Promise<boolean> = probeSync;
+  let probeFn: () => Promise<boolean | null> = probeSync;
   let newJob: () => AltchaJob = () => startAltcha(fetchChallenge);
   let toast: (text: string) => void = () => {};
-  let probing: Promise<boolean> | null = null;
+  let probing: Promise<boolean | null> | null = null;
   let dispose: (() => void) | null = null;
 
   /** Marker present and this device holds the keys: sync is running (or paused) here. */
@@ -165,12 +165,20 @@ export const useSyncStore = defineStore("sync", () => {
     toast(noticeText(n));
   }
 
-  /** Runs once per page: whether this browser can sync at all. */
-  function probe(): Promise<boolean> {
-    probing ??= probeFn().then(
-      (ok) => (supported.value = ok),
-      () => (supported.value = false),
-    );
+  /**
+   * Whether this browser can sync: true or false once known (kept for the page), null while
+   * unknown (a stalled or failed probe is not kept, so the next call tries again). Calls made
+   * while one probe runs share it.
+   */
+  function probe(): Promise<boolean | null> {
+    if (supported.value !== null) return Promise.resolve(supported.value);
+    probing ??= probeFn()
+      .catch(() => null)
+      .then((ok) => {
+        supported.value = ok;
+        probing = null;
+        return ok;
+      });
     return probing;
   }
 

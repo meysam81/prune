@@ -197,10 +197,71 @@ describe("the probe", () => {
       expect(dbl.fns[name]).not.toHaveBeenCalled();
   });
 
-  test("a probe that rejects is unsupported", async () => {
-    const { sync } = setup({ probe: async () => Promise.reject(new Error("x")) });
-    expect(await sync.probe()).toBe(false);
-    expect(sync.supported).toBe(false);
+  test("a probe that rejects is unknown: not unsupported, and not remembered", async () => {
+    const probe = vi
+      .fn<() => Promise<boolean | null>>()
+      .mockRejectedValueOnce(new Error("x"))
+      .mockResolvedValue(true);
+    const { sync } = setup({ probe });
+    expect(await sync.probe()).toBeNull();
+    expect(sync.supported).toBeNull();
+    expect(await sync.probe()).toBe(true);
+    expect(sync.supported).toBe(true);
+  });
+
+  test("unknown is never cached: the next call probes again until it is known", async () => {
+    const probe = vi
+      .fn<() => Promise<boolean | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(true);
+    const { sync } = setup({ probe });
+    expect(await sync.probe()).toBeNull();
+    expect(await sync.probe()).toBeNull();
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(await sync.probe()).toBe(true);
+    expect(await sync.probe()).toBe(true);
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+
+  test("an unknown probe does not block the entry actions", async () => {
+    const { sync, dbl } = setup({ probe: async () => null });
+    await sync.probe();
+    expect(await sync.turnOn(secret, job())).toEqual({ ok: true, text: "Sync is on." });
+    expect(dbl.fns.turnOn).toHaveBeenCalledTimes(1);
+  });
+
+  test("a device that already syncs keeps replace-kit when the probe stalls", async () => {
+    const { sync, dbl, kv } = setup({ probe: async () => null, status: { kind: "synced" } });
+    on(kv);
+    await sync.probe();
+    expect(sync.supported).toBeNull();
+    expect(await sync.replaceKit(secret, job())).toMatchObject({ ok: true });
+    expect(dbl.fns.replaceKit).toHaveBeenCalledTimes(1);
+  });
+
+  test("a definite yes is cached", async () => {
+    const probe = vi.fn(async () => true);
+    const { sync } = setup({ probe });
+    await sync.probe();
+    await sync.probe();
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(sync.supported).toBe(true);
+  });
+
+  test("two calls in flight share one probe", async () => {
+    let finish: (v: boolean | null) => void = () => {};
+    const probe = vi.fn(() => new Promise<boolean | null>((r) => (finish = r)));
+    const { sync } = setup({ probe });
+    const a = sync.probe();
+    const b = sync.probe();
+    finish(null);
+    expect(await a).toBeNull();
+    expect(await b).toBeNull();
+    expect(probe).toHaveBeenCalledTimes(1);
+    // The settled unknown is not kept: a later call starts a new probe.
+    void sync.probe();
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 });
 
