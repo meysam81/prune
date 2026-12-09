@@ -17,7 +17,13 @@ function buildEnv(): AstroIntegration {
         if (all.length > 0) throw new Error(all.join("\n"));
         updateConfig({
           site: siteUrl,
-          vite: { define: { __PRUNE_API__: JSON.stringify(publicEnv.api) } },
+          vite: {
+            define: {
+              __PRUNE_API__: JSON.stringify(publicEnv.api),
+              // With sync off Rollup drops every import this guards.
+              __PRUNE_SYNC__: JSON.stringify(publicEnv.api.mode !== "off"),
+            },
+          },
         });
       },
     },

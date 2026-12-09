@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { SYNC_MSG } from "../messages";
+import { useSyncStore } from "../stores/sync";
+import { statusLabel } from "../ui-logic";
+import SyncDialog from "./SyncDialog.vue";
+
+const sync = useSyncStore();
+const dialog = ref<InstanceType<typeof SyncDialog> | null>(null);
+const opener = ref<HTMLButtonElement | null>(null);
+
+const label = computed(() => statusLabel(sync.status));
+/** Paused, stopped and offline get a stronger look; the words carry the meaning. */
+const attention = computed(() => ["paused", "stopped", "offline"].includes(sync.status.kind));
+</script>
+
+<template>
+  <div class="sync">
+    <button ref="opener" type="button" class="open" @click="dialog?.open()">
+      {{ SYNC_MSG.button }}
+    </button>
+    <p
+      class="pill"
+      :class="{ 'pill--attention': attention }"
+      role="status"
+      aria-live="polite"
+      data-testid="sync-status"
+    >
+      <template v-if="label"
+        ><span class="sr-only">{{ SYNC_MSG.status.label }}: </span>{{ label }}</template
+      >
+    </p>
+    <SyncDialog ref="dialog" @close="opener?.focus()" />
+  </div>
+</template>
+
+<style scoped>
+.sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.open {
+  min-height: var(--touch);
+  padding: 10px 18px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--button-secondary-bg);
+  color: var(--color-text);
+  font-size: var(--text-15);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pill {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: var(--radius-chip);
+  background: var(--color-well);
+  color: var(--color-text-muted);
+  font-size: var(--text-13);
+}
+
+.pill:empty {
+  display: none;
+}
+
+.pill--attention {
+  background: var(--color-notice-bg);
+  color: var(--color-notice-text);
+}
+</style>

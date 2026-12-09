@@ -39,5 +39,8 @@
   },
   "trustedDependencies": [
     "none-see-bunfig-toml"
+  ],
+  "sideEffects": [
+    "**/*.css"
   ]
 }

@@ -8,10 +8,18 @@ import ProjectPicker from "./components/ProjectPicker.vue";
 import QuickAdd from "./components/QuickAdd.vue";
 import TaskPanel from "./components/TaskPanel.vue";
 import Toasts from "./components/Toasts.vue";
+import SyncButtonImpl from "../sync/components/SyncButton.vue";
+import { bootSync } from "../sync/boot";
 import { STATUSES } from "./lib/model";
 import { useBoardStore } from "./stores/board";
 
 const store = useBoardStore();
+// Only the sync build (`PUBLIC_API_URL` set) reaches the sync code: with `__PRUNE_SYNC__`
+// false these constants are null and the bundler drops every import behind them.
+const SyncButton = __PRUNE_SYNC__ ? SyncButtonImpl : null;
+const start = __PRUNE_SYNC__ ? bootSync : null;
+const syncReady = ref(false);
+let stopSync: (() => void) | null = null;
 const quickAdd = ref<InstanceType<typeof QuickAdd> | null>(null);
 const openTaskId = ref<string | null>(null);
 
@@ -29,12 +37,17 @@ function onChecked(e: Event): void {
 }
 
 onMounted(() => {
-  store.init();
+  if (start) {
+    // The sync build initialises the store with the corrected clock, then starts sync.
+    stopSync = start();
+    syncReady.value = true;
+  } else store.init();
   window.addEventListener("storage", store.onStorage);
   window.addEventListener("keydown", onKeydown);
 });
 
 onBeforeUnmount(() => {
+  stopSync?.();
   window.removeEventListener("storage", store.onStorage);
   window.removeEventListener("keydown", onKeydown);
 });
@@ -46,6 +59,7 @@ onBeforeUnmount(() => {
     <header class="head">
       <Logo />
       <ProjectPicker />
+      <SyncButton v-if="syncReady" />
     </header>
     <Banners />
     <QuickAdd ref="quickAdd" />

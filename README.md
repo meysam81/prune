@@ -49,7 +49,7 @@ The site deploys to GitHub Pages from a release tag, and only once the owner has
 
 The deploy comes from Actions, so a `CNAME` file in the repository has no effect: the domain is set in Settings → Pages.
 
-The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`. The build reads `PUBLIC_API_URL` and sets the page's `connect-src` from it, but the sync UI arrives in a later release.
+The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are https origins: `https://<host>` with a lowercase host, an optional port, no path, query or user info, and no trailing slash on `PUBLIC_API_URL`. The repository variable `PUBLIC_API_URL` (the API's origin) is required when the repository variable `SYNC` is `true`. The build reads `PUBLIC_API_URL`, sets the page's `connect-src` from it and, only when it is set, includes the sync entry in the header and everything behind it; without it the build contains no sync code.
 
 Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 minutes for the API to report that release's version at `/api/v1/version`. If it never does, that release's site is not deployed.
 
