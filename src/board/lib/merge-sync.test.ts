@@ -9,6 +9,7 @@ import {
   type Project,
   type PurgeEntry,
   type Task,
+  SCHEMA_VERSION,
 } from "./model";
 import { deleteTask, editTask, moveTask, purgeDeleted } from "./ops";
 import { boardDocSchema } from "./schema";
@@ -62,7 +63,7 @@ describe("canonicalDoc", () => {
     const sorted = <T extends { id: string }>(rows: T[]) =>
       [...rows].sort((r, s) => (r.id < s.id ? -1 : 1));
     expect(JSON.parse(canonicalDoc(b))).toEqual({
-      schemaVersion: 2,
+      schemaVersion: SCHEMA_VERSION,
       projects: sorted(a.projects),
       tasks: sorted(a.tasks),
       purged: sorted(purged),
@@ -72,6 +73,28 @@ describe("canonicalDoc", () => {
   test("differs when any value differs, a purge entry's included", () => {
     const a = docOf([], [], [{ id: X, at: iso(T0) }]);
     expect(canonicalDoc(docOf([], [], [{ id: X, at: iso(T0 + 1) }]))).not.toBe(canonicalDoc(a));
+  });
+});
+
+describe("mergeSync and due", () => {
+  test("two devices set different dates: the later updatedAt wins whole, other fields included", () => {
+    const a = makeTask({ id: X, title: "a", due: "2026-12-15", updatedAt: iso(T0 + HOUR) });
+    const b = makeTask({ id: X, title: "b", due: "2026-12-20", updatedAt: iso(T0 + 2 * HOUR) });
+    expect(taskIn(both(docOf([a]), docOf([b])), X)).toEqual(b);
+  });
+
+  test("at equal updatedAt the greater canonical JSON wins, in both orders", () => {
+    const a = makeTask({ id: X, due: "2026-12-15", updatedAt: iso(T0 + HOUR) });
+    const b = makeTask({ id: X, due: "2026-12-20", updatedAt: iso(T0 + HOUR) });
+    const r = both(docOf([a]), docOf([b]));
+    expect(taskIn(r, X)?.due).toBe("2026-12-20");
+  });
+
+  test("a record without due beats its twin with due: null: no unmigrated document may reach the join", () => {
+    const { due: _due, ...bare } = makeTask({ id: X });
+    const withNull = makeTask({ id: X });
+    const merged = mergeSync(docOf([bare as Task]), docOf([withNull]));
+    expect(Object.hasOwn(taskIn(merged, X)!, "due")).toBe(false);
   });
 });
 
@@ -192,10 +215,11 @@ const taskR = (o: Partial<Task> = {}): Task => ({
   startedAt: null,
   completedAt: null,
   deletedAt: null,
+  due: null,
   ...o,
 });
 const docR = (projects: Project[], tasks: Task[] = [], purged: PurgeEntry[] = []): BoardDoc => ({
-  schemaVersion: 2,
+  schemaVersion: SCHEMA_VERSION,
   projects,
   tasks,
   purged,

@@ -1,11 +1,20 @@
 import { describe, expect, test, vi } from "vitest";
-import { KEYS, backupKey, damagedKey, listDamaged, type KV } from "./kv";
-import { DEFAULT_PREFS, EPOCH, INBOX_ID, iso, toDoc, type BoardDoc, type Task } from "./model";
+import { DAMAGED_PREFIX, KEYS, backupKey, damagedKey, listDamaged, type KV } from "./kv";
+import {
+  DEFAULT_PREFS,
+  EPOCH,
+  INBOX_ID,
+  SCHEMA_VERSION,
+  iso,
+  toDoc,
+  type BoardDoc,
+  type Task,
+} from "./model";
 import { addTask, editTask } from "./ops";
 import { parseBoardDoc } from "./schema";
 import { MIGRATIONS } from "./migrations";
 import { commit, loadBoard, loadPrefs, savePrefs, type Change } from "./storage";
-import { DAY, T0, makeProject, makeTask, memoryKV } from "./test-fixtures";
+import { DAY, T0, makeProject, makeTask, memoryKV, newerDocText } from "./test-fixtures";
 
 type Fail = (op: "get" | "set" | "remove", key: string) => Error | null;
 
@@ -28,7 +37,11 @@ const failOn =
 
 const quota = () => new DOMException("The quota has been exceeded.", "QuotaExceededError");
 
-function docText(tasks: Task[], schemaVersion = 2, projects = [INBOX]): string {
+function docText(
+  tasks: Task[],
+  schemaVersion: number = SCHEMA_VERSION,
+  projects = [INBOX],
+): string {
   return JSON.stringify({ schemaVersion, projects, tasks, purged: [] });
 }
 
@@ -53,6 +66,7 @@ const add =
 const toV1 = {
   0: (v: unknown) => ({ ...(v as object), schemaVersion: 1 }),
   1: MIGRATIONS[1]!,
+  2: MIGRATIONS[2]!,
 };
 const V0 = docText([makeTask({ id: X, title: "Old" })], 0);
 
@@ -101,7 +115,7 @@ describe("loadBoard", () => {
   });
 
   test("a stored doc without Inbox loads with Inbox and writes nothing", () => {
-    const raw = docText([makeTask({ id: X })], 2, []);
+    const raw = docText([makeTask({ id: X })], SCHEMA_VERSION, []);
     const { kv } = store({ [KEYS.board]: raw });
     const r = loadBoard(kv, T0);
     expect(r).toMatchObject({ kind: "ok", raw, salvaged: 0 });
@@ -152,7 +166,7 @@ describe("loadBoard", () => {
   });
 
   test("salvage that drops Inbox stores Inbox too, equal to the board returned", () => {
-    const raw = docText([makeTask({ id: X })], 2, [{ ...INBOX, name: "" }]);
+    const raw = docText([makeTask({ id: X })], SCHEMA_VERSION, [{ ...INBOX, name: "" }]);
     const { kv } = store({ [KEYS.board]: raw });
     const r = loadBoard(kv, T0 + DAY);
     expect(r).toMatchObject({ kind: "ok", salvaged: 1 });
@@ -161,7 +175,7 @@ describe("loadBoard", () => {
   });
 
   test("newer version: read-only with the text offered, storage untouched", () => {
-    const raw = JSON.stringify({ schemaVersion: 3, tasks: [{}] });
+    const raw = newerDocText();
     const seed = { [KEYS.board]: raw, [KEYS.prefs]: JSON.stringify(DEFAULT_PREFS) };
     const { kv } = store(seed);
     const r = loadBoard(kv, T0);
@@ -169,6 +183,17 @@ describe("loadBoard", () => {
     expect([...r.board.projects.keys()]).toEqual([INBOX_ID]);
     expect(r.board.tasks.size).toBe(0);
     expect(kv.dump()).toEqual(seed);
+  });
+
+  test("a newer document with dated tasks is read-only, left byte-identical, and sets nothing aside", () => {
+    const raw = newerDocText();
+    const { kv } = store({ [KEYS.board]: raw });
+    const r = loadBoard(kv, T0);
+    expect(r).toEqual(
+      expect.objectContaining({ kind: "readonly", reason: "newer", download: raw }),
+    );
+    expect(kv.dump()).toEqual({ [KEYS.board]: raw });
+    expect(Object.keys(kv.dump()).filter((k) => k.startsWith(DAMAGED_PREFIX))).toEqual([]);
   });
 
   test("migrates a v1 board", () => {
@@ -182,7 +207,7 @@ describe("loadBoard", () => {
     expect(r.board.purged.size).toBe(0);
     expect([...r.board.tasks.keys()]).toEqual([X]);
     const text = kv.dump()[KEYS.board]!;
-    expect(JSON.parse(text)).toMatchObject({ schemaVersion: 2, purged: [] });
+    expect(JSON.parse(text)).toMatchObject({ schemaVersion: SCHEMA_VERSION, purged: [] });
     expect(r.raw).toBe(text);
     expect(kv.get(backupKey(1))).toBe(v1);
   });
@@ -240,6 +265,7 @@ describe("loadBoard", () => {
           throw new Error("bug");
         },
         1: MIGRATIONS[1]!,
+        2: MIGRATIONS[2]!,
       };
       const r = loadBoard(kv, T0, boom);
       expect(r).toMatchObject({ kind: "ok", salvaged: 0 });
@@ -295,7 +321,7 @@ describe("loadBoard", () => {
     ["missing", null, null],
     ["damaged", "{oops", "{oops"],
     ["older", V0, V0],
-    ["newer", JSON.stringify({ schemaVersion: 3 }), JSON.stringify({ schemaVersion: 3 })],
+    ["newer", newerDocText(), newerDocText()],
   ])("blocked over %s text: download is the text the screen can't show", (_, raw, download) => {
     const { kv, failWith } = store(raw === null ? {} : { [KEYS.board]: raw });
     failWith(failOn("set", KEYS.probe, () => new Error("denied")));
@@ -490,9 +516,12 @@ describe("commit", () => {
   });
 
   test.each([
-    ["a v3 doc", JSON.stringify({ schemaVersion: 3, projects: [], tasks: [] })],
+    ["a newer doc", newerDocText()],
     ["unparseable text", "{oops"],
-    ["an invalid doc", JSON.stringify({ schemaVersion: 2, projects: [], tasks: [{}], purged: [] })],
+    [
+      "an invalid doc",
+      JSON.stringify({ schemaVersion: SCHEMA_VERSION, projects: [], tasks: [{}], purged: [] }),
+    ],
   ])("storage replaced by %s: reload, nothing written", (_, text) => {
     const { kv } = store({ [KEYS.board]: docText([]) });
     const last = loaded(kv);

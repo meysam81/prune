@@ -155,6 +155,19 @@ describe("addTask and editTask", () => {
     valid(b);
   });
 
+  test("addTask writes due: null; editTask sets, clears and leaves it", () => {
+    const b = boardOf([]);
+    addTask(b, { id: T1, projectId: INBOX_ID, title: "x", priority: null }, T0);
+    expect(b.tasks.get(T1)!.due).toBeNull();
+    editTask(b, T1, { due: "2026-12-15" }, T0 + HOUR);
+    expect(b.tasks.get(T1)).toMatchObject({ due: "2026-12-15", updatedAt: iso(T0 + HOUR) });
+    editTask(b, T1, { title: "y" }, T0 + 2 * HOUR);
+    expect(b.tasks.get(T1)!.due).toBe("2026-12-15");
+    editTask(b, T1, { due: null }, T0 + 3 * HOUR);
+    expect(b.tasks.get(T1)!.due).toBeNull();
+    valid(b);
+  });
+
   test("addTask into a project that is gone lands in Inbox", () => {
     const b = boardOf([]);
     addTask(b, { id: T1, projectId: P1, title: "x", priority: null }, T0);

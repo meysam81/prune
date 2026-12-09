@@ -13,7 +13,7 @@ import {
   type Timestamp,
 } from "./model";
 
-export type TaskPatch = Partial<Pick<Task, "title" | "body" | "priority" | "projectId">>;
+export type TaskPatch = Partial<Pick<Task, "title" | "body" | "priority" | "projectId" | "due">>;
 
 const ms = (t: Timestamp): number => Date.parse(t);
 
@@ -57,6 +57,7 @@ export function addTask(
     startedAt: null,
     completedAt: null,
     deletedAt: null,
+    due: null,
   });
 }
 
@@ -66,6 +67,7 @@ export function editTask(b: Board, id: string, patch: TaskPatch, now: number): v
   if (patch.title !== undefined) t.title = patch.title.trim();
   if (patch.body !== undefined) t.body = patch.body;
   if (patch.priority !== undefined) t.priority = patch.priority;
+  if (patch.due !== undefined) t.due = patch.due;
   t.projectId = resolveProject(b, patch.projectId ?? t.projectId);
   t.updatedAt = stamp(t.updatedAt, now);
 }

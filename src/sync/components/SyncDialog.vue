@@ -125,6 +125,7 @@ async function freshKit(): Promise<void> {
 async function toKit(next: "kit" | "rotation-kit"): Promise<void> {
   message.value = null;
   retryable.value = false;
+  void sync.probe(); // a probe that stalled at open is tried again
   await freshKit();
   setView(next);
 }
@@ -240,6 +241,7 @@ async function deleteBoard(): Promise<void> {
 
 function toJoin(): void {
   message.value = null;
+  void sync.probe();
   setView("join");
 }
 
