@@ -1,4 +1,5 @@
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
+import notices from "../src/notices.json" with { type: "json" };
 import { MockApi } from "./mock";
 
 const test = base.extend<{ api: MockApi }>({
@@ -93,6 +94,60 @@ test.describe("the intro", () => {
     await expect(link).toHaveAttribute("target", "_blank");
     await expect(link).toHaveAccessibleName("privacy page (opens in a new tab)");
     await expect(dialog(page)).toContainText("How sync handles your data is on the privacy page");
+  });
+});
+
+test.describe("the intro and the privacy page", () => {
+  test("the dialog's link opens the privacy page of this build", async ({ page, context }) => {
+    await open(page);
+    await openDialog(page);
+    const [popup] = await Promise.all([
+      context.waitForEvent("page"),
+      dialog(page)
+        .getByRole("link", { name: /privacy page/ })
+        .click(),
+    ]);
+    await popup.waitForLoadState();
+    expect(new URL(popup.url()).pathname).toBe("/privacy/");
+    await expect(popup.getByRole("heading", { level: 1 })).toHaveText("Privacy");
+    await expect(popup.locator("main")).toContainText("If you turn on sync");
+  });
+});
+
+test.describe("the terms notice", () => {
+  const notice = (page: Page) => page.getByText("The terms or the privacy page changed on");
+
+  test("a syncing device that has not seen the date is told, can read both pages, and dismisses it", async ({
+    page,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
+    await page.reload();
+    await expect(notice(page)).toBeVisible();
+    await expect(notice(page)).toContainText(notices.termsChangedOn);
+    const banner = page.getByRole("region", { name: "Notice about the terms" });
+    await expect(banner.getByRole("link", { name: /terms/ })).toHaveAttribute("href", "/terms/");
+    await expect(banner.getByRole("link", { name: /privacy page/ })).toHaveAttribute(
+      "href",
+      "/privacy/",
+    );
+    await banner.getByRole("button", { name: "Dismiss" }).click();
+    await expect(notice(page)).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("prune:noticeSeen"))).toBe(
+      notices.termsChangedOn,
+    );
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Sync", exact: true })).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+  });
+
+  test("a device that never turned sync on is not told", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
+    await open(page);
+    await page.waitForTimeout(300);
+    await expect(notice(page)).toHaveCount(0);
   });
 });
 

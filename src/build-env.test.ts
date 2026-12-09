@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { apiBase, connectSrc, readPublicEnv, readSiteUrl } from "./build-env";
+import { apiBase, connectSrc, readOperatorEnv, readPublicEnv, readSiteUrl } from "./build-env";
 
 const ERR_REQUIRED = "SITE_URL is required for a build.";
 const ERR_SHAPE =
@@ -91,3 +91,51 @@ test("SITE_URL tolerates surrounding whitespace, not inner", () => {
 
 test("rejects a SITE_URL with a CSP-breaking character", () =>
   expect(readSiteUrl("https://*.example.com", "build").errors).toEqual([ERR_SHAPE]));
+
+const OPERATOR = {
+  PUBLIC_OPERATOR_NAME: "Developer Friendly OÜ",
+  PUBLIC_CONTACT_EMAIL: "privacy@dmarcguard.io",
+  PUBLIC_OPERATOR_DETAILS:
+    "registry code 16511866, Jõe tn 3-304, Kesklinna linnaosa, 10151 Tallinn, Harju maakond, Estonia",
+};
+
+test("readOperatorEnv: all three valid give the operator", () => {
+  expect(readOperatorEnv({ ...OPERATOR, PUBLIC_CONTACT_EMAIL: " privacy@dmarcguard.io " })).toEqual(
+    {
+      operator: {
+        name: OPERATOR.PUBLIC_OPERATOR_NAME,
+        email: OPERATOR.PUBLIC_CONTACT_EMAIL,
+        details: OPERATOR.PUBLIC_OPERATOR_DETAILS,
+      },
+      errors: [],
+    },
+  );
+});
+
+test.each([[{}], [{ PUBLIC_OPERATOR_NAME: "  ", PUBLIC_CONTACT_EMAIL: "" }]])(
+  "readOperatorEnv: none gives null and no errors (%j)",
+  (env) => expect(readOperatorEnv(env)).toEqual({ operator: null, errors: [] }),
+);
+
+test.each([
+  [["PUBLIC_OPERATOR_NAME"], ["PUBLIC_CONTACT_EMAIL", "PUBLIC_OPERATOR_DETAILS"]],
+  [["PUBLIC_CONTACT_EMAIL"], ["PUBLIC_OPERATOR_NAME", "PUBLIC_OPERATOR_DETAILS"]],
+  [["PUBLIC_OPERATOR_DETAILS"], ["PUBLIC_OPERATOR_NAME", "PUBLIC_CONTACT_EMAIL"]],
+  [["PUBLIC_OPERATOR_NAME", "PUBLIC_CONTACT_EMAIL"], ["PUBLIC_OPERATOR_DETAILS"]],
+] as const)("readOperatorEnv: a partial set (%j) errors naming %j", (given, missing) => {
+  const env = Object.fromEntries(given.map((k) => [k, OPERATOR[k]]));
+  const { operator, errors } = readOperatorEnv(env);
+  expect(operator).toBeNull();
+  expect(errors).toHaveLength(1);
+  for (const name of missing) expect(errors[0]).toContain(name);
+  for (const name of given) expect(errors[0]).not.toMatch(new RegExp(`${name} (is|are) missing`));
+});
+
+test.each(["not an email", "a@b", "a b@c.d", "@c.d"])(
+  "readOperatorEnv: the email %j is refused",
+  (bad) => {
+    const { operator, errors } = readOperatorEnv({ ...OPERATOR, PUBLIC_CONTACT_EMAIL: bad });
+    expect(operator).toBeNull();
+    expect(errors).toEqual(["PUBLIC_CONTACT_EMAIL must be an email address."]);
+  },
+);

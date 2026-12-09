@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { browserKV, KEYS } from "../../board/lib/kv";
+import notices from "../../notices.json";
+import { noticeDue } from "../notice";
+
+// Loaded only by the sync build (`Banners.vue`): a device that never syncs is never told.
+defineOptions({ name: "TermsNotice" });
+
+const props = defineProps<{ syncOn: boolean }>();
+const changedOn = notices.termsChangedOn;
+const seen = ref<string | null>(null);
+try {
+  seen.value = browserKV(window.localStorage).get(KEYS.noticeSeen);
+} catch {
+  // storage blocked: the notice shows until the page is closed
+}
+
+const due = computed(() => noticeDue({ changedOn, seen: seen.value, syncOn: props.syncOn }));
+
+function dismiss(): void {
+  seen.value = changedOn;
+  try {
+    browserKV(window.localStorage).set(KEYS.noticeSeen, changedOn);
+  } catch {
+    // best effort: it shows again on the next visit
+  }
+}
+</script>
+
+<template>
+  <section v-if="due" class="notice" aria-label="Notice about the terms">
+    <p>
+      The <a href="/terms/">terms</a> or the <a href="/privacy/">privacy page</a> changed on
+      {{ changedOn }}. Read what changed.
+    </p>
+    <button type="button" class="btn" @click="dismiss">Dismiss</button>
+  </section>
+</template>
+
+<style scoped>
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius-group);
+  background: var(--color-notice-bg);
+  color: var(--color-notice-text);
+  font-size: var(--text-15);
+  line-height: 1.5;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.btn {
+  min-height: var(--touch);
+  padding: 10px 18px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--button-primary-bg);
+  color: var(--button-primary-text);
+  font-size: var(--text-15);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--button-primary-bg-hover);
+}
+</style>

@@ -2,11 +2,16 @@
 import { computed } from "vue";
 import { saveFile } from "../lib/download";
 import { MSG } from "../lib/messages";
+import TermsNoticeImpl from "../../sync/components/TermsNotice.vue";
+import { useSyncStore } from "../../sync/stores/sync";
 import { useBoardStore } from "../stores/board";
 
 defineOptions({ name: "BoardBanners" });
 
 const store = useBoardStore();
+// The sync build only: with `__PRUNE_SYNC__` false this is null and the bundler drops the import.
+const TermsNotice = __PRUNE_SYNC__ ? TermsNoticeImpl : null;
+const sync = __PRUNE_SYNC__ ? useSyncStore() : null;
 
 interface Banner {
   key: string;
@@ -40,6 +45,7 @@ function downloadReadonly(): void {
 </script>
 
 <template>
+  <TermsNotice v-if="TermsNotice" :sync-on="sync?.isOn ?? false" />
   <div v-if="banners.length" class="banners">
     <div v-for="b in banners" :key="b.key" class="banner" role="alert">
       <div class="row">

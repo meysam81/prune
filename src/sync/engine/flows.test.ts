@@ -531,6 +531,8 @@ describe("join with a kit", () => {
     });
     expect(await serverTitles(server, 0)).toEqual(["from a", "from b"]);
     expect(status(b)).toEqual({ kind: "synced" });
+    // A joined device has accepted today's terms as much as one that turned sync on.
+    expect(b.dev.kv.get(KEYS.noticeSeen)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     b.seen.length = 0;
     expect(await b.engine.joinWithKit(await testSecret(0))).toEqual({ kind: "same" });
     expect(b.seen).toEqual([]);

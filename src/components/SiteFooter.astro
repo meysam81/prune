@@ -1,0 +1,56 @@
+---
+import { SITE } from "../../shared/site";
+---
+
+<footer class="site-footer page-container">
+  <nav aria-label="About prune">
+    <ul>
+      <li>
+        <a href="/privacy/">Privacy</a>
+      </li>
+      <li>
+        <a href="/terms/">Terms</a>
+      </li>
+      <li>
+        <a href={SITE.source} aria-label="Source code on GitHub">
+          Source
+        </a>
+      </li>
+    </ul>
+  </nav>
+</footer>
+
+<style>
+  .site-footer {
+    padding-top: 0;
+    padding-bottom: 32px;
+    font-size: var(--text-15);
+  }
+
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li + li::before {
+    content: "·" / "";
+    margin-right: var(--space-3);
+    color: var(--color-text-muted);
+  }
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--color-text-muted);
+  }
+
+  a:hover {
+    color: var(--color-text);
+  }
+</style>

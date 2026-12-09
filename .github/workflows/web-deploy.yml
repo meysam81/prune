@@ -99,12 +99,19 @@ jobs:
       # (src/build-env.ts accepts it). PUBLIC_API_URL alone turns sync on in
       # the build, so it is checked whenever it is set; SYNC "true" requires it.
       # LC_ALL=C: the regex ranges are ASCII.
-      - name: SITE_URL and PUBLIC_API_URL are https origins
+      #
+      # The privacy and terms pages name who runs the site: the official deploy
+      # needs all three operator variables (the build itself accepts none, for a
+      # copy someone else builds).
+      - name: SITE_URL and PUBLIC_API_URL are https origins, the operator is named
         env:
           LC_ALL: C
           SITE_URL: ${{ vars.SITE_URL }}
           SYNC: ${{ vars.SYNC }}
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+          PUBLIC_OPERATOR_NAME: ${{ vars.PUBLIC_OPERATOR_NAME }}
+          PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
+          PUBLIC_OPERATOR_DETAILS: ${{ vars.PUBLIC_OPERATOR_DETAILS }}
         run: |
           origin='^https://[a-z0-9.-]+(:[0-9]{1,5})?$'
           site='^https://[a-z0-9.-]+(:[0-9]{1,5})?/?$'
@@ -121,10 +128,19 @@ jobs:
             echo "::error::PUBLIC_API_URL must be set when SYNC is true"
             exit 1
           fi
+          for name in PUBLIC_OPERATOR_NAME PUBLIC_CONTACT_EMAIL PUBLIC_OPERATOR_DETAILS; do
+            if [ -z "${!name//[[:space:]]/}" ]; then
+              echo "::error::$name must be set to deploy: the privacy and terms pages name the operator"
+              exit 1
+            fi
+          done
       - run: bun run build
         env:
           SITE_URL: ${{ vars.SITE_URL }}
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+          PUBLIC_OPERATOR_NAME: ${{ vars.PUBLIC_OPERATOR_NAME }}
+          PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
+          PUBLIC_OPERATOR_DETAILS: ${{ vars.PUBLIC_OPERATOR_DETAILS }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist/

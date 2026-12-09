@@ -530,6 +530,7 @@ export function createFlows(ctx: FlowCtx): Flows {
           return { kind: "problem", reason: "unreadable" };
         }
         markerFor(keys.boardId);
+        rememberNotice();
         if (marker && !sameBoard) await store.deleteBoard(marker.boardId);
         ctx.markReplaced(null);
         return { kind: "joined", merged: taken.changed };
