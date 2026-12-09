@@ -30,6 +30,18 @@ const BOARD = `${API}/api/v1/board`;
 /** `"<ver>.<n>"`: the validator the real server speaks (spec 6, owner decision E1). */
 const VALIDATOR = /^"\d+\.[A-Za-z0-9_-]{16}"$/;
 
+/**
+ * B learns the board is gone either from its own poll or from "Sync now", whichever is first: when
+ * the poll won, the dialog already shows the three choices and has no "Sync now" button.
+ */
+async function provokeGone(b: Page): Promise<void> {
+  const syncNowButton = b.getByRole("button", { name: "Sync now" });
+  const choices = b.getByRole("button", { name: "Turn off sync here" });
+  await expect(syncNowButton.or(choices)).toBeVisible();
+  if (await syncNowButton.isVisible()) await syncNowButton.click();
+  await expect(choices).toBeVisible();
+}
+
 const failCreates = (page: Page) =>
   page.route(BOARD, (route) =>
     route.request().method() === "PUT" ? route.abort() : route.fallback(),
@@ -257,7 +269,7 @@ test("replacing the kit on A: B is told the board is gone, enters the new kit, a
   await closeSync(page);
 
   await openSync(b);
-  await b.getByRole("button", { name: "Sync now" }).click();
+  await provokeGone(b);
   await expect(b.getByRole("button", { name: "Upload this device's board again" })).toBeVisible();
   await expect(b.getByRole("button", { name: "Enter a new Recovery Kit" })).toBeVisible();
   await expect(b.getByRole("button", { name: "Turn off sync here" })).toBeVisible();
@@ -294,7 +306,7 @@ test("deleting the board on A: B pauses, turns sync off and keeps its board", as
   await closeSync(page);
 
   await openSync(b);
-  await b.getByRole("button", { name: "Sync now" }).click();
+  await provokeGone(b);
   await b.getByRole("button", { name: "Turn off sync here" }).click();
   await closeSync(b);
   await expect(taskCard(b, "kept everywhere")).toBeVisible();
@@ -578,12 +590,15 @@ test.describe("a device clock that is wrong", () => {
   }) => {
     await skew(3_600_000)({ page });
     await openApp(page);
+    // The notice is a toast that goes away by itself: start waiting before the flow that causes it.
+    const notice = page
+      .getByText("This device's clock is off; prune is correcting for it.")
+      .waitFor();
+    notice.catch(() => undefined); // reported by the await below, not as an unhandled rejection
     await turnOn(page);
+    await notice;
     const statuses = device.board("PUT").map((c) => c.status);
     expect(statuses).toEqual([401, 201]);
-    await expect(
-      page.getByText("This device's clock is off; prune is correcting for it."),
-    ).toBeVisible();
   });
 
   test("two days ahead: sync pauses and says so, nothing is stored on the server", async ({
