@@ -266,6 +266,53 @@ describe("failures", () => {
     }
   });
 
+  test("a trigger that arrives during the retry cycle does not start a second request inside the new wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let release: () => void = () => {};
+      let held: Promise<void> | null = null;
+      const r = await rig({ before: () => held ?? undefined });
+      r.server.failNext(2, "rate", 120);
+      await r.engine.syncNow(); // first request: 429, wait 120 s
+      vi.setSystemTime(Date.now() + 121_000);
+      r.seen.length = 0;
+      held = new Promise<void>((res) => (release = res));
+      r.timers.fireAll(); // the retry timer: a cycle starts and waits in `before`
+      await new Promise((res) => setTimeout(res, 20));
+      r.engine.onVisible(); // arrives while that cycle is in flight: sets `again`
+      held = null;
+      release();
+      await new Promise((res) => setTimeout(res, 100));
+      expect(r.seen).toHaveLength(1); // the retry itself, not a second one
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("Sync now pressed during a cycle still runs its extra cycle inside a wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let release: () => void = () => {};
+      let held: Promise<void> | null = null;
+      const r = await rig({ before: () => held ?? undefined });
+      r.server.failNext(2, "rate", 120);
+      await r.engine.syncNow();
+      vi.setSystemTime(Date.now() + 121_000);
+      r.seen.length = 0;
+      held = new Promise<void>((res) => (release = res));
+      r.timers.fireAll();
+      await new Promise((res) => setTimeout(res, 20));
+      const second = r.engine.syncNow();
+      held = null;
+      release();
+      await second;
+      expect(r.seen).toHaveLength(2); // the failed retry, then the user's extra cycle
+      expect(kind(r)).toBe("synced");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a user's Sync now bypasses the wait", async () => {
     const r = await rig();
     r.server.failNext(1, "rate", 120);
