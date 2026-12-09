@@ -8,11 +8,18 @@ test("true when the keys survive the round trip", async () => {
   expect(await probeSync({ roundTrip: async (k) => k })).toBe(true);
 });
 
-test("false when the round trip throws", async () => {
+test("unknown (null), not false, when the round trip throws: the store may only be busy", async () => {
   const roundTrip = async () => {
     throw new DOMException("blocked", "SecurityError");
   };
-  expect(await probeSync({ roundTrip })).toBe(false);
+  expect(await probeSync({ generate: pair, roundTrip })).toBeNull();
+});
+
+test("false when the keys cannot be stored at all", async () => {
+  const roundTrip = async () => {
+    throw new DOMException("no", "DataCloneError");
+  };
+  expect(await probeSync({ generate: pair, roundTrip })).toBe(false);
 });
 
 test("false when generating an Ed25519 key is not supported", async () => {
@@ -41,7 +48,7 @@ test("false when the round-tripped keys do not verify each other's signature", a
   expect(await probeSync({ generate: pair, roundTrip })).toBe(false);
 });
 
-test("false after a few seconds when the store never answers", async () => {
+test("unknown (null) after a few seconds when the store never answers", async () => {
   vi.useFakeTimers();
   try {
     const roundTrip = () => new Promise<CryptoKeyPair>(() => undefined);
@@ -52,7 +59,7 @@ test("false after a few seconds when the store never answers", async () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await result).toBe(false);
+    expect(await result).toBeNull();
   } finally {
     vi.useRealTimers();
   }
