@@ -1,11 +1,12 @@
 import { expect, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
+import { SCHEMA_VERSION } from "../src/board/lib/model";
 import { newerDocText } from "../src/board/lib/test-fixtures";
 
 const STAMP = "2026-12-01T09:00:00.000Z";
 
 const seed = () => ({
-  schemaVersion: 2,
+  schemaVersion: SCHEMA_VERSION,
   projects: [{ id: "inbox", name: "Inbox", createdAt: STAMP, updatedAt: STAMP, deletedAt: null }],
   purged: [],
   tasks: [],

@@ -1,7 +1,4 @@
-import type { Task as ModelTask } from "./model";
-
-// Until the schema carries `due` (the next commit) the task type is widened here.
-type Task = ModelTask & { due: string | null };
+import type { Task } from "./model";
 
 /**
  * Every rule about a due date lives here. A due date is a local calendar date

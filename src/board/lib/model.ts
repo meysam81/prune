@@ -15,6 +15,8 @@ export interface Task {
   startedAt: Timestamp | null;
   completedAt: Timestamp | null;
   deletedAt: Timestamp | null;
+  /** A local calendar date, `YYYY-MM-DD`, year 0001 to 9999: no time, no zone. */
+  due: string | null;
 }
 
 export interface Project {
@@ -32,7 +34,7 @@ export interface PurgeEntry {
 }
 
 export interface BoardDoc {
-  schemaVersion: 2;
+  schemaVersion: 3;
   projects: Project[];
   tasks: Task[];
   purged: PurgeEntry[];
@@ -53,7 +55,7 @@ export interface Board {
 }
 
 export const INBOX_ID = "inbox";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const STATUSES = ["todo", "doing", "done"] as const;
 
 export const LIMITS = {

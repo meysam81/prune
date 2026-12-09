@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDueDate } from "./due";
 import {
   DEFAULT_PREFS,
   INBOX_ID,
@@ -49,6 +50,7 @@ export const taskSchema = z
     startedAt: timestamp.nullable(),
     completedAt: timestamp.nullable(),
     deletedAt: timestamp.nullable(),
+    due: z.string().refine(isDueDate, "not a real date").nullable(),
   })
   // completedAt is non-null exactly when status is "done"
   .refine(

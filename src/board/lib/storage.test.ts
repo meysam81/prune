@@ -37,7 +37,11 @@ const failOn =
 
 const quota = () => new DOMException("The quota has been exceeded.", "QuotaExceededError");
 
-function docText(tasks: Task[], schemaVersion = 2, projects = [INBOX]): string {
+function docText(
+  tasks: Task[],
+  schemaVersion: number = SCHEMA_VERSION,
+  projects = [INBOX],
+): string {
   return JSON.stringify({ schemaVersion, projects, tasks, purged: [] });
 }
 
@@ -62,6 +66,7 @@ const add =
 const toV1 = {
   0: (v: unknown) => ({ ...(v as object), schemaVersion: 1 }),
   1: MIGRATIONS[1]!,
+  2: MIGRATIONS[2]!,
 };
 const V0 = docText([makeTask({ id: X, title: "Old" })], 0);
 
@@ -110,7 +115,7 @@ describe("loadBoard", () => {
   });
 
   test("a stored doc without Inbox loads with Inbox and writes nothing", () => {
-    const raw = docText([makeTask({ id: X })], 2, []);
+    const raw = docText([makeTask({ id: X })], SCHEMA_VERSION, []);
     const { kv } = store({ [KEYS.board]: raw });
     const r = loadBoard(kv, T0);
     expect(r).toMatchObject({ kind: "ok", raw, salvaged: 0 });
@@ -161,7 +166,7 @@ describe("loadBoard", () => {
   });
 
   test("salvage that drops Inbox stores Inbox too, equal to the board returned", () => {
-    const raw = docText([makeTask({ id: X })], 2, [{ ...INBOX, name: "" }]);
+    const raw = docText([makeTask({ id: X })], SCHEMA_VERSION, [{ ...INBOX, name: "" }]);
     const { kv } = store({ [KEYS.board]: raw });
     const r = loadBoard(kv, T0 + DAY);
     expect(r).toMatchObject({ kind: "ok", salvaged: 1 });
@@ -202,7 +207,7 @@ describe("loadBoard", () => {
     expect(r.board.purged.size).toBe(0);
     expect([...r.board.tasks.keys()]).toEqual([X]);
     const text = kv.dump()[KEYS.board]!;
-    expect(JSON.parse(text)).toMatchObject({ schemaVersion: 2, purged: [] });
+    expect(JSON.parse(text)).toMatchObject({ schemaVersion: SCHEMA_VERSION, purged: [] });
     expect(r.raw).toBe(text);
     expect(kv.get(backupKey(1))).toBe(v1);
   });
@@ -260,6 +265,7 @@ describe("loadBoard", () => {
           throw new Error("bug");
         },
         1: MIGRATIONS[1]!,
+        2: MIGRATIONS[2]!,
       };
       const r = loadBoard(kv, T0, boom);
       expect(r).toMatchObject({ kind: "ok", salvaged: 0 });

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, fillStorage, freeStorage, seedBoard, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
+import { SCHEMA_VERSION } from "../src/board/lib/model";
 import { newerDocText } from "../src/board/lib/test-fixtures";
 
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
@@ -236,5 +237,5 @@ test("an M1 board loads after the upgrade", async ({ page }) => {
   });
   await expect(page.getByRole("button", { name: "Old one" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Old two" })).toBeVisible();
-  expect(JSON.parse((await board(page)) ?? "null").schemaVersion).toBe(2);
+  expect(JSON.parse((await board(page)) ?? "null").schemaVersion).toBe(SCHEMA_VERSION);
 });

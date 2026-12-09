@@ -326,6 +326,22 @@ describe("storage failures", () => {
   });
 });
 
+describe("due through editTask", () => {
+  test("an impossible date is refused and writes nothing; a real one is saved", () => {
+    const { kv } = storage();
+    const s = tab(kv);
+    s.addTask("x", null);
+    const id = [...s.board.tasks.keys()][0]!;
+    const set = vi.spyOn(kv, "set");
+    expect(s.editTask(id, { due: "2026-02-30" })).toBe(false);
+    expect(boardWrites(set)).toBe(0);
+    expect(s.editTask(id, { due: "2026-12-15" })).toBe(true);
+    expect(s.board.tasks.get(id)?.due).toBe("2026-12-15");
+    expect(s.editTask(id, { due: null })).toBe(true);
+    expect(s.board.tasks.get(id)?.due).toBeNull();
+  });
+});
+
 describe("read-only", () => {
   const NEWER = newerDocText();
 

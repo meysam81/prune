@@ -64,7 +64,15 @@ export function parseImport(text: string, bytes: number, now: number): ImportRes
     tasks: f.tasks,
     purged: [],
   };
-  if (f.schemaVersion === 1) body = migrateDoc(body, 1);
+  // Any older export is brought forward; a version that is not a whole number is left to the schema.
+  const from = f.schemaVersion;
+  if (typeof from === "number" && Number.isInteger(from) && from >= 1 && from < SCHEMA_VERSION) {
+    try {
+      body = migrateDoc(body, from);
+    } catch {
+      return invalid;
+    }
+  }
   const r = boardDocSchema.safeParse(body);
   if (!r.success || fromTheFuture(r.data, now)) return invalid;
   return { ok: true, doc: r.data };

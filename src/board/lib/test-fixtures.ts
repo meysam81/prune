@@ -19,6 +19,7 @@ export function makeTask(p: Partial<Task> = {}): Task {
     startedAt: null,
     completedAt: null,
     deletedAt: null,
+    due: null,
     ...p,
   };
 }

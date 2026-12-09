@@ -51,6 +51,16 @@ describe("openRemote", () => {
     expect(r).toEqual({ ok: true, doc: good });
   });
 
+  test("schemaVersion 2 migrates: every task opens with due: null", async () => {
+    const v2 = {
+      ...good,
+      schemaVersion: 2,
+      tasks: good.tasks.map(({ due: _due, ...t }) => t),
+    };
+    const r = await openRemote(await seal(v2), await keys);
+    expect(r).toEqual({ ok: true, doc: good });
+  });
+
   test("an invalid task, a non-object and a __proto__ plaintext are unreadable", async () => {
     const k = await keys;
     const bad = { ...good, tasks: [{ ...good.tasks[0], title: "" }] };

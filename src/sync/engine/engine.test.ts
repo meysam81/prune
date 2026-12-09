@@ -362,6 +362,27 @@ describe("what the server holds", () => {
     expect(r.puts()).toBe(0);
   });
 
+  test("a stored v2 snapshot does not break the first cycle after the upgrade", async () => {
+    const r = await rig();
+    r.dev.port.add("kept");
+    await r.engine.syncNow();
+    const s = (await state(r))!;
+    const v2 = {
+      ...s.lastServerDoc!,
+      schemaVersion: 2,
+      tasks: s.lastServerDoc!.tasks.map(({ due: _due, ...t }) => t),
+    } as unknown as BoardDoc;
+    await r.dev.store.advanceState(r.keys.boardId, { ...s, lastServerDoc: v2 });
+    const puts = r.puts();
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+    expect(r.puts()).toBe(puts + 1);
+    expect((await serverDoc(r)).schemaVersion).toBe(SCHEMA_VERSION);
+    expect(titlesOf(await serverDoc(r))).toEqual(["kept"]);
+    await r.engine.syncNow();
+    expect(r.puts()).toBe(puts + 1);
+  });
+
   test("a board that fails the schema pauses unreadable", async () => {
     const r = await rig();
     const bad = await sealBoard({

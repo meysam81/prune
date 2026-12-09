@@ -9,6 +9,7 @@ import {
   undoImport,
   type ImportMerge,
 } from "../lib/merge-sync";
+import { isDueDate } from "../lib/due";
 import { MSG } from "../lib/messages";
 import { IMPORT_HOLD_MS, clearHold, setHold } from "../../sync/hold";
 import { readMarker } from "../../sync/marker";
@@ -325,6 +326,7 @@ export const useBoardStore = defineStore("board", () => {
 
   function editTask(id: string, patch: ops.TaskPatch): boolean {
     if (patch.title !== undefined && !titleValid(patch.title)) return false;
+    if (patch.due != null && !isDueDate(patch.due)) return false;
     return apply((d, at) => ops.editTask(d, id, patch, at));
   }
 

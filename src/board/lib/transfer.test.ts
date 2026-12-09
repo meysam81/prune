@@ -60,7 +60,7 @@ describe("exportDoc", () => {
     ]);
     expect(parsed).toEqual({
       app: "prune",
-      schemaVersion: 2,
+      schemaVersion: SCHEMA_VERSION,
       exportedAt: iso(NOW),
       projects: [...b.projects.values()],
       tasks: [...b.tasks.values()],
@@ -135,7 +135,36 @@ describe("parseImport", () => {
   test("a v1 file is migrated: v2 doc with an empty purge list", () => {
     const { purged: _purged, ...v1 } = file();
     const r = importFile({ ...v1, schemaVersion: 1 });
-    expect(r).toMatchObject({ ok: true, doc: { schemaVersion: 2, purged: [] } });
+    expect(r).toMatchObject({ ok: true, doc: { schemaVersion: SCHEMA_VERSION, purged: [] } });
+  });
+
+  test("a v2 file imports with due: null at the current version", () => {
+    const f = file();
+    const tasks = f.tasks.map(({ due: _due, ...t }) => t);
+    const r = importFile({ ...f, schemaVersion: 2, tasks });
+    expect(r).toMatchObject({ ok: true, doc: { schemaVersion: SCHEMA_VERSION } });
+    if (r.ok) expect(r.doc.tasks.map((t) => t.due)).toEqual([null, null]);
+  });
+
+  test("a current file keeps its dates, and a date far in the future is not a timestamp", () => {
+    const f = file();
+    f.tasks[0] = { ...f.tasks[0]!, due: "9999-12-31" };
+    const r = importFile(f);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.doc.tasks.find((t) => t.id === A)?.due).toBe("9999-12-31");
+  });
+
+  test("a file with a date that does not exist is invalid", () => {
+    const f = file();
+    f.tasks[0] = { ...f.tasks[0]!, due: "2026-02-30" };
+    expect(importFile(f)).toEqual({ ok: false, error: MSG.importInvalid });
+  });
+
+  test.each([0, 1.5, "2", null, Number.NaN])("schemaVersion %j is invalid, never a throw", (v) => {
+    expect(importFile({ ...file(), schemaVersion: v })).toEqual({
+      ok: false,
+      error: MSG.importInvalid,
+    });
   });
 
   test("a v2 file's purge list is dropped: an import never removes local records", () => {
