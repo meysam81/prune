@@ -37,20 +37,32 @@ export function nextDueDate(due: string): string | null {
   return null;
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** One formatter per locale and shape: building one costs far more than formatting a date. */
+function formatter(locale: string | string[] | undefined, withYear: boolean): Intl.DateTimeFormat {
+  const key = `${JSON.stringify(locale ?? null)}|${withYear}`;
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      ...(withYear ? { year: "numeric" as const } : {}),
+      timeZone: "UTC",
+      calendar: "gregory",
+      numberingSystem: "latn",
+    });
+    formatters.set(key, f);
+  }
+  return f;
+}
+
 /** "15 Dec", with the year when it is not `thisYear`. Display only: the date is built in UTC. */
 export function formatShortDate(due: string, thisYear: number, locale?: string | string[]): string {
   const [y, m, d] = parts(due);
   const at = new Date(Date.UTC(2000, m - 1, d));
   at.setUTCFullYear(y); // Date.UTC maps years 0 to 99 to 19xx
-  const fmt = new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    ...(y === thisYear ? {} : { year: "numeric" as const }),
-    timeZone: "UTC",
-    calendar: "gregory",
-    numberingSystem: "latn",
-  });
-  return fmt.format(at);
+  return formatter(locale, y !== thisYear).format(at);
 }
 
 export interface DueChip {
