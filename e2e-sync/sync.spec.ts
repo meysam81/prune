@@ -692,11 +692,11 @@ test("a due date set on one device reaches the other, and a change comes back", 
   await expect(chip(b, "pay the rent")).toHaveText(chipA!);
 
   await setDue(b, "pay the rent", "2027-04-02");
-  const chipB = await chip(b, "pay the rent").textContent();
-  expect(chipB).not.toBe(chipA);
+  await expect(chip(b, "pay the rent")).not.toHaveText(chipA!);
+  const chipB = (await chip(b, "pay the rent").textContent())!;
   await syncNow(b);
   await syncNow(page);
-  await expect(chip(page, "pay the rent")).toHaveText(chipB!);
+  await expect(chip(page, "pay the rent")).toHaveText(chipB);
 });
 
 test("an older (schema 2) board on the server opens on a new device: no task lost, none dated", async ({
