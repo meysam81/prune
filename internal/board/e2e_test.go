@@ -369,3 +369,71 @@ func TestEndToEndConcurrentGetsAndPuts(t *testing.T) {
 }
 
 func b64Decode(s string) ([]byte, error) { return base64.RawURLEncoding.Strict().DecodeString(s) }
+
+func stalledOn(t *testing.T, addr, method, path, extra string) *http.Response {
+	t.Helper()
+	head := method + " " + path + " HTTP/1.1\r\nHost: x\r\n" + extra + "Transfer-Encoding: chunked\r\n\r\n1000\r\n"
+	br, c := rawRequest(t, addr, head)
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("%s %s: no answer within 1 s while the body stalls: %v", method, path, err)
+	}
+	resp.Body.Close()
+	return resp
+}
+
+// A body that never arrives must not hold back the answer of any route.
+func TestEndToEndStalledBodyOnOtherRoutes(t *testing.T) {
+	e := newE2E(t, webOrigin, nil)
+	addr := e.srv.Listener.Addr().String()
+	for _, tc := range []struct {
+		method, path, extra string
+		status              int
+	}{
+		{"GET", "/api/v1/altcha/challenge", "", 200},
+		{"GET", "/api/v1/version", "", 200},
+		{"GET", "/api/v1/nope", "", 404},
+		{"PATCH", "/api/v1/board", "", 405},
+		{"OPTIONS", "/api/v1/board", "Origin: " + webOrigin + "\r\nAccess-Control-Request-Method: PUT\r\n", 204},
+	} {
+		if resp := stalledOn(t, addr, tc.method, tc.path, tc.extra); resp.StatusCode != tc.status {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, resp.StatusCode, tc.status)
+		}
+	}
+}
+
+// After a body is fully read the connection is reusable: no Connection: close.
+func TestEndToEndKeepAliveAfterConsumedBody(t *testing.T) {
+	e := newE2E(t, "", nil)
+	e.create()
+	up := putBody(t, 1, 2, 64, 2, "")
+	for _, tc := range []struct {
+		method string
+		body   []byte
+		want   int
+	}{
+		{"PUT", up, 200},
+		{"GET", []byte("x"), 200},
+		{"DELETE", []byte("x"), 204},
+	} {
+		req, err := http.NewRequest(tc.method, e.base+"/board", bytes.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", e.signed(tc.method, tc.body, false))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s = %d", tc.method, resp.StatusCode)
+		}
+		if resp.Close || resp.Header.Get("Connection") == "close" {
+			t.Errorf("%s: Connection: close after a fully read body", tc.method)
+		}
+	}
+}
