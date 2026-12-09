@@ -16,7 +16,9 @@ const countTimeout = 2 * time.Second
 // the boards under a 2 s timeout and reports NaN when that fails, so the
 // alert on the board limit does not fire on a read error. A second
 // registration on the same registerer replaces the first.
-func RegisterMetrics(reg prometheus.Registerer, s interface{ Count(context.Context) (int, error) }) error {
+func RegisterMetrics(reg prometheus.Registerer, s interface {
+	Count(context.Context) (int, error)
+}) error {
 	g := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "prune_boards",
 		Help: "Boards stored.",
