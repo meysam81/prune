@@ -31,7 +31,7 @@ describe("foldLine", () => {
 
 describe("escapeText", () => {
   test("backslash, semicolon and comma are escaped", () => {
-    expect(escapeText("a\\b;c,d")).toBe("a\\\\b\;c\\,d");
+    expect(escapeText("a\\b;c,d")).toBe("a\\\\b\\;c\\,d");
   });
   test.each([
     ["LF", "a\nb"],

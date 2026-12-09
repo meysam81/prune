@@ -556,7 +556,7 @@ test.describe("the .ics export", () => {
     expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(2);
     expect(text).toContain("DTSTART;VALUE=DATE:20261215\r\nDTEND;VALUE=DATE:20261216\r\n");
     // The newline, the comma and the semicolon are escaped; the emoji survives; lines fold at 75.
-    expect(text.replaceAll("\r\n ", "")).toContain("SUMMARY:🎉 Pay rent\\, taxes\; fees\\nmore");
+    expect(text.replaceAll("\r\n ", "")).toContain("SUMMARY:🎉 Pay rent\\, taxes\\; fees\\nmore");
     for (const l of text.split("\r\n"))
       expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(75);
     expect(await page.evaluate(() => window.blobTypes)).toContain("text/calendar");

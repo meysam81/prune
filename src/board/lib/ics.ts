@@ -7,20 +7,20 @@ export const PRODID = "-//prune.day//due dates//EN";
 
 const MAX_OCTETS = 75;
 
+// C0 controls except tab (and the line breaks, already gone), and DEL: not writable in TEXT.
+const CONTROLS = new RegExp(String.raw`[\u0000-\u0008\u000B-\u001F\u007F]`, "g");
+
 /**
  * TEXT escaping (3.3.11): backslash, semicolon, comma; every line break becomes a literal
  * `\n`; other control characters (tab excepted) cannot be written and are dropped.
  */
 export function escapeText(s: string): string {
-  return (
-    s
-      .replace(/\\/g, "\\\\")
-      .replace(/;/g, "\;")
-      .replace(/,/g, "\\,")
-      .replace(/\r\n|\n|\r/g, "\\n")
-      // eslint-disable-next-line no-control-regex
-      .replace(/[\x00-\x08\x0B-\x1F\x7F]/g, "")
-  );
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r\n|\n|\r/g, "\\n")
+    .replace(CONTROLS, "");
 }
 
 /** UTF-8 length of one code point. */
