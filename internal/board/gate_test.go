@@ -128,22 +128,46 @@ func TestUploadsPerIP(t *testing.T) {
 }
 
 func TestUploadsInstanceCap(t *testing.T) {
-	// The spec's numbers, literally: 64 on the instance, 2 per address.
-	if board.UploadsInstance != 64 || board.UploadsPerIP != 2 {
+	// The spec's numbers, literally: 32 on the instance, 2 per address.
+	if board.UploadsInstance != 32 || board.UploadsPerIP != 2 {
 		t.Fatalf("uploads %d / %d per IP", board.UploadsInstance, board.UploadsPerIP)
 	}
 	d, addr := proxiedServer(t)
-	for i := 1; i <= 32; i++ {
+	for i := 1; i <= 16; i++ {
 		x := fmt.Sprintf("198.51.100.%d", i)
 		heldUpload(t, addr, x, d)
 		heldUpload(t, addr, x, d)
 	}
-	// 64 are held (poll until the server has all of them); the 65th, from a
-	// 33rd address, is refused.
-	waitStatus(t, 503, func() int { s, _ := probeStatus(t, addr, "198.51.100.33", d); return s })
-	// Transfers are untouched by the uploads.
-	if got := getStatus(t, addr, "198.51.100.33", d); got != 200 {
-		t.Fatalf("GET with 64 uploads in = %d", got)
+	// 32 are held (poll until the server has all of them); the 33rd, from a
+	// 17th address, is refused with Retry-After 1.
+	var hdr http.Header
+	waitStatus(t, 503, func() int { var s int; s, hdr = probeStatus(t, addr, "198.51.100.17", d); return s })
+	if hdr.Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After = %q", hdr.Get("Retry-After"))
+	}
+	// Everything else is still served from other addresses: a transfer, a
+	// challenge, and a delete.
+	if got := getStatus(t, addr, "198.51.100.18", d); got != 200 {
+		t.Fatalf("GET with 32 uploads in = %d", got)
+	}
+	resp, err := http.Get("http://" + addr + "/api/v1/altcha/challenge") //nolint:noctx // loopback test
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("challenge with 32 uploads in = %d", resp.StatusCode)
+	}
+	del, _ := http.NewRequest("DELETE", "http://"+addr+"/api/v1/board", nil)
+	del.Header.Set("Authorization", d.sign("DELETE", nil, false))
+	del.Header.Set("X-Forwarded-For", "198.51.100.19")
+	dr, err := http.DefaultClient.Do(del)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr.Body.Close()
+	if dr.StatusCode != 204 {
+		t.Fatalf("DELETE with 32 uploads in = %d", dr.StatusCode)
 	}
 }
 

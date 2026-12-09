@@ -16,7 +16,7 @@ const (
 	BodyReadTimeout = 20 * time.Second
 	// UploadsInstance and UploadsPerIP bound PUT bodies still arriving: an
 	// upload holds no transfer slot until its body is in (spec 7.2).
-	UploadsInstance = 64
+	UploadsInstance = 32
 	UploadsPerIP    = 2
 	// TransfersInstance and TransfersPerIP bound board transfers in flight.
 	TransfersInstance = 8

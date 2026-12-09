@@ -25,7 +25,7 @@ func TestSpecLiteralLimits(t *testing.T) {
 		"MaxVer (2^53 - 1)":         {board.MaxVer, 9007199254740991},
 		"BodyReadTimeout (20 s)":    {int64(board.BodyReadTimeout), int64(20 * time.Second)},
 		"MaxClockSkew (120 s)":      {int64(board.MaxClockSkew), int64(120 * time.Second)},
-		"UploadsInstance":           {board.UploadsInstance, 64},
+		"UploadsInstance":           {board.UploadsInstance, 32},
 		"UploadsPerIP":              {board.UploadsPerIP, 2},
 		"MinCt (the 16-byte tag)":   {board.MinCt, 16},
 		"NonceLen (96 bits)":        {board.NonceLen, 12},

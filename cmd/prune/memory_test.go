@@ -24,7 +24,7 @@ import (
 )
 
 // TestMemoryUnderLoad runs the real binary under GOMEMLIMIT=200MiB with the
-// spec's worst case at once: 64 maximum-size uploads still arriving and 8
+// spec's worst case at once: 32 maximum-size uploads still arriving and 8
 // maximum-size transfers, and reports its peak resident set. It runs only when
 // PRUNE_MEMTEST_BIN names a built binary:
 //
@@ -96,10 +96,10 @@ func TestMemoryUnderLoad(t *testing.T) {
 		t.Fatalf("storing the maximum board = %d", got)
 	}
 
-	// 64 uploads, each stopped 100 bytes short of complete.
+	// 32 uploads, each stopped 100 bytes short of complete.
 	body := maxBody(3)
 	var conns []net.Conn
-	for i := range 64 {
+	for i := range 32 {
 		c, err := net.Dial("tcp", listen)
 		if err != nil {
 			t.Fatal(err)
