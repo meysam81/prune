@@ -24,35 +24,50 @@ const GITHUB_PRIVACY =
     device details.
   </p>
 
-  <h2>What we and Cloudflare can see</h2>
+  <h2>{OPERATOR ? "What we and Cloudflare can see" : "What we can see"}</h2>
   <p>
     The IP address, the time and the padded size of each request, how often a board is written, and
     that requests carrying the same board id belong together. Replacing the Recovery Kit creates a
     new board id; the old and new can be linked by timing. The server also keeps recent request
-    counts per network address in memory, only to limit abuse; a restart clears them.
+    counts per network address and per board in memory, only to limit abuse; a restart clears them.
   </p>
 
-  <h2>Logs and backups</h2>
-  <p>
-    The edge keeps access logs with IP addresses. The board id is not in them: it travels in a
-    request header, not in the address. A deleted board leaves the live database at once; its
-    encrypted bytes may remain in freed pages and in backups.
-  </p>
+  {OPERATOR && (
+    <>
+      <h2>Logs and backups</h2>
+      <p>
+        The edge keeps access logs with IP addresses. The access log also keeps your browser's name
+        and version. The board id is not in them: it travels in a request header, not in the
+        address. Access logs are kept for up to 12 months. Backups are kept for about 5 weeks.
+      </p>
+    </>
+  )}
 
   <h2>What we cannot do, and when boards go</h2>
   <p>
     We cannot read a board, cannot recover one and cannot contact its owner. A board is deleted when
     it is never used again in the 30 days after it was created, or when it has not been used for 12
-    months; opening or syncing it on a later day counts as use.
+    months; opening or syncing it on a later day counts as use. You can delete your synced board
+    yourself at any time from the sync dialog. A deleted board leaves the live database at once; its
+    encrypted bytes may remain in freed pages and in backups.
   </p>
 
   <h2>Who hosts what</h2>
-  <p>
-    GitHub hosts this site and its source. GitHub's own logs record visitor IP addresses: see{" "}
-    <a href={GITHUB_PRIVACY}>GitHub's privacy statement</a>
-    {". "}Cloudflare hosts the DNS zone and proxies the API. No cookies, no ads, no third-party
-    scripts; fonts come from this site.
-  </p>
+  {OPERATOR ? (
+    <p>
+      GitHub hosts this site and its source. GitHub's own logs record visitor IP addresses: see{" "}
+      <a href={GITHUB_PRIVACY}>GitHub's privacy statement</a>
+      {". "}Cloudflare hosts the DNS zone and proxies the API. Hetzner hosts the server that runs
+      the sync API, its database and the proxy in front of it, and the server that keeps the access
+      logs. Wasabi stores the backups, which are encrypted before they leave the server.
+    </p>
+  ) : (
+    <p>
+      Whoever runs this copy decides where it is hosted, what its server logs and how long backups
+      are kept. Ask them.
+    </p>
+  )}
+  <p>No cookies, no ads, no third-party scripts; fonts come from this site. No analytics.</p>
 
   <h2>Code delivery</h2>
   <p>

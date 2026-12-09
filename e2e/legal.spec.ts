@@ -51,11 +51,17 @@ for (const path of ["/privacy/", "/terms/"]) {
   });
 }
 
-test("the privacy page's hosting sentence reads cleanly around its link", async ({ page }) => {
+test("a build without an operator names no host and says whoever runs the copy decides", async ({
+  page,
+}) => {
   await page.goto("/privacy/");
-  await expect(page.locator("main")).toContainText(
-    "GitHub's own logs record visitor IP addresses: see GitHub's privacy statement. Cloudflare hosts the DNS zone",
+  const text = await page.locator("main").innerText();
+  for (const name of ["Cloudflare", "GitHub", "Hetzner", "Wasabi"])
+    expect(text).not.toContain(name);
+  expect(text).toContain(
+    "Whoever runs this copy decides where it is hosted, what its server logs and how long backups are kept. Ask them.",
   );
+  expect(text).toContain("No analytics.");
 });
 
 test("a build without operator variables says so on both pages", async ({ page }) => {
