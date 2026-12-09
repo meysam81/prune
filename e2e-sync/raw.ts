@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { connect } from "node:net";
 import type { APIRequestContext } from "@playwright/test";
+import { API, API_PORT } from "./ports";
 import { solveAltcha, type AltchaChallenge } from "../src/sync/altcha/solve";
 
 // A signer of the test's own for the calls the browser client cannot make: the server only checks
@@ -63,7 +64,7 @@ export async function holdUploadSlots(ip: string): Promise<Array<() => void>> {
   const hold = (): Promise<() => void> =>
     new Promise((resolve, reject) => {
       const body = Buffer.alloc(1000, 0x20);
-      const s = connect(18080, "127.0.0.1");
+      const s = connect(API_PORT, "127.0.0.1");
       const fail = (e: Error) => reject(e);
       s.on("error", fail);
       s.setTimeout(10_000, () => fail(new Error("the server never took the upload slot")));
@@ -80,7 +81,7 @@ export async function holdUploadSlots(ip: string): Promise<Array<() => void>> {
         s.write(
           [
             "PUT /api/v1/board HTTP/1.1",
-            "Host: 127.0.0.1:18080",
+            `Host: 127.0.0.1:${API_PORT}`,
             `X-Forwarded-For: ${ip}`,
             "Content-Type: application/json",
             "Expect: 100-continue",
@@ -95,12 +96,11 @@ export async function holdUploadSlots(ip: string): Promise<Array<() => void>> {
   return [await hold(), await hold()];
 }
 
-export const API_ORIGIN = "http://127.0.0.1:18080";
-const board = `${API_ORIGIN}/api/v1/board`;
+const board = `${API}/api/v1/board`;
 
 /** The proof of work the real server asks for, solved with the client's own solver. */
 export async function proof(request: APIRequestContext, ip: string): Promise<string> {
-  const res = await request.get(`${API_ORIGIN}/api/v1/altcha/challenge`, {
+  const res = await request.get(`${API}/api/v1/altcha/challenge`, {
     headers: { "x-forwarded-for": ip },
   });
   const solved = await solveAltcha((await res.json()) as AltchaChallenge);

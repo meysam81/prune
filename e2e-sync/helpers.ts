@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { API } from "./ports";
 
 export const dialog = (page: Page) => page.getByRole("dialog", { name: "Sync" });
 export const pill = (page: Page) => page.getByTestId("sync-status");
@@ -62,9 +63,7 @@ export async function waitSynced(page: Page, timeout?: number): Promise<void> {
 export async function syncNow(page: Page): Promise<void> {
   await openSync(page);
   const answered = page.waitForResponse(
-    (r) =>
-      r.url().startsWith("http://127.0.0.1:18080/api/v1/board") &&
-      r.request().method() !== "OPTIONS",
+    (r) => r.url().startsWith(`${API}/api/v1/board`) && r.request().method() !== "OPTIONS",
   );
   await page.getByRole("button", { name: "Sync now" }).click();
   await answered;

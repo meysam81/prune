@@ -9,8 +9,9 @@ import {
 
 export { expect };
 
-export const SITE = "http://localhost:14322";
-export const API = "http://127.0.0.1:18080";
+import { API, SITE } from "./ports";
+
+export { API, SITE };
 
 /** One answered call to the API. */
 export interface ApiCall {
