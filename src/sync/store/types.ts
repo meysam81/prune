@@ -11,6 +11,8 @@ export interface BoardState {
   maxSeenVer: number;
   lastServerVer: number;
   lastServerDoc: BoardDoc | null;
+  /** The `n` of the envelope behind `lastServerDoc`; `null` when none, or a record that predates it. */
+  lastServerNonce: string | null;
 }
 
 export type Pending =

@@ -5,10 +5,16 @@ import { nextState } from "./state";
 import type { BoardState } from "./types";
 
 const doc = toDoc(boardOf([makeTask({ title: "a", body: "" })]));
-const st = (maxSeenVer: number, lastServerVer: number, lastServerDoc = null): BoardState => ({
+const st = (
+  maxSeenVer: number,
+  lastServerVer: number,
+  lastServerDoc = null,
+  lastServerNonce: string | null = null,
+): BoardState => ({
   maxSeenVer,
   lastServerVer,
   lastServerDoc,
+  lastServerNonce,
 });
 
 test("an unknown board stores what it is given", () => {
@@ -23,6 +29,11 @@ test("maxSeenVer is the larger of stored and given and never goes down", () => {
 test("the server snapshot is always the given one", () => {
   const out = nextState(st(5, 5, doc as never), st(3, 2));
   expect(out).toEqual(st(5, 2, null));
+});
+
+test("the server nonce is always the given one, like the snapshot it belongs to", () => {
+  expect(nextState(st(5, 5, null, "old"), st(3, 2, null, "new")).lastServerNonce).toBe("new");
+  expect(nextState(st(5, 5, null, "old"), st(3, 2, null, null)).lastServerNonce).toBeNull();
 });
 
 test("the inputs are not mutated", () => {

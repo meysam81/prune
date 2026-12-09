@@ -51,6 +51,19 @@ async function run<T>(
   }
 }
 
+/**
+ * False only when this browser can list databases and ours is not there: then nothing was
+ * ever saved, and opening it would create it for a visitor who never turned sync on.
+ */
+async function databaseExists(): Promise<boolean> {
+  try {
+    const list = await indexedDB.databases?.();
+    return list === undefined || list.some((d) => d.name === DB_NAME);
+  } catch {
+    return true;
+  }
+}
+
 export function idbStore(): SyncStore {
   return {
     saveKeys: (k: StoredKeys) =>
@@ -82,11 +95,14 @@ export function idbStore(): SyncStore {
           wrap(tx.objectStore("state").delete(boardId)),
         ]);
       }),
-    loadPending: () =>
-      run(["pending"], "readonly", async (tx) => {
-        const p = (await wrap(tx.objectStore("pending").get(PENDING_KEY))) as Pending | undefined;
-        return p ?? null;
-      }),
+    loadPending: async () =>
+      (await databaseExists())
+        ? run(["pending"], "readonly", async (tx) => {
+            const p = (await wrap(tx.objectStore("pending").get(PENDING_KEY))) as
+              Pending | undefined;
+            return p ?? null;
+          })
+        : null,
     savePending: (p) =>
       run(["pending"], "readwrite", async (tx) => {
         const store = tx.objectStore("pending");

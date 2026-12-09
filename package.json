@@ -13,7 +13,8 @@
     "lint": "oxlint && eslint src",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "check:tokens": "bun scripts/check-tokens.ts"
+    "check:tokens": "bun scripts/check-tokens.ts",
+    "test:e2e:ui": "bash scripts/e2e-ui.sh"
   },
   "dependencies": {
     "ky": "^2.2.0",
@@ -39,5 +40,8 @@
   },
   "trustedDependencies": [
     "none-see-bunfig-toml"
+  ],
+  "sideEffects": [
+    "**/*.css"
   ]
 }

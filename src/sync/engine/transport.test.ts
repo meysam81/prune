@@ -45,7 +45,11 @@ describe("transport against the fake", () => {
       created: true,
     });
     expect(await t.transport.get(null)).toMatchObject({ kind: "ok" });
-    expect(await t.transport.get(1)).toEqual({ kind: "notModified" });
+    const first = t.server.board(t.keys.boardId)!;
+    expect(await t.transport.get({ ver: 1, n: first.n })).toEqual({ kind: "notModified" });
+    // The same version with another nonce is another document: 200, not 304.
+    expect(await t.transport.get({ ver: 1, n: "AAAAAAAAAAAAAAAA" })).toMatchObject({ kind: "ok" });
+    expect(await t.transport.get({ ver: 2, n: first.n })).toMatchObject({ kind: "ok" });
     expect(await t.transport.put({ baseVer: 1, envelope: await t.env(2) })).toEqual({
       kind: "ok",
       created: false,
@@ -153,12 +157,27 @@ describe("transport over the real request()", () => {
     });
     const env = await sealBoard({ doc, dek: keys.dek, boardId: keys.boardId, ver: 1 });
     await t.put({ baseVer: 0, envelope: env, altcha: "p" });
-    await t.get(1);
+    await t.get({ ver: 1, n: "AbC_-0123456789a" });
+    await t.get(null);
     await t.delete();
     expect(seen).toEqual([
       { method: "PUT", contentType: "application/json", ifNoneMatch: null },
-      { method: "GET", contentType: null, ifNoneMatch: '"1"' },
+      { method: "GET", contentType: null, ifNoneMatch: '"1.AbC_-0123456789a"' },
+      { method: "GET", contentType: null, ifNoneMatch: null },
       { method: "DELETE", contentType: null, ifNoneMatch: null },
     ]);
+  });
+
+  test('the validator is "<ver>.<n>" of the last server envelope', async () => {
+    const sent: (string | undefined)[] = [];
+    const keys = await deriveBoardKeys(seq(16, 0));
+    const env = await sealBoard({ doc, dek: keys.dek, boardId: keys.boardId, ver: 7 });
+    const request = (async (_m: string, _p: string, init?: Parameters<RequestFn>[2]) => {
+      sent.push(init?.headers?.["If-None-Match"]);
+      return { status: 200, data: env, etag: null, date: null };
+    }) as unknown as RequestFn;
+    const t = createBoardTransport({ request, clock: createClock(), keys });
+    await t.get({ ver: env.ver, n: env.n });
+    expect(sent).toEqual([`"7.${env.n}"`]);
   });
 });

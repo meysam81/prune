@@ -28,6 +28,7 @@ export async function takeRemote(
     maxSeenVer: Math.max(state?.maxSeenVer ?? 0, env.ver),
     lastServerVer: env.ver,
     lastServerDoc: opened.doc,
+    lastServerNonce: env.n,
   });
   return {
     kind: "ok",

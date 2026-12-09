@@ -8,6 +8,7 @@ const state = (maxSeenVer: number, lastServerVer: number): BoardState => ({
   maxSeenVer,
   lastServerVer,
   lastServerDoc: null,
+  lastServerNonce: null,
 });
 
 async function keysFor(n: number): Promise<StoredKeys> {

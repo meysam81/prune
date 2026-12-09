@@ -7,7 +7,7 @@ import { sealBoard } from "../crypto/envelope";
 import { deriveBoardKeys } from "../crypto/keys";
 import { clearMarker, readMarker } from "../marker";
 import { setHold, clearHold } from "../hold";
-import type { SyncStore } from "../store/types";
+import type { BoardState, SyncStore } from "../store/types";
 import { openRemote } from "./open";
 import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
@@ -109,6 +109,154 @@ describe("push and pull", () => {
   });
 });
 
+describe("a device that never turned sync on", () => {
+  const broken = (): SyncStore => ({
+    ...newDevice().store,
+    loadPending: () => Promise.reject(new DOMException("denied", "UnknownError")),
+  });
+
+  test("a failing store is off, not paused, and makes no request", async () => {
+    const r = bareRig({ dev: newDevice(undefined, { store: broken() }) });
+    await r.engine.start();
+    expect(r.engine.status()).toEqual({ kind: "off" });
+    expect(r.statuses.some((s) => s.kind === "paused")).toBe(false);
+    expect(r.seen).toEqual([]);
+  });
+
+  test("with a marker the same failure still pauses with error", async () => {
+    const r = bareRig({ dev: newDevice(undefined, { store: broken() }) });
+    writeMarker(r.dev.kv, { v: 1, boardId: "F0E48QNTG6MN1BRCVDQRVQX86M", state: "on" });
+    await r.engine.start();
+    expect(r.engine.status()).toEqual({ kind: "paused", reason: "error" });
+  });
+});
+
+describe("the content-bound validator", () => {
+  const tag = (e: { ver: number; n: string }) => `"${e.ver}.${e.n}"`;
+  /** One more ordinary poll: it must carry the validator of what the server holds and get 304. */
+  async function expectValidated(r: { engine: Rig["engine"]; server: Rig["server"] }, id: string) {
+    await r.engine.syncNow();
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(r.server.board(id)!), status: 304 });
+  }
+
+  test("a restored board with the same ver and another nonce is pulled and merged on the next ordinary poll", async () => {
+    const r = await rig();
+    await r.engine.syncNow(); // an ordinary poll: 304, state holds ver 1 and its nonce
+    const before = r.server.board(r.keys.boardId)!;
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(before), status: 304 });
+    const restored = await sealBoard({
+      doc: toDoc(boardOf([makeTask({ title: "theirs", body: "" })])),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: before.ver,
+    });
+    expect(restored.ver).toBe(before.ver);
+    expect(restored.n).not.toBe(before.n);
+    r.server.rollback(r.keys.boardId, restored);
+    r.dev.port.add("mine");
+    await r.engine.syncNow(); // no start() in between
+    // The poll carried the OLD validator and was answered 200, not 304.
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(before), status: 200 });
+    expect(titlesOf(r.dev.port.doc())).toEqual(["mine", "theirs"]);
+    expect(r.server.board(r.keys.boardId)!.ver).toBe(before.ver + 1);
+    expect(titlesOf(await serverDoc(r))).toEqual(["mine", "theirs"]);
+    await expectValidated(r, r.keys.boardId); // the next poll sends the new validator
+  });
+
+  test('after a pull, a 409, this device\'s own PUT, a turn-on create and a join the next poll sends If-None-Match "<ver>.<n>" and is answered 304', async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    const id = a.keys.boardId;
+    const devB = newDevice();
+    await seedDevice(devB, server, await testSecret(0), { create: false });
+    let racing = false;
+    const b = attach(devB, server, a.keys, {
+      before: async (m) => {
+        if (m === "PUT" && racing) {
+          racing = false;
+          a.dev.port.add("a3"); // a pushes between b's GET and b's PUT
+          await a.engine.syncNow();
+        }
+      },
+    });
+    // own PUT
+    a.dev.port.add("a1");
+    await a.engine.syncNow();
+    await expectValidated(a, id);
+    // pull (b has no state yet)
+    await b.engine.syncNow();
+    await expectValidated(b, id);
+    // 409
+    b.dev.port.add("b1");
+    racing = true;
+    await b.engine.syncNow();
+    expect(b.seen.some((s) => s.status === 409)).toBe(true);
+    await expectValidated(b, id);
+    // turn-on create (a new board on the same server)
+    const c = bareRig({ server, altcha: okJob });
+    const secretC = await testSecret(3);
+    expect((await c.engine.turnOn(secretC, okJob())).kind).toBe("on");
+    const keysC = await deriveBoardKeys(secretC);
+    // The cycle the flow itself runs after the create is the first poll.
+    expect(server.gets.at(-1)).toEqual({
+      ifNoneMatch: tag(server.board(keysC.boardId)!),
+      status: 304,
+    });
+    await expectValidated(c, keysC.boardId);
+    // join (another device joins board c)
+    const d = bareRig({ server, altcha: okJob });
+    expect((await d.engine.joinWithKit(secretC)).kind).toBe("joined");
+    expect(server.gets.at(-1)).toEqual({
+      ifNoneMatch: tag(server.board(keysC.boardId)!),
+      status: 304,
+    });
+    await expectValidated(d, keysC.boardId);
+  });
+
+  test("after a rollback the validator comes from the last server envelope, not from maxSeenVer", async () => {
+    const r = await rig();
+    for (const t of ["one", "two", "three"]) {
+      r.dev.port.add(t);
+      await r.engine.syncNow();
+    }
+    expect((await state(r))!.maxSeenVer).toBe(4);
+    const old = await sealBoard({
+      doc: r.dev.port.doc(),
+      dek: r.keys.dek,
+      boardId: r.keys.boardId,
+      ver: 2,
+    });
+    r.server.rollback(r.keys.boardId, old);
+    r.server.failNext(1, "network", null, "PUT"); // the heal does not get through
+    await r.engine.syncNow();
+    expect((await state(r))!.lastServerVer).toBe(2);
+    await r.engine.syncNow(); // the poll sends "2.<n>" (not "4") and is answered 304; the heal then goes out
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: tag(old), status: 304 });
+  });
+
+  test("a state record with a nonce but no stored document pulls without If-None-Match", async () => {
+    const r = await rig();
+    await r.engine.syncNow();
+    const s = (await state(r))!;
+    await r.dev.store.advanceState(r.keys.boardId, { ...s, lastServerDoc: null });
+    // 304 can not be applied without a document, so the engine must not ask for it.
+    const before = r.server.gets.length;
+    await r.engine.syncNow();
+    expect(r.server.gets.slice(before)).toEqual([{ ifNoneMatch: null, status: 200 }]);
+  });
+
+  test("a state record without lastServerNonce pulls without If-None-Match", async () => {
+    const r = await rig();
+    await r.engine.syncNow();
+    const s = { ...(await state(r))! } as Partial<BoardState>;
+    delete s.lastServerNonce; // a record that predates the field
+    await r.dev.store.advanceState(r.keys.boardId, s as BoardState);
+    await r.engine.syncNow();
+    expect(r.server.gets.at(-1)).toEqual({ ifNoneMatch: null, status: 200 });
+    await expectValidated(r, r.keys.boardId);
+  });
+});
+
 describe("a server that replays an older board", () => {
   test("the device keeps its data, heals once, and says so once", async () => {
     const r = await rig();
@@ -183,6 +331,7 @@ describe("what the server holds", () => {
 
   test("a newer schemaVersion pauses with update and never pushes, even after an edit", async () => {
     const r = await rig();
+    const before = (await state(r))!;
     const newer = await sealBoard({
       doc: { schemaVersion: SCHEMA_VERSION + 1 } as unknown as BoardDoc,
       dek: r.keys.dek,
@@ -192,7 +341,13 @@ describe("what the server holds", () => {
     r.server.rollback(r.keys.boardId, newer);
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");
-    expect((await state(r))!.maxSeenVer).toBe(2);
+    // Only maxSeenVer advances; ver, document and nonce stay together, from the old record.
+    const kept = (await state(r))!;
+    expect(kept.maxSeenVer).toBe(2);
+    expect(kept.lastServerVer).toBe(before.lastServerVer);
+    expect(kept.lastServerNonce).toBe(before.lastServerNonce);
+    expect(kept.lastServerNonce).not.toBeNull();
+    expect(kept.lastServerDoc).toEqual(before.lastServerDoc);
     r.dev.port.add("edit");
     await r.engine.syncNow();
     expect(pausedReason(r)).toBe("update");
@@ -261,6 +416,53 @@ describe("failures", () => {
       await vi.waitFor(() => expect(r.seen.length).toBeGreaterThan(0));
       await r.engine.syncNow();
       expect(titlesOf(await serverDoc(r))).toEqual(["a", "b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a trigger that arrives during the retry cycle does not start a second request inside the new wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let release: () => void = () => {};
+      let held: Promise<void> | null = null;
+      const r = await rig({ before: () => held ?? undefined });
+      r.server.failNext(2, "rate", 120);
+      await r.engine.syncNow(); // first request: 429, wait 120 s
+      vi.setSystemTime(Date.now() + 121_000);
+      r.seen.length = 0;
+      held = new Promise<void>((res) => (release = res));
+      r.timers.fireAll(); // the retry timer: a cycle starts and waits in `before`
+      await new Promise((res) => setTimeout(res, 20));
+      r.engine.onVisible(); // arrives while that cycle is in flight: sets `again`
+      held = null;
+      release();
+      await new Promise((res) => setTimeout(res, 100));
+      expect(r.seen).toHaveLength(1); // the retry itself, not a second one
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("Sync now pressed during a cycle still runs its extra cycle inside a wait", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      let release: () => void = () => {};
+      let held: Promise<void> | null = null;
+      const r = await rig({ before: () => held ?? undefined });
+      r.server.failNext(2, "rate", 120);
+      await r.engine.syncNow();
+      vi.setSystemTime(Date.now() + 121_000);
+      r.seen.length = 0;
+      held = new Promise<void>((res) => (release = res));
+      r.timers.fireAll();
+      await new Promise((res) => setTimeout(res, 20));
+      const second = r.engine.syncNow();
+      held = null;
+      release();
+      await second;
+      expect(r.seen).toHaveLength(2); // the failed retry, then the user's extra cycle
+      expect(kind(r)).toBe("synced");
     } finally {
       vi.useRealTimers();
     }

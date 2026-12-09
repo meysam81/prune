@@ -225,6 +225,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         maxSeenVer: ver,
         lastServerVer: ver,
         lastServerDoc: snapshot,
+        lastServerNonce: env.n,
       });
       return { kind: "on" };
     }

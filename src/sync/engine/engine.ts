@@ -45,6 +45,8 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   const subscribers = new Set<(s: SyncStatus) => void>();
   let inflight: Promise<void> | null = null;
   let again = false;
+  /** The call that set `again` was a user's `syncNow()`: it bypasses a server wait. */
+  let againByUser = false;
   let started = false;
   let unwatch: (() => void) | null = null;
   let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -55,11 +57,6 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   let flowDepth = 0;
   /** The board that another device replaced (this tab's own replace lost): its 404 is `replaced`. */
   let replacedBoard: string | null = null;
-  /**
-   * The first pull after `start()` is unconditional: after a server restore two versions can
-   * share a number, so a `304` for a version this device saw earlier proves nothing.
-   */
-  let fresh = true;
   /** Set when the server asked us to wait (429, 503): automatic triggers keep to it. */
   let notBefore = 0;
 
@@ -84,18 +81,14 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     return null;
   }
 
-  /** A browser wraps a delay above 2^31 - 1 ms, so a far-off time would fire at once. */
-  const MAX_DELAY_MS = 2 ** 31 - 1;
-
+  // Every delay is bounded (poll 60 s, debounce 2 s, race retry 2 s, backoff 60 s, Retry-After
+  // and not-before 300 s, hold 12 s), so none can reach a browser's 2^31 - 1 ms timer limit.
   function schedule(ms: number): void {
     next = clearTimer(next);
-    next = timers.set(
-      () => {
-        next = null;
-        autoSync();
-      },
-      Math.min(ms, MAX_DELAY_MS),
-    );
+    next = timers.set(() => {
+      next = null;
+      autoSync();
+    }, ms);
   }
 
   function armPoll(): void {
@@ -129,6 +122,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
             maxSeenVer: Math.max(state?.maxSeenVer ?? 0, env.ver),
             lastServerVer: state?.lastServerVer ?? 0,
             lastServerDoc: state?.lastServerDoc ?? null,
+            lastServerNonce: state?.lastServerNonce ?? null,
           });
         }
         return pause(t.reason);
@@ -157,7 +151,11 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     }
 
     // Pull.
-    let ifNoneMatch = !fresh && state?.lastServerDoc ? state.lastServerVer : null;
+    // The validator names the stored document by ver and nonce, so a server restore that
+    // reuses a version number still gets a 200.
+    // An older record has no nonce: pull without a validator rather than send "5.undefined".
+    const nonce = state?.lastServerNonce;
+    let ifNoneMatch = state?.lastServerDoc && nonce ? { ver: state.lastServerVer, n: nonce } : null;
     for (let attempt = 0; ; attempt++) {
       const out = await transport.get(ifNoneMatch);
       if (out.kind === "notFound") pause(replacedBoard === keys.boardId ? "replaced" : "gone");
@@ -170,8 +168,6 @@ export function createEngine(deps: EngineDeps): SyncEngine {
       if (attempt > 0) endForRace();
       ifNoneMatch = null;
     }
-
-    fresh = false;
 
     // Push, until the server holds everything this device has.
     let force = rollback;
@@ -218,6 +214,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
           maxSeenVer: Math.max(state!.maxSeenVer, ver),
           lastServerVer: ver,
           lastServerDoc: snapshot,
+          lastServerNonce: envelope.n,
         });
         return;
       }
@@ -270,7 +267,17 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   async function oneCycle(auto: boolean): Promise<void> {
     if (flowDepth > 0) return;
     try {
-      const pending = await store.loadPending();
+      let pending: Awaited<ReturnType<typeof store.loadPending>>;
+      try {
+        pending = await store.loadPending();
+      } catch (err) {
+        // A device that never turned sync on has nothing to resume and nothing to show.
+        if (readMarker(kv) === null) {
+          setStatus({ kind: "off" });
+          return;
+        }
+        throw err;
+      }
       if (pending) {
         setStatus({ kind: "syncing" });
         const ran = await lock.tryRun(() => flows.resume());
@@ -309,13 +316,18 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   function runCycle(auto: boolean): Promise<void> {
     if (inflight) {
       again = true;
+      if (!auto) againByUser = true;
       return inflight;
     }
     inflight = (async () => {
       do {
         again = false;
+        againByUser = false;
         await oneCycle(auto);
-      } while (again);
+        // A trigger that arrived mid-cycle runs one more cycle, unless the server just asked
+        // for a wait and the trigger was not the user's.
+      } while (again && (againByUser || notBefore <= Date.now()));
+      again = false;
       armPoll();
     })().finally(() => {
       inflight = null;
@@ -363,14 +375,12 @@ export function createEngine(deps: EngineDeps): SyncEngine {
   }
 
   async function start(): Promise<void> {
-    fresh = true;
     arm();
     await syncNow();
   }
 
   /** A flow that turned sync on or moved it to another board: arm, then one cycle. */
   function afterFlow(): Promise<void> {
-    fresh = false; // the flow just read or wrote this board itself
     arm();
     return syncNow();
   }

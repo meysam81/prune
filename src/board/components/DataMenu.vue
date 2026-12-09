@@ -3,10 +3,12 @@ import { computed, ref } from "vue";
 import { saveFile } from "../lib/download";
 import { LIMITS } from "../lib/model";
 import { MSG } from "../lib/messages";
+import { useSyncStore } from "../../sync/stores/sync";
 import { useBoardStore } from "../stores/board";
 import ActionMenu, { type MenuItem } from "./ActionMenu.vue";
 
 const store = useBoardStore();
+const sync = __PRUNE_SYNC__ ? useSyncStore() : null;
 const fileInput = ref<HTMLInputElement | null>(null);
 
 function exportJson(): void {
@@ -34,8 +36,7 @@ async function onPick(e: Event): Promise<void> {
 
 function purge(): void {
   const { tasks, projects } = store.pendingPurge;
-  // Sync is not wired in yet: the sentence about other devices stays off until it is.
-  if (window.confirm(MSG.confirmPurge(tasks, projects, false))) store.purgeDeleted();
+  if (window.confirm(MSG.confirmPurge(tasks, projects, sync?.isOn ?? false))) store.purgeDeleted();
 }
 
 const items = computed<MenuItem[]>(() => {
