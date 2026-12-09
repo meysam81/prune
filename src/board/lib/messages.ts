@@ -1,3 +1,5 @@
+import { DUE_TEXT } from "./due";
+
 export const MSG = {
   allProjects: "All projects",
   inbox: "Inbox",
@@ -31,6 +33,12 @@ export const MSG = {
     "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
   exportReminder: (days: number | null) =>
     days === null ? "Not exported yet" : `Last export ${days} ${days === 1 ? "day" : "days"} ago`,
+  due: {
+    ...DUE_TEXT,
+    field: "Due date",
+    clear: "Clear",
+    clearLabel: "Clear due date",
+  },
   empty: {
     todo: "Nothing here. Add a task above.",
     doing: "Drag a task here when you start it.",
