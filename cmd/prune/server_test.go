@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -81,6 +82,7 @@ func get(t *testing.T, url string) []byte {
 func TestServerServes(t *testing.T) {
 	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
 	t.Setenv("PRUNE_LOG_LEVEL", "critical")
+	t.Setenv("PRUNE_DB_PATH", filepath.Join(t.TempDir(), "prune.db"))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +133,7 @@ func TestServerServes(t *testing.T) {
 func TestServerRefusesWithoutDigest(t *testing.T) {
 	t.Setenv("PRUNE_LISTEN", "127.0.0.1:8080")
 	t.Setenv("PRUNE_LOG_LEVEL", "critical")
+	t.Setenv("PRUNE_DB_PATH", filepath.Join(t.TempDir(), "prune.db"))
 	for name, fn := range map[string]func() (string, error){
 		"error": func() (string, error) { return "", errors.New("boom") },
 		"empty": func() (string, error) { return "", nil },
@@ -175,6 +178,7 @@ func TestListenErrorsNeverEchoTheValue(t *testing.T) {
 	for _, listen := range []string{busy.Addr().String(), "s3cr3t-host-xyz.invalid:8080"} {
 		t.Setenv("PRUNE_LISTEN", listen)
 		t.Setenv("PRUNE_LOG_LEVEL", "critical")
+		t.Setenv("PRUNE_DB_PATH", filepath.Join(t.TempDir(), "prune.db"))
 		err := runServer(t.Context(), "1.2.3", nil)
 		if err == nil || !strings.Contains(err.Error(), "PRUNE_LISTEN") {
 			t.Fatalf("%s: err = %v", listen, err)

@@ -71,6 +71,10 @@ jobs:
         run: go vet ./cmd/... ./internal/...
       - name: Test
         run: go test -race -count=1 ./cmd/... ./internal/...
+      - name: Test storage without cgo
+        run: CGO_ENABLED=0 go test -count=1 ./internal/storage/...
+      - name: Check generated code is current
+        run: go tool sqlc diff
       - name: govulncheck
         env:
           # renovate: go=golang.org/x/vuln

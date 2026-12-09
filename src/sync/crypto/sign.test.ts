@@ -58,6 +58,12 @@ describe("the shared server/client vector (signatures are verified, never compar
   const publicKey = () =>
     crypto.subtle.importKey("raw", fromHex(S.publicKeyHex), "Ed25519", false, ["verify"]);
 
+  test("the vector signs with the derivation kit's seed and id (a real client can produce no other)", () => {
+    expect(S.seedHex).toBe(vectors.derivation.signSeedHex);
+    expect(S.boardId).toBe(vectors.derivation.boardId);
+    expect(S.publicKeyHex).toBe(vectors.derivation.publicKeyHex);
+  });
+
   test("signedMessage and d match the vector", async () => {
     const d = await sha256(fromHex(S.bodyHex));
     expect(toHex(d)).toBe(S.dHex);
