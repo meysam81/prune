@@ -152,6 +152,8 @@ const prefsSchema = z.object({
   hideDone: z.boolean(),
   lastExportAt: timestamp.nullable(),
   persisted: z.boolean().nullable(),
+  remind: z.boolean(),
+  remindedOn: z.string().refine(isDueDate, "not a real date").nullable(),
 });
 
 /** Field by field: each invalid or missing field falls back to its default. */

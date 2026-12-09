@@ -9,7 +9,8 @@ import {
   undoImport,
   type ImportMerge,
 } from "../lib/merge-sync";
-import { isDueDate } from "../lib/due";
+import { browserDesktop, type DesktopApi, type DesktopPermission } from "../lib/desktop";
+import { dueCounts, isDueDate, nextDueDate } from "../lib/due";
 import { MSG } from "../lib/messages";
 import { IMPORT_HOLD_MS, clearHold, setHold } from "../../sync/hold";
 import { readMarker } from "../../sync/marker";
@@ -57,6 +58,8 @@ export interface StoreDeps {
    * server offset, and a due date is the date on this device's wall clock.
    */
   deviceNow?: () => number;
+  /** Desktop notifications; the browser's by default. */
+  desktop?: DesktopApi;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -121,6 +124,7 @@ export const useBoardStore = defineStore("board", () => {
   let uuid: () => string = () => crypto.randomUUID();
   let persist: () => Promise<boolean> = defaultPersist;
   let deviceNow: () => number = () => Date.now();
+  let desktop: DesktopApi = browserDesktop();
   /** The text this tab last loaded or wrote: `commit` reuses `board` while storage still holds it. */
   let raw: string | null = null;
   let persistAsked = false;
@@ -137,6 +141,12 @@ export const useBoardStore = defineStore("board", () => {
   const toasts = ref<Toast[]>([]);
   /** The one "today" every card reads: the device's local date, `YYYY-MM-DD`. */
   const today = ref(localDate(Date.now()));
+  /** The reminder's text, frozen when it was shown; null once dismissed or a new day began. */
+  const dueNotice = ref<string | null>(null);
+  /** `Notification.permission` is not reactive: kept here, refreshed on init, wake and the click. */
+  const permission = ref<DesktopPermission>("unsupported");
+  const desktopSupported = computed(() => permission.value !== "unsupported");
+  const desktopOn = computed(() => prefs.value.remind && permission.value === "granted");
 
   const canEdit = computed(() => readonly.value === null);
   const liveProjects = computed(() => listLiveProjects(board.value));
@@ -220,6 +230,8 @@ export const useBoardStore = defineStore("board", () => {
     persist = deps.persist ?? defaultPersist;
     deviceNow = deps.deviceNow ?? (() => Date.now());
     today.value = localDate(deviceNow());
+    desktop = deps.desktop ?? browserDesktop();
+    permission.value = desktop.permission();
     prefs.value = loadPrefs(kv);
     load();
   }
@@ -229,11 +241,71 @@ export const useBoardStore = defineStore("board", () => {
     const next = localDate(deviceNow());
     if (next === today.value) return false;
     today.value = next;
+    // Yesterday's count is stale text; a new day shows its own or nothing.
+    dueNotice.value = null;
     return true;
+  }
+
+  function dismissDueNotice(): void {
+    dueNotice.value = null;
+  }
+
+  /**
+   * Once per local day per device: counts open dated tasks of every project, shows the notice
+   * and, when opted in and allowed, sends the same text as a desktop notification. Never runs
+   * on edits or on the ordinary heartbeat, so a task just dated is not announced back.
+   */
+  function remindIfDue(): void {
+    if (readonly.value !== null) return;
+    const day = today.value;
+    let stored: string | null = null;
+    try {
+      stored = loadPrefs(kv).remindedOn;
+    } catch {
+      // unreadable storage: the in-memory value below still holds
+    }
+    // One day ahead is also "today": a clock that moved back at midnight must not repeat it.
+    // Anything further ahead (a skewed clock's write) does not silence the reminder.
+    const done = (d: string | null) => d !== null && (d === day || d === nextDueDate(day));
+    if (done(stored) || done(prefs.value.remindedOn)) return;
+    const n = dueCounts(board.value.tasks.values(), day);
+    if (n.today === 0 && n.overdue === 0) return;
+    const text = MSG.due.summary(n.today, n.overdue);
+    dueNotice.value = text;
+    patchPrefs({ remindedOn: day });
+    if (prefs.value.remind && desktop.permission() === "granted") {
+      desktop.show(text, `prune-due-${day}`);
+    }
+  }
+
+  /**
+   * Asks for permission synchronously, as the first thing a click does: the browser ties the
+   * prompt to that click. "refused" covers a denied and a dismissed prompt alike.
+   */
+  async function setDesktopReminder(
+    on: boolean,
+  ): Promise<"on" | "off" | "blocked" | "refused" | "unsupported"> {
+    if (!on) {
+      patchPrefs({ remind: false });
+      return "off";
+    }
+    const now = desktop.permission();
+    permission.value = now;
+    if (now === "unsupported") return "unsupported";
+    if (now === "denied") return "blocked";
+    const asked = desktop.request();
+    permission.value = await asked;
+    if (permission.value !== "granted") return "refused";
+    // Android Chrome defines Notification but its constructor throws: the confirmation is the probe.
+    if (!desktop.show(MSG.due.remindOn, "prune-remind-on")) return "unsupported";
+    patchPrefs({ remind: true });
+    return "on";
   }
 
   function onVisible(): void {
     refreshToday();
+    permission.value = desktop.permission();
+    remindIfDue();
   }
 
   const HEARTBEAT_MS = 60_000;
@@ -249,10 +321,11 @@ export const useBoardStore = defineStore("board", () => {
       timer = setTimeout(tick, Math.min(HEARTBEAT_MS, Math.max(1000, nextLocalMidnight(t) - t)));
     };
     const tick = () => {
-      refreshToday();
+      if (refreshToday()) remindIfDue();
       arm();
     };
     arm();
+    remindIfDue();
     return () => clearTimeout(timer);
   }
 
@@ -502,6 +575,13 @@ export const useBoardStore = defineStore("board", () => {
     pendingPurge,
     init,
     today,
+    dueNotice,
+    permission,
+    desktopOn,
+    desktopSupported,
+    dismissDueNotice,
+    remindIfDue,
+    setDesktopReminder,
     refreshToday,
     onVisible,
     startDayClock,

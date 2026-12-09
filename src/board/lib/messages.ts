@@ -40,6 +40,20 @@ export const MSG = {
     clearLabel: "Clear due date",
     srPrefix: "Due ",
     overdueSince: (date: string) => `, due ${date}`,
+    summary: (today: number, overdue: number) => {
+      const due = `${today} ${today === 1 ? "task" : "tasks"} due today`;
+      const late = `${overdue} ${overdue === 1 ? "task" : "tasks"} overdue`;
+      if (today > 0 && overdue > 0) return `${due}, ${overdue} overdue`;
+      return today > 0 ? due : late;
+    },
+    dismiss: "Dismiss",
+    remindMe: "Remind me",
+    stopRemind: "Stop desktop reminders",
+    remindOn: "Desktop reminders are on.",
+    remindBlocked:
+      "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.",
+    remindUnsupported:
+      "This browser can't show desktop reminders. prune still reminds you in the page.",
   },
   empty: {
     todo: "Nothing here. Add a task above.",

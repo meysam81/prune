@@ -180,6 +180,25 @@ describe("parsePrefs", () => {
   });
 });
 
+describe("reminder prefs", () => {
+  test("stored prefs without the new keys get their defaults", () => {
+    expect(parsePrefs({ view: "all", hideDone: true })).toMatchObject({
+      hideDone: true,
+      remind: false,
+      remindedOn: null,
+    });
+  });
+  test.each(["tomorrow", "2026-02-30", 5])("remindedOn %j falls back to null", (v) => {
+    expect(parsePrefs({ remindedOn: v }).remindedOn).toBeNull();
+  });
+  test("a valid date and remind true are kept", () => {
+    expect(parsePrefs({ remindedOn: "2026-12-15", remind: true })).toMatchObject({
+      remindedOn: "2026-12-15",
+      remind: true,
+    });
+  });
+});
+
 describe("toBoard / toDoc", () => {
   test("round-trips a valid doc in the same order, deterministically", () => {
     const d = validDoc();

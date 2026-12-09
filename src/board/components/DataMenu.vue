@@ -39,6 +39,13 @@ function purge(): void {
   if (window.confirm(MSG.confirmPurge(tasks, projects, sync?.isOn ?? false))) store.purgeDeleted();
 }
 
+/** `setDesktopReminder` is the first thing this runs: the permission prompt belongs to the click. */
+async function toggleReminders(): Promise<void> {
+  const result = await store.setDesktopReminder(!store.desktopOn);
+  if (result === "blocked") store.notify(MSG.due.remindBlocked);
+  else if (result === "unsupported") store.notify(MSG.due.remindUnsupported);
+}
+
 const items = computed<MenuItem[]>(() => {
   const { tasks, projects } = store.pendingPurge;
   return [
@@ -49,6 +56,14 @@ const items = computed<MenuItem[]>(() => {
       onSelect: purge,
       disabled: !store.canEdit || (tasks === 0 && projects === 0),
     },
+    ...(store.desktopSupported
+      ? [
+          {
+            label: store.desktopOn ? MSG.due.stopRemind : MSG.due.remindMe,
+            onSelect: () => void toggleReminders(),
+          },
+        ]
+      : []),
   ];
 });
 </script>

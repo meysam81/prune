@@ -17,16 +17,34 @@ test("with sync on, the purge confirm adds the other-device sentence", () => {
 });
 
 test("the due strings", () => {
-  expect(MSG.due.srPrefix).toBe("Due ");
-  expect(MSG.due.overdueSince("14 Dec")).toBe(", due 14 Dec");
-  expect({ ...MSG.due, srPrefix: undefined, overdueSince: undefined }).toEqual({
+  const { summary: _s, overdueSince: _o, ...words } = MSG.due;
+  expect(words).toEqual({
     today: "Today",
     tomorrow: "Tomorrow",
     overdue: "Overdue",
     field: "Due date",
     clear: "Clear",
     clearLabel: "Clear due date",
-    srPrefix: undefined,
-    overdueSince: undefined,
+    srPrefix: "Due ",
+    dismiss: "Dismiss",
+    remindMe: "Remind me",
+    stopRemind: "Stop desktop reminders",
+    remindOn: "Desktop reminders are on.",
+    remindBlocked:
+      "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.",
+    remindUnsupported:
+      "This browser can't show desktop reminders. prune still reminds you in the page.",
   });
+  expect(MSG.due.overdueSince("14 Dec")).toBe(", due 14 Dec");
+});
+
+test.each([
+  [3, 0, "3 tasks due today"],
+  [1, 0, "1 task due today"],
+  [3, 2, "3 tasks due today, 2 overdue"],
+  [1, 1, "1 task due today, 1 overdue"],
+  [0, 2, "2 tasks overdue"],
+  [0, 1, "1 task overdue"],
+])("the reminder text for %i today and %i overdue is %s", (today, overdue, text) => {
+  expect(MSG.due.summary(today, overdue)).toBe(text);
 });

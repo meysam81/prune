@@ -4,6 +4,7 @@ import Logo from "../components/Logo.vue";
 import Banners from "./components/Banners.vue";
 import BoardColumn from "./components/BoardColumn.vue";
 import DataMenu from "./components/DataMenu.vue";
+import DueNotice from "./components/DueNotice.vue";
 import ProjectPicker from "./components/ProjectPicker.vue";
 import QuickAdd from "./components/QuickAdd.vue";
 import TaskPanel from "./components/TaskPanel.vue";
@@ -76,6 +77,7 @@ onBeforeUnmount(() => {
       <SyncButton v-if="syncReady" />
     </header>
     <Banners />
+    <DueNotice />
     <QuickAdd ref="quickAdd" />
     <div class="toolbar">
       <p class="summary">

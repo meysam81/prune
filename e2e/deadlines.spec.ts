@@ -342,3 +342,169 @@ test.describe("the chip", () => {
     });
   });
 });
+
+test.describe("the reminder", () => {
+  test.use({ locale: "en-GB", timezoneId: "Europe/Tallinn" });
+  const EVE = Date.parse("2026-12-15T23:59:00+02:00");
+  const D = (n) => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`;
+  const mk = (n, title, over = {}) => task({ id: D(n), title, ...over });
+  const btn = (page, name) => page.getByRole("button", { name, exact: true });
+  const prefs = (page) =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("prune:prefs") ?? "{}"));
+
+  async function start(page, tasks) {
+    await page.clock.install({ time: EVE });
+    await seedBoard(page, doc({ id: D(0), title: "first", due: null }, tasks));
+    await page.clock.pauseAt(EVE + 1000);
+  }
+  /** Runs the fake clock past local midnight (two minutes from 23:59). */
+  const nextDay = (page) => page.clock.runFor(2 * 60 * 1000);
+
+  test("the notice shows once a day, survives Dismiss and a reload, and a new day counts again", async ({
+    page,
+  }) => {
+    await start(page, [
+      mk(1, "a", { due: "2026-12-15" }),
+      mk(2, "b", { due: "2026-12-15" }),
+      mk(3, "c", { due: "2026-12-10" }),
+      mk(4, "done", { due: "2026-12-15", status: "done", startedAt: STAMP, completedAt: STAMP }),
+      mk(5, "gone", { due: "2026-12-15", deletedAt: STAMP }),
+      mk(6, "tomorrow", { due: "2026-12-16" }),
+    ]);
+    const notice = page.getByRole("status").filter({ hasText: "due today" });
+    await expect(notice).toHaveText(/2 tasks due today, 1 overdue/);
+    await btn(page, "Dismiss").click();
+    await expect(notice).toHaveCount(0);
+    expect((await prefs(page)).remindedOn).toBe("2026-12-15");
+    await page.reload();
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await nextDay(page);
+    await expect(notice).toHaveText(/1 task due today, 3 overdue/);
+  });
+
+  test("permission is requested only from the click", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.asked = [];
+      // Headless Chromium starts at "denied"; a first-time visitor sees "default".
+      Object.defineProperty(Notification, "permission", { get: () => "default" });
+      const orig = Notification.requestPermission.bind(Notification);
+      Notification.requestPermission = (...a) => {
+        window.asked.push({ active: navigator.userActivation.isActive });
+        return orig(...a);
+      };
+    });
+    await start(page, [mk(1, "a", { due: "2026-12-15" })]);
+    await expect(page.getByRole("status")).toBeVisible();
+    expect(await page.evaluate(() => window.asked)).toEqual([]);
+    await btn(page, "Data").click();
+    await btn(page, "Remind me").click();
+    await expect.poll(() => page.evaluate(() => window.asked.length)).toBe(1);
+    expect(await page.evaluate(() => window.asked)).toEqual([{ active: true }]);
+  });
+
+  // Wraps the real Notification. Headless Chromium keeps `Notification.permission` at "denied"
+  // whatever the context grants, so the wrapper tracks what a normal browser would report:
+  // "default" until the page asks, then the answer; `window.revoke()` is the user's later "Block".
+  const SPY = () => {
+    window.made = [];
+    let state = "default";
+    const Orig = window.Notification;
+    class Spy extends Orig {
+      constructor(t, o) {
+        super(t, o);
+        window.made.push({ t, tag: o?.tag });
+      }
+      static get permission() {
+        return state;
+      }
+      static async requestPermission() {
+        state = await Orig.requestPermission();
+        return state;
+      }
+    }
+    window.revoke = () => (state = "denied");
+    Object.defineProperty(window, "Notification", {
+      value: Spy,
+      configurable: true,
+      writable: true,
+    });
+  };
+
+  test("granted: the same text is a system notification once, and Stop turns it off", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["notifications"], { origin: "http://localhost:14321" });
+    await page.addInitScript(SPY);
+    await start(page, [mk(1, "a", { due: "2026-12-16" }), mk(2, "b", { due: "2026-12-17" })]);
+    await btn(page, "Data").click();
+    await btn(page, "Remind me").click();
+    await expect.poll(() => page.evaluate(() => window.made.length)).toBe(1);
+    expect((await page.evaluate(() => window.made))[0].t).toBe("Desktop reminders are on.");
+    await nextDay(page);
+    await expect(page.getByRole("status")).toHaveText(/1 task due today/);
+    expect((await page.evaluate(() => window.made)).slice(1)).toEqual([
+      { t: "1 task due today", tag: "prune-due-2026-12-16" },
+    ]);
+    // Stop, then the next day: the notice comes, no system notification.
+    await btn(page, "Data").click();
+    await btn(page, "Stop desktop reminders").click();
+    expect((await prefs(page)).remind).toBe(false);
+    await page.clock.runFor(24 * 60 * 60 * 1000);
+    await expect(page.getByRole("status")).toHaveText(/1 task due today/);
+    expect(await page.evaluate(() => window.made.length)).toBe(2);
+  });
+
+  test("revoked later: no notification, no error, and the item reads Remind me again", async ({
+    page,
+    context,
+  }) => {
+    await context.grantPermissions(["notifications"], { origin: "http://localhost:14321" });
+    await page.addInitScript(SPY);
+    await start(page, [mk(1, "a", { due: "2026-12-16" })]);
+    await btn(page, "Data").click();
+    await btn(page, "Remind me").click();
+    await expect.poll(() => page.evaluate(() => window.made.length)).toBe(1);
+    await context.clearPermissions();
+    await page.evaluate(() => {
+      window.revoke();
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await nextDay(page);
+    await expect(page.getByRole("status")).toHaveText(/1 task due today/);
+    expect(await page.evaluate(() => window.made.length)).toBe(1);
+    await btn(page, "Data").click();
+    await expect(btn(page, "Remind me")).toBeVisible();
+  });
+
+  test("a constructor that throws (Android): the toast says so, remind stays off, the notice still shows", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      class Throws {
+        static permission = "granted";
+        static requestPermission() {
+          return Promise.resolve("granted");
+        }
+        constructor() {
+          throw new TypeError("Illegal constructor");
+        }
+      }
+      Object.defineProperty(window, "Notification", {
+        value: Throws,
+        configurable: true,
+        writable: true,
+      });
+    });
+    await start(page, [mk(1, "a", { due: "2026-12-15" })]);
+    await expect(page.getByRole("status")).toHaveText(/1 task due today/);
+    await btn(page, "Data").click();
+    await btn(page, "Remind me").click();
+    await expect(
+      page.getByText(
+        "This browser can't show desktop reminders. prune still reminds you in the page.",
+      ),
+    ).toBeVisible();
+    expect((await prefs(page)).remind).toBe(false);
+  });
+});
