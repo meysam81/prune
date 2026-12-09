@@ -64,11 +64,16 @@ watch(
 const KIT_WATCH_MS = 1_000;
 let kitWatch: ReturnType<typeof setInterval> | null = null;
 
-/** The other tab's turn-on is done: this tab's kit can never work, say so and show the board. */
+/**
+ * Another tab's turn-on is done: this tab's kit either opened that board (the tab resumed our
+ * create) or can never work. Say which, and show the board.
+ */
 async function leaveKitIfTurnedOnElsewhere(): Promise<void> {
-  if (view.value !== "kit" || !(await sync.turnedOnElsewhere()) || view.value !== "kit") return;
+  if (view.value !== "kit") return;
+  const out = await sync.turnedOnElsewhere(secret);
+  if (out === null || view.value !== "kit") return;
   dropKit();
-  show({ ok: false, text: M.out.turnedOnElsewhere });
+  show(out);
   setView("manage");
 }
 

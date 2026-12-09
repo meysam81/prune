@@ -1182,7 +1182,7 @@ describe("a tab that waits on another tab's flow", () => {
       const waiting = b.timers.scheduled(5_000);
       expect(waiting).toHaveLength(1);
       expect(waiting[0]).toBeGreaterThanOrEqual(1_000);
-            const before = tryRun.mock.calls.length;
+      const before = tryRun.mock.calls.length;
       b.timers.fireAll(5_000);
       await vi.waitFor(() => expect(tryRun.mock.calls.length).toBe(before + 1));
       await vi.waitFor(() => expect(b.timers.scheduled(5_000)).toHaveLength(1));
