@@ -40,7 +40,7 @@ const ANALYTICS = {
 };
 const ANALYTICS_SENTENCES = [
   "Visit statistics",
-  "We count visits to see how prune is used. Each page view sends PostHog, hosted in the EU: the page address, the page you came from, your browser, operating system and screen size, the time, and how fast the page loaded. Nothing you type, no task or project, and no click is sent.",
+  "We count visits to see how prune is used. Each page view sends PostHog, hosted in the EU: the page's address and title, the page you came from, your browser and operating system, your language and time zone, your screen and window size, the time, how fast the page loaded, how long you stayed and how far you scrolled. Nothing you type, no task or project, and no click is sent.",
   "No cookie is set and nothing is stored in your browser for this. To tell one visitor from another, PostHog's server combines your IP address and browser name with a secret that changes every day, and keeps only the result. The IP address itself is not stored, and visits on different days cannot be linked. We only look at totals.",
 ];
 

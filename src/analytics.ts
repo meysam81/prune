@@ -22,7 +22,8 @@ export function startAnalytics(analytics: Analytics): void {
     autocapture: false,
     capture_pageview: true,
     capture_pageleave: true,
-    capture_performance: { web_vitals: true, network_timing: false },
+    // Timings only. Attribution would name page elements, and its code is not bundled.
+    capture_performance: { web_vitals: true, web_vitals_attribution: false, network_timing: false },
     disable_session_recording: true,
     disable_surveys: true,
     advanced_disable_flags: true,

@@ -146,3 +146,52 @@ test("the page works when the analytics host is unreachable", async ({ page, con
   await expect(page.getByRole("button", { name: "Sync", exact: true })).toBeVisible();
   expect(seen.errors.filter((e) => !e.includes("ERR_") && !e.includes(API))).toEqual([]);
 });
+
+// Every property an event may carry. The privacy page names what these hold: a new one means
+// reading it, then the page, before it is added here.
+const KNOWN = [
+  /^\$(os|browser|browser_version|browser_language|browser_language_prefix|device_type)$/,
+  /^\$(raw_user_agent|timezone|timezone_offset|screen_height|screen_width)$/,
+  /^\$(viewport_height|viewport_width|current_url|host|pathname|referrer|referring_domain)$/,
+  /^\$(time|insert_id|pageview_id|initialization_time|config_defaults)$/,
+  /^\$(device_id|is_identified|process_person_profile|cookieless_mode)$/,
+  /^\$(lib|sdk)(_[a-z_]+)?$/,
+  /^\$prev_pageview_[a-z_]+$/,
+  /^\$web_vitals_(CLS|FCP|INP|LCP)_(event|value)$/,
+  /^(title|token|distinct_id)$/,
+  // Campaign parameters, read from the page address.
+  /^(utm_[a-z]+|[a-z]*clid|msclkid|gad_source|gclsrc|gbraid|wbraid|mc_cid|igshid|rdt_cid)$/,
+  /^(epik|sccid|oppref|bfcid|_kx|li_fat_id)$/,
+];
+
+test("load timings and a page-leave arrive, and no event carries an unknown property", async ({
+  page,
+  seen,
+}) => {
+  await page.goto("/app/?utm_source=test");
+  await page.mouse.click(300, 300);
+  await expect
+    .poll(() => seen.events.some((e) => e.event === "$web_vitals"), { timeout: 15_000 })
+    .toBe(true);
+  // Leaving the page for real hides its last requests from the test: say it is hidden instead.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  await expect
+    .poll(() => seen.events.some((e) => e.event === "$pageleave"), { timeout: 15_000 })
+    .toBe(true);
+
+  for (const e of seen.events) {
+    const unknown = Object.keys(e.properties).filter((k) => !KNOWN.some((re) => re.test(k)));
+    expect(unknown, e.event).toEqual([]);
+    expect(e.properties.distinct_id).toBe("$posthog_cookieless");
+    expect(e.properties.$device_id).toBeNull();
+  }
+  const vitals = seen.events.filter((e) => e.event === "$web_vitals");
+  for (const e of vitals)
+    for (const [k, v] of Object.entries(e.properties))
+      if (k.endsWith("_event")) expect(Object.keys(v as object), k).not.toContain("attribution");
+  expect((await storageKeys(page)).filter((k) => /ph_|posthog/i.test(k))).toEqual([]);
+});
