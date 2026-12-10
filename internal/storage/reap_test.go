@@ -5,11 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/meysam81/x/sqlite"
@@ -460,4 +462,34 @@ func TestHousekeeperJumpOnTheRealClocks(t *testing.T) {
 	if n := strings.Count(buf.String(), `"level":"warn"`); n != 1 {
 		t.Fatalf("%d warnings, want 1:\n%s", n, buf.String())
 	}
+}
+
+// The default wiring (Mono nil) on the clock of a synctest bubble: hourly
+// ticks are normal passes, and a 40-day wall step then makes the next pass
+// skip. A monotonic default that did not follow real elapsed time would not
+// see the step.
+func TestHousekeeperDefaultMonotonicClockSeesAWallStep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var step atomic.Int64
+		now := func() time.Time { return time.Now().Round(0).Add(time.Duration(step.Load())) }
+		f := &fakeReaper{}
+		log := zerolog.New(io.Discard)
+		h := Housekeeper{Store: f, Every: time.Hour, Now: now, Log: &log}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { h.Run(ctx); close(done) }()
+		time.Sleep(2*time.Hour + time.Minute)
+		synctest.Wait()
+		if n := f.n(); n != 2 {
+			t.Fatalf("normal passes = %d, want 2", n)
+		}
+		step.Store(int64(clockJump))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if n := f.n(); n != 2 {
+			t.Fatalf("a pass reaped after a 40-day wall step: %d passes", n)
+		}
+		cancel()
+		<-done
+	})
 }

@@ -116,6 +116,9 @@ func (h Housekeeper) Run(ctx context.Context) {
 		mono = func() time.Duration { return time.Since(start) }
 	}
 	// The baseline is the start of Run, so the first pass is judged too.
+	// Round(0) drops the monotonic reading: a real clock step moves only the
+	// wall clock, and Sub would otherwise compare monotonic readings and never
+	// see it.
 	prevWall, prevMono := now().Round(0), mono()
 	tick := time.NewTicker(h.Every)
 	defer tick.Stop()
@@ -128,6 +131,9 @@ func (h Housekeeper) Run(ctx context.Context) {
 		// A day derived from a wall clock that jumped would reap boards that
 		// are in use (spec 9): skip the pass, and judge the next one against
 		// this reading.
+		// Round(0) drops the monotonic reading: a real clock step moves only the
+		// wall clock, and Sub would otherwise compare monotonic readings and never
+		// see it.
 		wall, m := now().Round(0), mono()
 		skew := wall.Sub(prevWall) - (m - prevMono)
 		prevWall, prevMono = wall, m
