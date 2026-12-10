@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 
@@ -55,7 +55,12 @@ interface Built {
 function privacyText(extra: Record<string, string>): string {
   return build(extra).text;
 }
-function build(extra: Record<string, string>): Built {
+/** Builds the site into its own directory, with a clean environment plus `extra`. */
+function buildSite(extra: Record<string, string>): {
+  out: string;
+  status: number | null;
+  output: string;
+} {
   const out = mkdtempSync(join(process.cwd(), "node_modules", ".prune-privacy-"));
   dirs.push(out);
   const r = spawnSync("bunx", ["astro", "build", "--outDir", out], {
@@ -67,17 +72,29 @@ function build(extra: Record<string, string>): Built {
     },
     encoding: "utf8",
   });
-  expect(r.status, r.stderr + r.stdout).toBe(0);
+  return { out, status: r.status, output: r.stderr + r.stdout };
+}
+/** A page's text: tags gone, apostrophes decoded, whitespace collapsed. */
+const textOf = (html: string): string =>
+  html
+    .split(/<[^>]*>/)
+    .join("")
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/\s+/g, " ");
+/** A page's Content-Security-Policy, as its directives. */
+const cspOf = (html: string): string[] =>
+  (/http-equiv="content-security-policy" content="([^"]*)"/.exec(html)?.[1] ?? "")
+    .split(";")
+    .map((d) => d.trim());
+
+function build(extra: Record<string, string>): Built {
+  const { out, status, output } = buildSite(extra);
+  expect(status, output).toBe(0);
   const html = readFileSync(join(out, "privacy", "index.html"), "utf8");
-  const csp = /http-equiv="content-security-policy" content="([^"]*)"/.exec(html)?.[1] ?? "";
   const astro = join(out, "_astro");
   return {
-    text: html
-      .split(/<[^>]*>/)
-      .join("")
-      .replace(/&#39;|&apos;/g, "'")
-      .replace(/\s+/g, " "),
-    csp: csp.split(";").map((d) => d.trim()),
+    text: textOf(html),
+    csp: cspOf(html),
     js: readdirSync(astro)
       .filter((f) => f.endsWith(".js"))
       .map((f) => readFileSync(join(astro, f), "utf8"))
@@ -136,4 +153,53 @@ describe("the privacy page by build", () => {
     },
     120_000,
   );
+});
+
+// In this file on purpose: the cases of one file run one after another, so these builds add
+// no site build running beside the others.
+describe("the agents page by build", () => {
+  const read = (out: string, ...path: string[]) => readFileSync(join(out, ...path), "utf8");
+  const directive = (html: string, name: string) =>
+    cspOf(html).find((d) => d.startsWith(`${name} `)) ?? "";
+
+  test("a build that names a version has the page, the link and the llms.txt line", () => {
+    const b = buildSite({ PUBLIC_MCP_VERSION: "1.2.3" });
+    expect(b.status, b.output).toBe(0);
+    const html = read(b.out, "agents", "index.html");
+    const text = textOf(html);
+    expect(html.match(/@prune-day\/mcp@1\.2\.3/g)).toHaveLength(5);
+    expect(html).not.toContain("@latest");
+    // The page runs nothing and talks to nobody: no script, and the privacy page's connect-src.
+    expect(html).not.toContain("<script");
+    expect(directive(html, "connect-src")).toBe(
+      directive(read(b.out, "privacy", "index.html"), "connect-src"),
+    );
+    expect(directive(html, "script-src")).not.toContain("unsafe");
+    for (const s of [
+      "Why it runs on your computer",
+      "Assistants that only run on the web or on a phone cannot use it.",
+      "Your assistant's provider sees the tasks the assistant reads.",
+      "It cannot empty the Trash, delete your board or change your Recovery Kit.",
+      "It cannot read your tasks.",
+    ])
+      expect(text, s).toContain(s);
+    expect(read(b.out, "index.html")).toContain('href="/agents/"');
+    expect(read(b.out, "llms.txt")).toContain("/agents/): connect an AI assistant");
+  }, 120_000);
+
+  test("a build without it has none of them", () => {
+    const b = buildSite({});
+    expect(b.status, b.output).toBe(0);
+    expect(existsSync(join(b.out, "agents"))).toBe(false);
+    expect(read(b.out, "index.html")).not.toContain("/agents/");
+    const llms = read(b.out, "llms.txt");
+    expect(llms).not.toContain("/agents/");
+    expect(llms.startsWith("# prune\n\n> ")).toBe(true);
+  }, 120_000);
+
+  test("a malformed version stops the build", () => {
+    const b = buildSite({ PUBLIC_MCP_VERSION: "v1.2.3" });
+    expect(b.status).not.toBe(0);
+    expect(b.output).toContain("PUBLIC_MCP_VERSION must be a plain version like 1.2.3.");
+  }, 120_000);
 });
