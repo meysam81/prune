@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -332,7 +333,9 @@ func runClockScript(t *testing.T, wall ...time.Time) (days []int64, logged strin
 	f := &fakeReaper{}
 	var buf bytes.Buffer
 	log := zerolog.New(&buf)
-	h := Housekeeper{Store: f, Every: time.Millisecond, Now: c.Now, Mono: c.Mono, Log: &log}
+	// Long enough that no tick is ready when the cancelled context is
+	// checked after the last reading.
+	h := Housekeeper{Store: f, Every: 10 * time.Millisecond, Now: c.Now, Mono: c.Mono, Log: &log}
 	done := make(chan struct{})
 	go func() { h.Run(ctx); close(done) }()
 	select {
@@ -398,5 +401,63 @@ func TestHousekeeperSkipsAPassOnABackwardClockStep(t *testing.T) {
 	days, logged := runClockScript(t, clockT0, clockT0.Add(h), clockT0.Add(-time.Hour))
 	if len(days) != 1 || strings.Count(logged, `"level":"warn"`) != 1 {
 		t.Fatalf("reaped %v, log:\n%s", days, logged)
+	}
+}
+
+// The 5-minute limit: a wall clock 6 minutes off the monotonic one skips the
+// pass, one 4 minutes off does not.
+func TestHousekeeperClockSkewLimit(t *testing.T) {
+	h := time.Hour
+	for name, tc := range map[string]struct {
+		step time.Duration
+		want int
+	}{
+		"6 minutes forward is skipped":  {6 * time.Minute, 1},
+		"6 minutes back is skipped":     {-6 * time.Minute, 1},
+		"4 minutes forward is not":      {4 * time.Minute, 2},
+		"4 minutes back is not skipped": {-4 * time.Minute, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			days, _ := runClockScript(t, clockT0, clockT0.Add(h), clockT0.Add(2*h+tc.step))
+			if len(days) != tc.want {
+				t.Fatalf("%d passes reaped, want %d", len(days), tc.want)
+			}
+		})
+	}
+}
+
+// The production path: Now is the real clock (its time carries a monotonic
+// reading, which the guard must strip from the wall reading) and Mono is the
+// default. Add keeps the monotonic reading, so only Round(0) separates the
+// wall jump from it.
+func TestHousekeeperJumpOnTheRealClocks(t *testing.T) {
+	var calls atomic.Int64
+	var offset atomic.Int64
+	ctx, cancel := context.WithCancel(t.Context())
+	// Call 0 is the baseline, call 1 the first tick (normal), call 2 the second
+	// tick, 40 days ahead; it ends the run.
+	now := func() time.Time {
+		if calls.Add(1) == 3 {
+			offset.Store(int64(clockJump))
+			cancel()
+		}
+		return time.Now().Add(time.Duration(offset.Load()))
+	}
+	f := &fakeReaper{}
+	var buf bytes.Buffer
+	log := zerolog.New(&buf)
+	h := Housekeeper{Store: f, Every: 20 * time.Millisecond, Now: now, Log: &log}
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	if len(f.calls) != 1 {
+		t.Fatalf("%d passes reaped, want 1 (the pass after the jump is skipped)", len(f.calls))
+	}
+	if n := strings.Count(buf.String(), `"level":"warn"`); n != 1 {
+		t.Fatalf("%d warnings, want 1:\n%s", n, buf.String())
 	}
 }
