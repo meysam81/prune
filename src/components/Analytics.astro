@@ -1,0 +1,9 @@
+---
+// Rendered by BaseLayout only in a build with analytics. The guard lets the bundler drop
+// src/analytics.ts from every other build.
+---
+
+<script>
+  const analytics = __PRUNE_ANALYTICS__;
+  if (analytics) void import("../analytics").then((m) => m.startAnalytics(analytics));
+</script>

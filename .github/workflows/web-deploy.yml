@@ -103,6 +103,9 @@ jobs:
       # The privacy and terms pages name who runs the site: the official deploy
       # needs all three operator variables (the build itself accepts none, for a
       # copy someone else builds).
+      #
+      # Visit statistics are optional: PUBLIC_POSTHOG_KEY and PUBLIC_POSTHOG_HOST
+      # are set together or not at all, and the host is an https origin.
       - name: SITE_URL and PUBLIC_API_URL are https origins, the operator is named
         env:
           LC_ALL: C
@@ -112,6 +115,8 @@ jobs:
           PUBLIC_OPERATOR_NAME: ${{ vars.PUBLIC_OPERATOR_NAME }}
           PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
           PUBLIC_OPERATOR_DETAILS: ${{ vars.PUBLIC_OPERATOR_DETAILS }}
+          PUBLIC_POSTHOG_KEY: ${{ vars.PUBLIC_POSTHOG_KEY }}
+          PUBLIC_POSTHOG_HOST: ${{ vars.PUBLIC_POSTHOG_HOST }}
         run: |
           origin='^https://[a-z0-9.-]+(:[0-9]{1,5})?$'
           site='^https://[a-z0-9.-]+(:[0-9]{1,5})?/?$'
@@ -134,6 +139,16 @@ jobs:
               exit 1
             fi
           done
+          if [ -n "$PUBLIC_POSTHOG_KEY$PUBLIC_POSTHOG_HOST" ]; then
+            if [ -z "$PUBLIC_POSTHOG_KEY" ] || [ -z "$PUBLIC_POSTHOG_HOST" ]; then
+              echo "::error::set both PUBLIC_POSTHOG_KEY and PUBLIC_POSTHOG_HOST, or neither"
+              exit 1
+            fi
+            if ! [[ "$PUBLIC_POSTHOG_HOST" =~ $origin ]]; then
+              echo "::error::PUBLIC_POSTHOG_HOST must be an https:// origin, with no path or trailing slash"
+              exit 1
+            fi
+          fi
       - run: bun run build
         env:
           SITE_URL: ${{ vars.SITE_URL }}
@@ -141,6 +156,8 @@ jobs:
           PUBLIC_OPERATOR_NAME: ${{ vars.PUBLIC_OPERATOR_NAME }}
           PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
           PUBLIC_OPERATOR_DETAILS: ${{ vars.PUBLIC_OPERATOR_DETAILS }}
+          PUBLIC_POSTHOG_KEY: ${{ vars.PUBLIC_POSTHOG_KEY }}
+          PUBLIC_POSTHOG_HOST: ${{ vars.PUBLIC_POSTHOG_HOST }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist/

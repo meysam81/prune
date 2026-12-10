@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { apiBase, connectSrc, readOperatorEnv, readPublicEnv, readSiteUrl } from "./build-env";
+import {
+  apiBase,
+  connectSrc,
+  readAnalyticsEnv,
+  readOperatorEnv,
+  readPublicEnv,
+  readSiteUrl,
+} from "./build-env";
 
 const ERR_REQUIRED = "SITE_URL is required for a build.";
 const ERR_SHAPE =
@@ -67,9 +74,7 @@ test.each([
   "https://api.example.com?",
   "https://api.example.com#",
   "https://api .example.com",
-])("rejects PUBLIC_API_URL %j", (raw) =>
-  expect(api(raw)).toEqual({ api: OFF, errors: [ERR_API] }),
-);
+])("rejects PUBLIC_API_URL %j", (raw) => expect(api(raw)).toEqual({ api: OFF, errors: [ERR_API] }));
 
 test("connectSrc and apiBase follow the three states", () => {
   const origin = { mode: "origin", origin: "https://api.example.com" } as const;
@@ -140,3 +145,53 @@ test.each(["not an email", "a@b", "a b@c.d", "@c.d"])(
     expect(errors).toEqual(["PUBLIC_CONTACT_EMAIL must be an email address."]);
   },
 );
+
+const ANALYTICS = {
+  PUBLIC_POSTHOG_KEY: "phc_abc123",
+  PUBLIC_POSTHOG_HOST: "https://t.example.com/",
+};
+
+test("analytics is off without its variables and on with both", () => {
+  expect(readAnalyticsEnv({})).toEqual({ analytics: null, errors: [] });
+  expect(readAnalyticsEnv({ PUBLIC_POSTHOG_KEY: " ", PUBLIC_POSTHOG_HOST: "" })).toEqual({
+    analytics: null,
+    errors: [],
+  });
+  expect(readAnalyticsEnv(ANALYTICS)).toEqual({
+    analytics: { key: "phc_abc123", host: "https://t.example.com" },
+    errors: [],
+  });
+});
+
+test.each([
+  ["PUBLIC_POSTHOG_KEY", "PUBLIC_POSTHOG_HOST"],
+  ["PUBLIC_POSTHOG_HOST", "PUBLIC_POSTHOG_KEY"],
+] as const)("analytics with only %s names %s as missing", (set, missing) => {
+  const r = readAnalyticsEnv({ [set]: ANALYTICS[set] });
+  expect(r.analytics).toBeNull();
+  expect(r.errors).toEqual([
+    `Set both PUBLIC_POSTHOG_KEY and PUBLIC_POSTHOG_HOST or neither: ${missing} is missing.`,
+  ]);
+});
+
+test.each([
+  [{ PUBLIC_POSTHOG_KEY: "abc" }, /PUBLIC_POSTHOG_KEY must be/],
+  [{ PUBLIC_POSTHOG_KEY: "phc_a'b" }, /PUBLIC_POSTHOG_KEY must be/],
+  [{ PUBLIC_POSTHOG_HOST: "https://t.example.com/x" }, /PUBLIC_POSTHOG_HOST must be/],
+  [{ PUBLIC_POSTHOG_HOST: "http://t.example.com" }, /PUBLIC_POSTHOG_HOST must be/],
+  [{ PUBLIC_POSTHOG_HOST: "https://*.example.com" }, /PUBLIC_POSTHOG_HOST must be/],
+])("rejects analytics %j", (bad, message) => {
+  const r = readAnalyticsEnv({ ...ANALYTICS, ...bad });
+  expect(r.analytics).toBeNull();
+  expect(r.errors).toHaveLength(1);
+  expect(r.errors[0]).toMatch(message);
+});
+
+test("connectSrc adds the analytics host after the API origin", () => {
+  const a = { key: "phc_abc123", host: "https://t.example.com" };
+  expect(connectSrc(OFF, a)).toBe("connect-src 'self' https://t.example.com");
+  expect(connectSrc({ mode: "origin", origin: "https://api.example.com" }, a)).toBe(
+    "connect-src 'self' https://api.example.com https://t.example.com",
+  );
+  expect(connectSrc(OFF, null)).toBe("connect-src 'self'");
+});
