@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
-import Logo from "../components/Logo.vue";
 import Banners from "./components/Banners.vue";
 import BoardColumn from "./components/BoardColumn.vue";
 import DataMenu from "./components/DataMenu.vue";
@@ -69,13 +68,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page-container board">
+  <div class="board">
     <h1 class="sr-only">Board</h1>
-    <header class="head">
-      <Logo />
+    <!-- The page header is static HTML: the logo is there before this island is. -->
+    <Teleport to="#header-tools">
       <ProjectPicker />
       <SyncButton v-if="syncReady" />
-    </header>
+    </Teleport>
     <Banners />
     <DueNotice />
     <QuickAdd ref="quickAdd" />
@@ -104,7 +103,7 @@ onBeforeUnmount(() => {
     </div>
     <TaskPanel :task-id="openTaskId" @close="openTaskId = null" />
     <Toasts @release="quickAdd?.focus({ preventScroll: true })" />
-  </main>
+  </div>
 </template>
 
 <style scoped>
@@ -112,13 +111,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 28px;
-}
-
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 28px;
 }
 
 .toolbar {

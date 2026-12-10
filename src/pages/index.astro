@@ -1,12 +1,10 @@
 ---
-import Logo from "../components/Logo.vue";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { SITE } from "../../shared/site";
 ---
 
 <BaseLayout title={`${SITE.name}: a calm kanban board`} description={SITE.tagline}>
-  <main class="page-container page-container--sm home">
-    <Logo />
+  <div class="home measure">
     <p class="tagline">{SITE.tagline}</p>
     <a class="open" href="/app/">
       Open the board
@@ -14,7 +12,7 @@ import { SITE } from "../../shared/site";
     <p class="agree">
       By using prune you agree to the <a href="/terms/">terms</a>.
     </p>
-  </main>
+  </div>
 </BaseLayout>
 
 <style>

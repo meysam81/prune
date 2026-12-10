@@ -16,6 +16,9 @@ html {
 }
 
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
@@ -31,18 +34,23 @@ textarea {
   color: inherit;
 }
 
+/* Header, main and footer share this box, so every page has one left edge. */
 .page-container {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  padding: 40px 24px 64px;
+  padding-inline: var(--space-5);
 }
 
-.page-container--md {
-  max-width: 1024px;
+/* Takes the free height: the footer sits at the bottom of a short page. */
+main {
+  flex: 1 0 auto;
+  padding-bottom: 64px;
 }
 
-.page-container--sm {
-  max-width: 768px;
+/* A readable line length for text pages. */
+.measure {
+  max-width: 68ch;
 }
 
 .sr-only {

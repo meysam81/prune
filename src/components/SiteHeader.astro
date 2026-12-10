@@ -1,0 +1,101 @@
+---
+import Logo from "./Logo.vue";
+import { SITE } from "../../shared/site";
+
+interface Props {
+  /** The board page: its island puts the project and sync controls into `#header-tools`. */
+  app?: boolean;
+}
+
+const { app = false } = Astro.props;
+---
+
+<header class="site-header page-container">
+  <a class="brand" href="/" aria-label={`${SITE.name}, home`}>
+    <Logo />
+  </a>
+  {app ? (
+    <div id="header-tools" />
+  ) : (
+    <nav class="site-nav" aria-label="Site">
+      <a class="source" href={SITE.source}>
+        Source
+      </a>
+      <a class="cta" href="/app/">
+        Open your board
+      </a>
+    </nav>
+  )}
+</header>
+
+{/* Global: these rules must reach the controls the board teleports in. */}
+<style is:global>
+  .site-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
+    padding-block: 40px 28px;
+  }
+
+  .site-header .brand {
+    display: inline-flex;
+    border-radius: var(--radius-control);
+    color: inherit;
+    text-decoration: none;
+  }
+
+  #header-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--touch);
+    margin-left: auto;
+  }
+
+  .site-nav {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .site-nav .source {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 0 14px;
+    color: var(--color-text-muted);
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .site-nav .source:hover {
+    color: var(--color-text);
+  }
+
+  .site-nav .cta {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 10px 20px;
+    border-radius: var(--radius-control);
+    background: var(--button-primary-bg);
+    color: var(--button-primary-text);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background var(--motion) ease-out;
+  }
+
+  .site-nav .cta:hover {
+    background: var(--button-primary-bg-hover);
+  }
+
+  @media (max-width: 479px) {
+    .site-nav .source {
+      display: none;
+    }
+  }
+</style>
