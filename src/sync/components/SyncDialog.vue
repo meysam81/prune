@@ -512,6 +512,11 @@ h3:focus {
   line-height: 1.5;
 }
 
+a {
+  color: inherit;
+  text-decoration: underline;
+}
+
 .close {
   display: grid;
   place-items: center;

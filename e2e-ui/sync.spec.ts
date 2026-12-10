@@ -146,6 +146,25 @@ test.describe("the kit view", () => {
   });
 });
 
+test.describe("the privacy link in the intro", () => {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`A1: it reads like the text around it, underlined (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page);
+      await openDialog(page);
+      const link = dialog(page).getByRole("link", { name: /privacy page/ });
+      await expect(link).toBeVisible();
+      const styles = await link.evaluate((a) => ({
+        link: getComputedStyle(a).color,
+        text: getComputedStyle(a.parentElement!).color,
+        line: getComputedStyle(a).textDecorationLine,
+      }));
+      expect(styles.link).toBe(styles.text);
+      expect(styles.line).toBe("underline");
+    });
+  }
+});
+
 test.describe("the dialog follows the status", () => {
   test("T3: another tab turns sync off under an open manage view", async ({ context, api }) => {
     const [a, b] = await twoTabs(context);
