@@ -177,6 +177,90 @@ test.describe("the dialog follows the status", () => {
     await expect(heading(page)).not.toHaveText("");
   });
 
+  test("M1: the gone view puts entering a new kit first and uploading again last, behind the question", async ({
+    page,
+    api,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    for (const id of api.boards.keys()) api.drop(id);
+    await page.getByRole("button", { name: "Sync now" }).click();
+    const d = page.locator("dialog[open]");
+    await expect(d.getByRole("button", { name: "Upload this device's board again" })).toBeVisible();
+    const buttons = d.locator("section button");
+    await expect(buttons).toHaveText([
+      "Enter a new Recovery Kit",
+      "Turn off sync here",
+      "Upload this device's board again",
+    ]);
+    // Only the first is primary-styled.
+    const primary = await buttons.evaluateAll((els) =>
+      els.map((e) => e.classList.contains("action--primary")),
+    );
+    expect(primary).toEqual([true, false, false]);
+    // The question sits directly above the last action.
+    const above = await d
+      .getByRole("button", { name: "Upload this device's board again" })
+      .evaluate((b) => {
+        let el: Element | null = b;
+        while (el && !el.previousElementSibling) el = el.parentElement;
+        return el?.previousElementSibling?.textContent?.trim() ?? null;
+      });
+    expect(above).toBe(
+      "Did you replace the kit on another device? If so, enter the new kit instead.",
+    );
+    // Opening the view lands on the first action.
+    await expect(d.getByRole("button", { name: "Enter a new Recovery Kit" })).toBeFocused();
+  });
+
+  test("M1 / j11: after another device replaces the kit, Enter on the old device leads to a kit, never a re-upload", async ({
+    browser,
+    context,
+    api,
+  }) => {
+    const a = await context.newPage();
+    await open(a);
+    await a.getByLabel("New task").fill("base");
+    await a.getByLabel("New task").press("Enter");
+    const kit = await turnOn(a);
+    await a.keyboard.press("Escape");
+
+    const other = await browser.newContext();
+    await api.install(other);
+    const b = await other.newPage();
+    await open(b);
+    await openDialog(b);
+    await b.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await b.locator("#sync-join").fill(kit);
+    await b.getByRole("button", { name: "Sync this device" }).click();
+    await expect(b.getByTestId("sync-message")).toBeVisible();
+    await b.keyboard.press("Escape");
+
+    await openDialog(a);
+    await a.getByRole("button", { name: "Replace Recovery Kit" }).click();
+    const kit2 = (await a.getByTestId("kit-code").textContent())!.trim();
+    await a.getByLabel(/Third group/).fill(third(kit2));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect(a.getByTestId("sync-message")).toHaveText("Recovery Kit replaced");
+    const boards = [...api.boards.keys()];
+    expect(boards).toHaveLength(1);
+    const putsBefore = api.puts.length;
+
+    await openDialog(b);
+    await b.getByRole("button", { name: "Sync now" }).click();
+    const first = b.getByRole("button", { name: "Enter a new Recovery Kit" });
+    await expect(first).toBeFocused();
+    await b.keyboard.press("Enter");
+    await expect(b.locator("#sync-join")).toBeVisible();
+    await b.locator("#sync-join").fill(kit2);
+    await b.getByRole("button", { name: "Sync this device" }).click();
+    await expect(b.getByTestId("sync-message")).toBeVisible();
+    // Nothing was re-created: still the one new board, and B joined it.
+    expect([...api.boards.keys()]).toEqual(boards);
+    expect(api.puts.slice(putsBefore).every((p) => p.baseVer > 0)).toBe(true);
+    await other.close();
+  });
+
   test("T2 and M2: a kit on screen while another tab turns sync on is told it will not work", async ({
     context,
   }) => {

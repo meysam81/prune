@@ -19,6 +19,7 @@ const emit = defineEmits<{ close: [] }>();
 const sync = useSyncStore();
 const dialog = ref<HTMLDialogElement | null>(null);
 const heading = ref<HTMLElement | null>(null);
+const goneFirst = ref<HTMLElement | null>(null);
 const kitPanel = ref<InstanceType<typeof KitPanel> | null>(null);
 
 const view = ref<DialogView>("intro");
@@ -96,9 +97,16 @@ watch(
 );
 onBeforeUnmount(stopKitWatch);
 
+// A view opens with focus on its heading; the gone view opens on its first action, the safe one.
+function focusView(): void {
+  const target = view.value === "gone" ? goneFirst.value : null;
+  target?.focus();
+  if (document.activeElement !== target) heading.value?.focus();
+}
+
 function setView(next: DialogView): void {
   view.value = next;
-  void nextTick(() => heading.value?.focus());
+  void nextTick(focusView);
 }
 
 function show(out: Outcome): void {
@@ -147,7 +155,7 @@ function open(): void {
   view.value = viewForStatus(sync.status);
   el.showModal();
   void sync.probe();
-  void nextTick(() => heading.value?.focus());
+  void nextTick(focusView);
 }
 
 function requestClose(): void {
@@ -361,21 +369,24 @@ defineExpose({ open });
     <!-- gone -->
     <section v-else-if="view === 'gone'" class="view" aria-labelledby="sync-view-title">
       <h3 id="sync-view-title" ref="heading" tabindex="-1">{{ pauseText("gone") }}</h3>
-      <p>{{ M.gone.question }}</p>
       <div class="actions">
         <button
+          ref="goneFirst"
           type="button"
           class="action action--primary"
           :disabled="blocked || sync.busy"
-          @click="reupload"
+          @click="toJoin"
         >
-          {{ M.buttons.reupload }}
-        </button>
-        <button type="button" class="action" :disabled="blocked || sync.busy" @click="toJoin">
           {{ M.buttons.enterNewKit }}
         </button>
         <button type="button" class="action" :disabled="sync.busy" @click="turnOff">
           {{ M.buttons.turnOffHere }}
+        </button>
+      </div>
+      <p>{{ M.gone.question }}</p>
+      <div class="actions">
+        <button type="button" class="action" :disabled="blocked || sync.busy" @click="reupload">
+          {{ M.buttons.reupload }}
         </button>
       </div>
     </section>
