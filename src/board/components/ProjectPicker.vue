@@ -16,7 +16,7 @@ function change(e: Event): void {
 
 <template>
   <div class="picker">
-    <label for="project-picker">Project</label>
+    <label for="project-picker" class="sr-only">Project</label>
     <select id="project-picker" :value="store.prefs.view" @change="change">
       <option value="all">{{ MSG.allProjects }}</option>
       <option :value="INBOX_ID">{{ MSG.inbox }}</option>
@@ -31,13 +31,7 @@ function change(e: Event): void {
 .picker {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-label {
-  font-size: var(--text-13);
-  font-weight: 500;
-  color: var(--color-text-muted);
+  gap: var(--space-2);
 }
 
 select {

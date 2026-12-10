@@ -74,6 +74,18 @@ watch(
   font-size: var(--text-13);
 }
 
+/* A dot before the words: the status reads as a state, not as a button. */
+.pill::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: var(--radius-chip);
+  background: var(--color-secondary);
+  vertical-align: 1px;
+}
+
 .pill:empty {
   display: none;
 }
@@ -81,5 +93,9 @@ watch(
 .pill--attention {
   background: var(--color-notice-bg);
   color: var(--color-notice-text);
+}
+
+.pill--attention::before {
+  background: currentColor;
 }
 </style>

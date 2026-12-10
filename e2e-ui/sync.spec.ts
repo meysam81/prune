@@ -86,6 +86,50 @@ test.describe("a visitor who never turned sync on", () => {
   });
 });
 
+/** Sets the sync status directly: the header shows whatever the store holds. */
+async function setStatus(page: Page, status: object): Promise<void> {
+  await page.evaluate((st) => {
+    const pinia = (
+      document.querySelector("astro-island") as unknown as {
+        __vue_app__: {
+          config: { globalProperties: { $pinia: { _s: Map<string, { status: object }> } } };
+        };
+      }
+    ).__vue_app__.config.globalProperties.$pinia;
+    pinia._s.get("sync")!.status = st;
+  }, status);
+}
+
+test.describe("the header", () => {
+  const box = async (page: Page, name: string) =>
+    (await page.getByRole("banner").getByRole("button", { name, exact: true }).boundingBox())!;
+
+  test("Projects, Sync and the status sit one 8px gap apart", async ({ page }) => {
+    await open(page);
+    await setStatus(page, { kind: "synced" });
+    const projects = await box(page, "Projects");
+    const sync = await box(page, "Sync");
+    const pill = (await page.getByTestId("sync-status").boundingBox())!;
+    expect(Math.abs(sync.x - (projects.x + projects.width) - 8)).toBeLessThan(1);
+    expect(Math.abs(pill.x - (sync.x + sync.width) - 8)).toBeLessThan(1);
+  });
+
+  test("on a 320px phone a paused status sits above the controls and nothing scrolls sideways", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await open(page);
+    await setStatus(page, { kind: "paused", reason: "too-large" });
+    const pill = (await page.getByTestId("sync-status").boundingBox())!;
+    const select = (await page.getByLabel("Project", { exact: true }).boundingBox())!;
+    const sync = await box(page, "Sync");
+    expect(pill.y + pill.height).toBeLessThanOrEqual(select.y);
+    expect(Math.abs(sync.y - select.y)).toBeLessThan(1);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(over).toBeLessThanOrEqual(0);
+  });
+});
+
 test.describe("the intro", () => {
   test("links the privacy page in a new tab with an accessible name", async ({ page }) => {
     await open(page);

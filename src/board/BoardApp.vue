@@ -122,8 +122,11 @@ onBeforeUnmount(() => {
 }
 
 .summary {
+  /* A long project name wraps instead of pushing the page sideways. */
+  min-width: 0;
   font-size: 14px;
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
 .tools {

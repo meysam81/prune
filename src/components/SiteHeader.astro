@@ -10,7 +10,7 @@ interface Props {
 const { app = false } = Astro.props;
 ---
 
-<header class="site-header page-container">
+<header class:list={["site-header page-container", { "site-header--app": app }]}>
   <a class="brand" href="/" aria-label={`${SITE.name}, home`}>
     <Logo />
   </a>
@@ -96,6 +96,51 @@ const { app = false } = Astro.props;
   @media (max-width: 479px) {
     .site-nav .source {
       display: none;
+    }
+  }
+
+  /*
+   * A phone: the logo and the sync status on one row, the controls on the next, the project
+   * select taking the free width. The wrappers dissolve so `order` can place their children;
+   * the zero-height `::after` is the line break. A long status wraps onto a row of its own.
+   */
+  @media (max-width: 599px) {
+    .site-header--app {
+      gap: 6px var(--space-2);
+    }
+
+    .site-header--app::after {
+      content: "";
+      order: 2;
+      flex-basis: 100%;
+    }
+
+    #header-tools,
+    #header-tools .picker,
+    #header-tools .sync {
+      display: contents;
+    }
+
+    .site-header--app .brand {
+      order: 0;
+      margin-right: auto;
+    }
+
+    #header-tools .pill {
+      order: 1;
+      min-width: 0;
+    }
+
+    #header-tools select,
+    #header-tools .projects,
+    #header-tools .open {
+      order: 3;
+    }
+
+    #header-tools select {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: none;
     }
   }
 </style>
