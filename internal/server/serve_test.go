@@ -320,7 +320,7 @@ func TestServeCancelsRequestsBeforeClosingConnections(t *testing.T) {
 		done := make(chan error, 1)
 		wg.Go(func() { done <- Serve(ctx, ln, h, logger.NopPtr()) })
 
-		client := ln.pipeListener.dial()
+		client := ln.dial()
 		wg.Go(func() { _, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")) })
 		<-started
 		cancel()
