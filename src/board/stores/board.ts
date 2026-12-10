@@ -365,18 +365,23 @@ export const useBoardStore = defineStore("board", () => {
     setTimeout(dismiss, ms);
   }
 
-  /** The only way a change reaches storage; an Undo is a change too, never a snapshot write. */
-  function applyResult(change: Change): ApplyResult {
+  /**
+   * The only way a change reaches storage; an Undo is a change too, never a snapshot write.
+   * A merge that came from sync (`fromSync`) never touches `storageFull`: that banner is about the
+   * user's own last change.
+   */
+  function applyResult(change: Change, fromSync = false): ApplyResult {
     if (readonly.value !== null) return { ok: false, reason: "readonly" };
     const r = commit(kv, { board: toRaw(board.value), raw }, change, now());
     if (r.ok) {
-      storageFull.value = false;
+      if (!fromSync) storageFull.value = false;
       setBoard(r.board, r.raw);
       notifyChange();
       return { ok: true };
     }
-    if (r.reason === "full") storageFull.value = true;
-    else if (r.reason === "blocked") readonly.value = { reason: "blocked", download: null };
+    if (r.reason === "full") {
+      if (!fromSync) storageFull.value = true;
+    } else if (r.reason === "blocked") readonly.value = { reason: "blocked", download: null };
     else if (r.reason === "reload") onStorage({ key: KEYS.board });
     return { ok: false, reason: r.reason };
   }
@@ -397,7 +402,7 @@ export const useBoardStore = defineStore("board", () => {
     if (canonicalDoc(mergeSync(local, remote)) === canonicalDoc(local))
       return { kind: "unchanged" };
     let changed = false;
-    const r = applyResult((d) => void (changed = mergeSyncInto(d, remote)));
+    const r = applyResult((d) => void (changed = mergeSyncInto(d, remote)), true);
     if (!r.ok) return { kind: "failed", reason: r.reason };
     return { kind: changed ? "changed" : "unchanged" };
   }

@@ -208,6 +208,77 @@ test.describe("the Recovery Kit at 320 px", () => {
   }
 });
 
+/** Calls a method of a Pinia store of the page (the board or the sync store). */
+const call = (page: Page, store: string, method: string, ...args: unknown[]) =>
+  page.evaluate(
+    ({ store, method, args }) => {
+      const pinia = (
+        document.querySelector("astro-island") as unknown as {
+          __vue_app__: {
+            config: {
+              globalProperties: {
+                $pinia: { _s: Map<string, Record<string, (...a: unknown[]) => unknown>> };
+              };
+            };
+          };
+        }
+      ).__vue_app__.config.globalProperties.$pinia;
+      return JSON.parse(JSON.stringify(pinia._s.get(store)![method]!(...args) ?? null));
+    },
+    { store, method, args },
+  );
+
+test.describe("a synced board that cannot be stored", () => {
+  test("m7 / j9: no banner about the user's last change when only a remote merge did not fit", async ({
+    browser,
+    context,
+    api,
+  }) => {
+    const a = await context.newPage();
+    await open(a);
+    await a.getByLabel("New task").fill("base");
+    await a.getByLabel("New task").press("Enter");
+    const kit = await turnOn(a);
+    await a.keyboard.press("Escape");
+    const other = await browser.newContext();
+    await api.install(other);
+    const b = await other.newPage();
+    await open(b);
+    await openDialog(b);
+    await b.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await b.locator("#sync-join").fill(kit);
+    await b.getByRole("button", { name: "Sync this device" }).click();
+    await expect(b.getByTestId("sync-message")).toBeVisible();
+    await b.keyboard.press("Escape");
+    // B's storage is filled to the brim.
+    await b.evaluate(() => {
+      let i = 0;
+      for (let size = 200_000; size >= 1; size = Math.floor(size / 2)) {
+        for (;;) {
+          try {
+            localStorage.setItem(`fill${i++}`, "x".repeat(size));
+          } catch {
+            i--;
+            break;
+          }
+        }
+      }
+    });
+    // A adds a lot; B pulls it.
+    const id = ((await call(a, "board", "docSnapshot")) as { tasks: { id: string }[] }).tasks[0]!
+      .id;
+    await call(a, "board", "editTask", id, { body: "N".repeat(9000) });
+    for (let k = 0; k < 5; k++) await call(a, "board", "addTask", `big${k}`, null);
+    await expect.poll(() => api.puts.length, { timeout: 8000 }).toBeGreaterThan(1);
+    await call(b, "sync", "syncNow");
+    await expect(b.getByTestId("sync-status")).toContainText(
+      "Storage is full on this device, so the synced board can't be saved here.",
+    );
+    await expect(b.getByText("Storage is full, so your last change wasn't saved")).toHaveCount(0);
+    await other.close();
+  });
+});
+
 test.describe("what a screen reader is told about the sync status", () => {
   test("m4: a pause, offline and the return to Synced are announced; the routine flicker is not", async ({
     page,
