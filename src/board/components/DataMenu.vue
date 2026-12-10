@@ -11,11 +11,6 @@ const store = useBoardStore();
 const sync = __PRUNE_SYNC__ ? useSyncStore() : null;
 const fileInput = ref<HTMLInputElement | null>(null);
 
-function exportDue(): void {
-  const file = store.exportDue();
-  if (file) saveFile(file.filename, file.text, "text/calendar");
-}
-
 function exportJson(): void {
   const { filename, json } = store.exportData();
   saveFile(filename, json, "application/json");
@@ -55,7 +50,6 @@ const items = computed<MenuItem[]>(() => {
   const { tasks, projects } = store.pendingPurge;
   return [
     { label: "Export", onSelect: exportJson },
-    { label: MSG.due.exportDue, onSelect: exportDue, disabled: store.dueExportCount === 0 },
     { label: "Import", onSelect: () => fileInput.value?.click(), disabled: !store.canEdit },
     {
       label: "Remove deleted tasks permanently…",

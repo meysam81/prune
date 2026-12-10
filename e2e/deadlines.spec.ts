@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { expect, fillStorage, freeStorage, seedBoard, test } from "./fixtures";
 import { MSG } from "../src/board/lib/messages";
 import { SCHEMA_VERSION } from "../src/board/lib/model";
@@ -693,67 +692,6 @@ test.describe("the reminder", () => {
       ),
     ).toBeVisible();
     expect((await prefs(page)).remind).toBe(false);
-  });
-});
-
-test.describe("the .ics export", () => {
-  test.use({ locale: "en-GB", timezoneId: "Europe/Tallinn" });
-  const E = (n) => `00000000-0000-4000-8000-0000000002${String(n).padStart(2, "0")}`;
-  const btn = (page, name) => page.getByRole("button", { name, exact: true });
-  const HARD = "🎉 Pay rent, taxes; fees\nmore";
-
-  async function start(page, tasks) {
-    await page.clock.install({ time: Date.parse("2026-12-02T12:00:00+02:00") });
-    await page.addInitScript(() => {
-      window.blobTypes = [];
-      const Orig = window.Blob;
-      window.Blob = class extends Orig {
-        constructor(parts, o) {
-          super(parts, o);
-          window.blobTypes.push(o?.type);
-        }
-      };
-    });
-    await seedBoard(page, { ...doc(), tasks });
-  }
-
-  test("Export due dates (.ics) downloads one VEVENT per dated open task", async ({ page }) => {
-    await start(page, [
-      task({ id: E(1), title: HARD, due: "2026-12-15" }),
-      task({ id: E(2), title: "second", due: "2026-12-20" }),
-      task({ id: E(3), title: "undated" }),
-      task({
-        id: E(4),
-        title: "finished",
-        due: "2026-12-10",
-        status: "done",
-        startedAt: STAMP,
-        completedAt: STAMP,
-      }),
-    ]);
-    await btn(page, "Data").click();
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      btn(page, "Export due dates (.ics)").click(),
-    ]);
-    expect(download.suggestedFilename()).toBe("prune-due-2026-12-02.ics");
-    const text = await readFile(await download.path(), "utf8");
-    expect(text.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
-    expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(2);
-    expect(text).toContain("DTSTART;VALUE=DATE:20261215\r\nDTEND;VALUE=DATE:20261216\r\n");
-    // The newline, the comma and the semicolon are escaped; the emoji survives; lines fold at 75.
-    expect(text.replaceAll("\r\n ", "")).toContain("SUMMARY:🎉 Pay rent\\, taxes\\; fees\\nmore");
-    for (const l of text.split("\r\n"))
-      expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(75);
-    expect(await page.evaluate(() => window.blobTypes)).toContain("text/calendar");
-    // The JSON export reminder is untouched.
-    await expect(page.getByText("Not exported yet")).toBeVisible();
-  });
-
-  test("the item is disabled when no dated open task exists", async ({ page }) => {
-    await start(page, [task({ id: E(1), title: "undated" })]);
-    await btn(page, "Data").click();
-    await expect(btn(page, "Export due dates (.ics)")).toBeDisabled();
   });
 });
 
