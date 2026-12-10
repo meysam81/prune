@@ -15,7 +15,11 @@ const { app = false } = Astro.props;
     <Logo />
   </a>
   {app ? (
-    <div id="header-tools" />
+    <div id="header-tools">
+      {/* The controls' outline, until the board puts the real ones here. */}
+      <span class="sk sk--select" />
+      <span class="sk" />
+    </div>
   ) : (
     <nav class="site-nav" aria-label="Site">
       <a class="source" href={SITE.source}>
@@ -53,6 +57,21 @@ const { app = false } = Astro.props;
     gap: var(--space-2);
     min-height: var(--touch);
     margin-left: auto;
+  }
+
+  #header-tools > .sk {
+    width: 96px;
+    height: var(--touch);
+    border-radius: var(--radius-control);
+  }
+
+  #header-tools > .sk--select {
+    width: 138px;
+  }
+
+  /* The board's controls have arrived (teleported in after the blocks). */
+  #header-tools:has(> :not(.sk)) > .sk {
+    display: none;
   }
 
   .site-nav {
@@ -133,11 +152,13 @@ const { app = false } = Astro.props;
 
     #header-tools select,
     #header-tools .projects,
-    #header-tools .open {
+    #header-tools .open,
+    #header-tools > .sk {
       order: 3;
     }
 
-    #header-tools select {
+    #header-tools select,
+    #header-tools > .sk--select {
       flex: 1 1 0;
       min-width: 0;
       max-width: none;

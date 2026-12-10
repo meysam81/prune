@@ -89,3 +89,57 @@ test.describe("the board's header controls", () => {
     expect(over).toBeLessThanOrEqual(0);
   });
 });
+
+test.describe("while the board loads, with scripts off", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the header, the board's outline and the footer are there", async ({ page }) => {
+    await page.goto("/app/");
+    const outline = page.locator('[aria-busy="true"]');
+    await expect(outline).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Loading your board…");
+    await expect(outline.locator(".sk-column")).toHaveCount(3);
+    await expect(brandOf(page)).toHaveAttribute("href", "/");
+    await expect(
+      page.getByRole("contentinfo").getByRole("link", { name: "Privacy" }),
+    ).toBeVisible();
+  });
+
+  test("reduced motion stills the shimmer", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/app/");
+    const block = page.locator('[aria-busy="true"] .sk').first();
+    expect(await block.evaluate((el) => getComputedStyle(el, "::after").animationName)).toBe(
+      "none",
+    );
+  });
+});
+
+test("the outline goes when the board arrives", async ({ page }) => {
+  await page.goto("/app/");
+  await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeVisible();
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(page.locator("#header-tools .sk").first()).toBeHidden();
+});
+
+for (const width of [390, 1280]) {
+  test(`at ${width}px the page does not jump when the board replaces its outline`, async ({
+    browser,
+  }) => {
+    const top = async (javaScriptEnabled: boolean) => {
+      const context = await browser.newContext({
+        viewport: { width, height: 800 },
+        javaScriptEnabled,
+      });
+      const page = await context.newPage();
+      await page.goto("/app/");
+      if (javaScriptEnabled)
+        await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeVisible();
+      else await expect(page.locator("#header-tools .sk").first()).toBeVisible();
+      const y = (await page.locator("main").boundingBox())!.y;
+      await context.close();
+      return y;
+    };
+    expect(Math.abs((await top(false)) - (await top(true)))).toBeLessThan(1);
+  });
+}
