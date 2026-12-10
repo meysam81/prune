@@ -3,6 +3,7 @@ import PriorityChip from "../board/components/PriorityChip.vue";
 import BoardPreview from "../components/landing/BoardPreview.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { landing, type Fact } from "../landing/copy";
+import { OPERATOR } from "../operator";
 import { SITE } from "../../shared/site";
 
 // A build without sync makes no promise about it: the copy comes per build.
@@ -20,31 +21,60 @@ const ICONS: Record<Fact["icon"], string> = {
 // `<` is written as its JSON escape, so no text can close the script element.
 const data = (value: object): string => JSON.stringify(value).replace(/</g, "\\u003c");
 
-const application = {
-  "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  name: SITE.name,
-  url: new URL("/", Astro.site).href,
-  description: copy.description,
-  applicationCategory: "BusinessApplication",
-  operatingSystem: "Any",
-  isAccessibleForFree: true,
-  license: SITE.license,
-  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-};
+const home = new URL("/", Astro.site).href;
+const publisher = OPERATOR ? { "@id": `${home}#publisher` } : undefined;
 
-const questions = {
+// One graph, its nodes linked by id: the site, the app, and this page with its questions.
+// The publisher is the build's operator; a build that names none claims none.
+const graph = {
   "@context": "https://schema.org",
-  "@type": "FAQPage",
-  mainEntity: copy.faq.items.map(({ q, a }) => ({
-    "@type": "Question",
-    name: q,
-    acceptedAnswer: { "@type": "Answer", text: a },
-  })),
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${home}#website`,
+      url: home,
+      name: SITE.name,
+      description: copy.description,
+      inLanguage: "en",
+      publisher,
+    },
+    ...(OPERATOR
+      ? [{ "@type": "Organization", "@id": `${home}#publisher`, name: OPERATOR.name }]
+      : []),
+    {
+      "@type": "SoftwareApplication",
+      "@id": `${home}#app`,
+      name: SITE.name,
+      url: new URL("/app/", Astro.site).href,
+      description: copy.description,
+      applicationCategory: "BusinessApplication",
+      operatingSystem: "Any",
+      isAccessibleForFree: true,
+      license: SITE.license,
+      sameAs: [SITE.source],
+      offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      publisher,
+    },
+    {
+      "@type": ["WebPage", "FAQPage"],
+      "@id": `${home}#page`,
+      url: home,
+      name: copy.title,
+      description: copy.description,
+      isPartOf: { "@id": `${home}#website` },
+      about: { "@id": `${home}#app` },
+      mainEntity: copy.faq.items.map(({ q, a }) => ({
+        "@type": "Question",
+        name: q,
+        acceptedAnswer: { "@type": "Answer", text: a },
+      })),
+    },
+  ],
 };
 ---
 
 <BaseLayout title={copy.title} description={copy.description}>
+  <link slot="head" rel="alternate" type="text/markdown" href="/index.md" />
   <section class="hero" aria-labelledby="hero-heading">
     <h1 id="hero-heading">
       <span class="kicker">{copy.hero.chip}</span>
@@ -182,8 +212,7 @@ const questions = {
     </div>
   </section>
 
-  <script type="application/ld+json" set:html={data(application)} />
-  <script type="application/ld+json" set:html={data(questions)} />
+  <script type="application/ld+json" set:html={data(graph)} />
 </BaseLayout>
 
 <style>

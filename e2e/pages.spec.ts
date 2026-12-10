@@ -34,13 +34,22 @@ test("the default build's landing page promises no sync and nothing prune lacks"
 
 test("the structured data parses and matches the questions on the page", async ({ page }) => {
   await page.goto("/");
-  const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map(
-    (t) => JSON.parse(t),
-  );
-  const app = blocks.find((b) => b["@type"] === "SoftwareApplication");
+  // One linked graph: the site, the app and the page with its questions.
+  const scripts = page.locator('script[type="application/ld+json"]');
+  await expect(scripts).toHaveCount(1);
+  const graph = JSON.parse((await scripts.textContent())!)["@graph"];
+  const node = (type: string) => graph.find((n) => [n["@type"]].flat().includes(type));
+  const site = node("WebSite");
+  const app = node("SoftwareApplication");
   expect(app.offers.price).toBe("0");
   expect(app).not.toHaveProperty("aggregateRating");
-  const faq = blocks.find((b) => b["@type"] === "FAQPage");
+  expect(app.sameAs).toEqual(["https://github.com/meysam81/prune"]);
+  // This build names no operator: no publisher is invented.
+  expect(node("Organization")).toBeUndefined();
+  expect(site).not.toHaveProperty("publisher");
+  const faq = node("FAQPage");
+  expect(faq.isPartOf).toEqual({ "@id": site["@id"] });
+  expect(faq.about).toEqual({ "@id": app["@id"] });
   const shown = page.locator("#questions details");
   await expect(shown).toHaveCount(7);
   expect(faq.mainEntity).toHaveLength(7);
@@ -142,4 +151,56 @@ test("the social image is a PNG the site serves", async ({ request }) => {
   const body = await res.body();
   expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual([1200, 630]);
   expect(body.length).toBeLessThan(150_000);
+});
+
+test("the default build, which names no operator, asks not to be indexed", async ({
+  page,
+  request,
+}) => {
+  expect(await (await request.get("/robots.txt")).text()).toBe("User-agent: *\nDisallow: /\n");
+  expect((await request.get("/sitemap.xml")).status()).toBe(404);
+  for (const path of ["/", "/privacy/"]) {
+    await page.goto(path);
+    await expect(page.locator("meta[name=robots][content=noindex]")).toHaveCount(1);
+    await expect(page.locator("link[rel=sitemap]")).toHaveCount(0);
+  }
+});
+
+test("the landing page has a markdown copy and an llms.txt for programs that read", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  await expect(page.locator('link[rel=alternate][type="text/markdown"]')).toHaveAttribute(
+    "href",
+    "/index.md",
+  );
+  const md = await request.get("/index.md");
+  expect(md.status()).toBe(200);
+  const text = await md.text();
+  expect(text.startsWith("# Free personal kanban board: Know what to do next.\n")).toBe(true);
+  // The same seven questions a visitor reads.
+  for (const q of await page.locator("#questions summary").allTextContents())
+    expect(text, q).toContain(`### ${q}`);
+  const llms = await request.get("/llms.txt");
+  expect(llms.status()).toBe(200);
+  expect((await llms.text()).startsWith("# prune\n\n> ")).toBe(true);
+});
+
+test("the social image says its size and what it shows, and iOS gets an icon", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  const meta = (key: string) => page.locator(`meta[property="${key}"]`).getAttribute("content");
+  expect(await meta("og:image:width")).toBe("1200");
+  expect(await meta("og:image:height")).toBe("630");
+  expect(await meta("og:image:alt")).toContain("Know what to do next.");
+  expect(await meta("og:site_name")).toBe("prune");
+  await expect(page.locator("link[rel=apple-touch-icon]")).toHaveAttribute(
+    "href",
+    "/apple-touch-icon.png",
+  );
+  const icon = await (await request.get("/apple-touch-icon.png")).body();
+  expect([icon.readUInt32BE(16), icon.readUInt32BE(20)]).toEqual([180, 180]);
 });
