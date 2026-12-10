@@ -60,13 +60,15 @@ run)
   env -u FILESYSTEM_BASE_PATH go build -o /dev/null ./cmd/prune
   SITE_URL=http://localhost:4321 PUBLIC_API_URL=http://127.0.0.1:$api_port bun run build >/dev/null
   report=$(mktemp)
-  trap 'rm -f "$report"; restore' EXIT
+  # restore first: it waits for Playwright, which writes the report until the very end.
+  trap 'restore; rm -f "$report"' EXIT
   E2E_SYNC_REPORT=$report setsid node_modules/.bin/playwright test -c playwright.sync.config.ts "${@:2}" &
   child=$!
   rc=0
   wait "$child" || rc=$?
   child=
   # A retry keeps a flaky test green; say which ones, and fail when more than one needed it.
+  unreadable=0
   retried=$(node -e '
     const names = [];
     const walk = (s) => {
@@ -74,9 +76,15 @@ run)
         if (t.results.length > 1 && t.status === "flaky") names.push(`${t.projectName}: ${sp.title}`);
       for (const c of s.suites ?? []) walk(c);
     };
-    try { for (const s of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).suites) walk(s); } catch {}
+    const report = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    if (!Array.isArray(report.suites)) throw new Error("no suites");
+    for (const s of report.suites) walk(s);
     console.log(names.join("\n"));
-  ' "$report")
+  ' "$report" 2>/dev/null) || unreadable=1
+  if [ "$unreadable" -eq 1 ] && [ "$rc" -eq 0 ]; then
+    echo "e2e-sync: the test report is missing or unreadable, so retried tests cannot be checked: failing" >&2
+    rc=1
+  fi
   if [ -n "$retried" ]; then
     echo "e2e-sync: tests that passed only on a retry:" >&2
     echo "$retried" | sed "s/^/  /" >&2
