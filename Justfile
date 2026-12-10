@@ -18,6 +18,10 @@ check: lint test
 e2e:
     SITE_URL=http://localhost:4321 bun run build && bun run test:e2e
 
+# The real browser client against the real API (builds both, starts both, stops both).
+e2e-sync:
+    scripts/e2e-sync.sh
+
 sec-secrets:
     gitleaks git --no-banner --redact
 
