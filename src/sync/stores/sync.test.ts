@@ -106,6 +106,20 @@ describe("start and listeners", () => {
     expect(dbl.fns.onStorage).toHaveBeenCalledWith(null);
   });
 
+  test("a page restored from the back-forward cache is an open: persisted pageshow calls onVisible once", () => {
+    const { sync, dbl, win } = setup();
+    const show = (persisted: boolean) =>
+      win.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+    show(false); // the ordinary first pageshow: the normal start already pulls
+    expect(dbl.fns.onVisible).not.toHaveBeenCalled();
+    show(true);
+    expect(dbl.fns.onVisible).toHaveBeenCalledTimes(1);
+    expect(dbl.fns.syncNow).not.toHaveBeenCalled();
+    sync.stop();
+    show(true);
+    expect(dbl.fns.onVisible).toHaveBeenCalledTimes(1);
+  });
+
   test("init twice does not start a second engine or double the listeners", () => {
     const { sync, dbl, win } = setup();
     sync.init({ engine: dbl.engine, available: true, toast: () => {}, win });

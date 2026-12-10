@@ -21,6 +21,8 @@ export class MockApi {
   delayPutMs = 0;
   /** PUTs that reached the mock (a delayed one counts at once). */
   putsArrived = 0;
+  /** GETs of the board that reached the mock. */
+  getsArrived = 0;
 
   async install(context: BrowserContext): Promise<void> {
     await context.route(`${API}/**`, (route) => this.handle(route));
@@ -56,6 +58,7 @@ export class MockApi {
     const row = this.boards.get(id);
     const tag = (e: Env) => `"${e.ver}.${e.n}"`;
     if (req.method() === "GET") {
+      this.getsArrived++;
       if (!row) return void (await this.reply(route, 404, { code: "not_found", message: "gone" }));
       if (req.headers()["if-none-match"] === tag(row)) {
         return void (await this.reply(route, 304, undefined, { etag: tag(row) }));

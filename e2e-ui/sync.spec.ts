@@ -279,6 +279,32 @@ test.describe("a synced board that cannot be stored", () => {
   });
 });
 
+test.describe("waking up", () => {
+  test("a page restored from the back-forward cache pulls once; an ordinary pageshow does not", async ({
+    page,
+    api,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("sync-status")).toContainText("Synced");
+    await page.waitForTimeout(500);
+    const show = (persisted: boolean) =>
+      page.evaluate(
+        (persisted) => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted })),
+        persisted,
+      );
+    const before = api.getsArrived;
+    await show(false);
+    await page.waitForTimeout(500);
+    expect(api.getsArrived).toBe(before);
+    await show(true);
+    await expect.poll(() => api.getsArrived).toBe(before + 1);
+    await page.waitForTimeout(500);
+    expect(api.getsArrived).toBe(before + 1);
+  });
+});
+
 test.describe("what a screen reader is told about the sync status", () => {
   test("m4: a pause, offline and the return to Synced are announced; the routine flicker is not", async ({
     page,
