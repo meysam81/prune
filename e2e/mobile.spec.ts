@@ -51,3 +51,19 @@ test("with large text the Data menu still stays inside a 320px window", async ({
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(320);
 });
+
+test("with large text a card's menu in the first column stays inside a tablet window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/app/");
+  await page.getByLabel("New task").fill("call the bank");
+  await page.getByLabel("New task").press("Enter");
+  await page.evaluate(() => document.documentElement.style.setProperty("--text-15", "44px"));
+  // The Todo column is the leftmost: its card's menu opens leftwards from mid-window.
+  await page.getByRole("button", { name: "Task actions" }).first().click();
+  await expect(openList(page)).toBeVisible();
+  const box = (await openList(page).boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(768);
+});

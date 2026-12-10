@@ -143,3 +143,25 @@ for (const width of [390, 1280]) {
     expect(Math.abs((await top(false)) - (await top(true)))).toBeLessThan(1);
   });
 }
+
+for (const width of [390, 1280]) {
+  test(`at ${width}px the columns stay where the outline drew them`, async ({ browser }) => {
+    // `main` cannot move: what jumps is the content inside it, so the first column is measured.
+    const top = async (javaScriptEnabled: boolean) => {
+      const context = await browser.newContext({
+        viewport: { width, height: 800 },
+        javaScriptEnabled,
+      });
+      const page = await context.newPage();
+      await page.goto("/app/");
+      const column = javaScriptEnabled
+        ? page.getByRole("region", { name: /^Todo/ })
+        : page.locator(".sk-column").first();
+      await expect(column).toBeVisible();
+      const y = (await column.boundingBox())!.y;
+      await context.close();
+      return y;
+    };
+    expect(Math.abs((await top(false)) - (await top(true)))).toBeLessThanOrEqual(8);
+  });
+}

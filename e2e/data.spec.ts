@@ -264,3 +264,47 @@ test("an M1 board loads after the upgrade", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Old two" })).toBeVisible();
   expect(JSON.parse((await board(page)) ?? "null").schemaVersion).toBe(SCHEMA_VERSION);
 });
+
+test("the second click of a double click cannot answer the confirmation", async ({ page }) => {
+  await page.goto("/app/");
+  await addTask(page, "still here");
+  await page.getByRole("button", { name: "Task actions" }).first().click();
+  await btn(page, "Delete").click();
+  await page.getByText(MSG.taskDeleted).waitFor({ state: "hidden" });
+  await openData(page);
+  // Time stands still, so the second click arrives in the instant the dialog opened.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await btn(page, MSG.emptyTrash).click();
+  const action = ask(page).getByRole("button", { name: "Delete permanently" });
+  // What the browser sends for the second click of a pair: a click with a count of two.
+  await action.dispatchEvent("click", { detail: 2 });
+  await expect(ask(page)).toBeVisible();
+  // A single click is a decision, however soon.
+  await action.click();
+  await expect(ask(page)).toBeHidden();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("a tap that lands on the confirmation as it opens does not answer it", async ({ page }) => {
+    await page.goto("/app/");
+    await addTask(page, "still here");
+    await page.getByRole("button", { name: "Task actions" }).first().click();
+    await btn(page, "Delete").click();
+    await page.getByText(MSG.taskDeleted).waitFor({ state: "hidden" });
+    await openData(page);
+    // Time stands still: the second tap arrives in the same instant the dialog opened.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await btn(page, MSG.emptyTrash).tap();
+    const action = ask(page).getByRole("button", { name: "Delete permanently" });
+    await action.tap();
+    await expect(ask(page)).toBeVisible();
+    // A moment later the same tap is a decision.
+    await page.clock.runFor(600);
+    await action.tap();
+    await expect(ask(page)).toBeHidden();
+  });
+});

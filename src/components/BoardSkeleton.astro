@@ -1,6 +1,8 @@
 ---
 // The board's outline, shown until its island has loaded: the task box, the summary line and
-// the three columns. Sizes follow the real board, so nothing moves when it arrives.
+// the three columns. Heights are the real board's, measured on an empty board: 66 + 20 + 44px
+// from 600px up; on a phone the task box wraps to 118px, its hint to two lines and the toolbar
+// to two rows (e2e/shell.spec.ts holds the columns to where the outline drew them).
 const CARDS = [3, 2, 2];
 ---
 
@@ -42,12 +44,12 @@ const CARDS = [3, 2, 2];
   }
 
   .bar {
-    height: 60px;
+    height: 66px;
     border-radius: var(--radius-group);
   }
 
   .line {
-    height: 18px;
+    height: 20px;
     border-radius: var(--radius-chip);
   }
 
@@ -101,6 +103,30 @@ const CARDS = [3, 2, 2];
 
   .card {
     height: 96px;
+  }
+
+  @media (max-width: 599px) {
+    .bar {
+      height: 118px;
+    }
+
+    .toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      min-height: 77px;
+    }
+
+    .line--tools {
+      align-self: flex-end;
+      margin-block: var(--space-3);
+    }
+  }
+
+  @media (max-width: 559px) {
+    .line--hint {
+      height: 39px;
+      border-radius: var(--radius-control);
+    }
   }
 
   @media (min-width: 768px) {

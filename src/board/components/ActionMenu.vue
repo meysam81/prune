@@ -15,7 +15,25 @@ defineProps<{ label: string; items: MenuItem[]; visibleLabel?: boolean }>();
 
 const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
+const list = ref<HTMLElement | null>(null);
 const open = ref(false);
+
+/** Room kept between an open list and the window's edge. */
+const EDGE = 8;
+
+/**
+ * Shifts the open list sideways by however much it overhangs the window. The CSS keeps a list
+ * opened from the content's right edge inside; a card in a left-hand column with large text
+ * can still reach past the left edge, and this covers every trigger wherever it sits.
+ */
+function keepInside(): void {
+  const el = list.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const width = document.documentElement.clientWidth;
+  const dx = Math.max(EDGE - r.left, 0) || Math.min(width - EDGE - r.right, 0);
+  el.style.translate = dx === 0 ? "" : `${dx}px 0`;
+}
 
 function close(refocus = false): void {
   open.value = false;
@@ -44,6 +62,7 @@ watch(open, async (isOpen) => {
   if (isOpen) {
     document.addEventListener("pointerdown", onPointerDown);
     await nextTick();
+    keepInside();
     root.value?.querySelector<HTMLButtonElement>("[data-menu-item]:not(:disabled)")?.focus();
   } else {
     document.removeEventListener("pointerdown", onPointerDown);
@@ -74,7 +93,7 @@ defineExpose({ focus: (): void => button.value?.focus() });
         <circle cx="13" cy="8" r="1.5" fill="currentColor" />
       </svg>
     </button>
-    <div v-if="open" class="list">
+    <div v-if="open" ref="list" class="list">
       <template v-for="item in items" :key="item.label">
         <hr v-if="item.divider" class="rule" />
         <button

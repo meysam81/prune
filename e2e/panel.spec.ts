@@ -147,6 +147,16 @@ test.describe("in a British locale", () => {
   });
 });
 
+test("a double click on a task opens the panel and leaves it open", async ({ page }) => {
+  await seedBoard(page, doc());
+  // The second click of the pair lands on the dimmed area: it is not a click outside.
+  await page.getByRole("button", { name: "renew passport" }).dblclick();
+  const panel = page.getByRole("dialog", { name: "Task" });
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(panel).toBeVisible();
+});
+
 test("a click outside closes the panel and saves what was typed", async ({ page }) => {
   await seedBoard(page, doc());
   const panel = await openPanel(page);

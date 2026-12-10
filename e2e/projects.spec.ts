@@ -90,6 +90,25 @@ test("Esc on the confirmation closes only it: Projects stays open with its draft
   await expect(dialog(page).getByText("You already have a project with this name.")).toBeVisible();
 });
 
+test("a 60-character project name keeps its confirmation inside a phone screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/app/");
+  const name = "p".repeat(60);
+  await create(page, name);
+  await openDialog(page);
+  await dialog(page).getByRole("button", { name: "Delete" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toBeVisible();
+  // The name wraps inside the card: nothing is cut and nothing scrolls sideways in it.
+  expect(await ask.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
+  const heading = (await ask.getByRole("heading").boundingBox())!;
+  const box = (await ask.boundingBox())!;
+  expect(heading.x + heading.width).toBeLessThanOrEqual(box.x + box.width);
+  await expect(ask.getByRole("button", { name: "Delete project" })).toBeInViewport({ ratio: 1 });
+});
+
 test("deleting a project moves its tasks to Inbox, and Undo restores it", async ({ page }) => {
   await page.goto("/app/");
   await create(page, "Job");

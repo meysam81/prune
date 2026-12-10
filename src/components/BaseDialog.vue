@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 
 /**
  * The one dialog shell: the modal `<dialog>`, its title and close button, the dimmed backdrop,
@@ -33,6 +33,18 @@ const el = ref<HTMLDialogElement | null>(null);
  */
 let downOutside = false;
 
+/**
+ * The gesture that opened the dialog must not act on it. Its tail is the second click of a
+ * double click, or a second tap that began as the dialog appeared: either would otherwise
+ * land on a button nobody has read yet, or on the dimmed area and close what was just opened.
+ */
+const SETTLE_MS = 500;
+let openedAt = Number.NEGATIVE_INFINITY;
+let tailTap = false;
+let swallowed = false;
+
+const settling = (): boolean => performance.now() - openedAt < SETTLE_MS;
+
 function outside(e: MouseEvent): boolean {
   const d = el.value;
   if (!d || e.target !== d) return false;
@@ -42,16 +54,33 @@ function outside(e: MouseEvent): boolean {
 
 function onPointerDown(e: PointerEvent): void {
   downOutside = outside(e);
+  tailTap = e.pointerType === "touch" && settling();
 }
 
+/** Runs before any button inside, and before the click-outside rule: swallows the tail. */
+function onClickCapture(e: MouseEvent): void {
+  swallowed = tailTap || (e.detail > 1 && settling());
+  tailTap = false;
+  if (!swallowed) return;
+  e.stopPropagation();
+  e.preventDefault();
+}
+
+// A native listener, not `@click.capture`: Vue stamps an event in the first of its handlers to
+// see it and skips any handler attached at or after that stamp, so a Vue handler here would,
+// whenever the clock stands still (the tests hold it), silence every button in the dialog.
+onMounted(() => el.value?.addEventListener("click", onClickCapture, { capture: true }));
+
 function onClick(e: MouseEvent): void {
-  if (props.lightDismiss && downOutside && outside(e)) emit("requestClose");
+  if (!swallowed && props.lightDismiss && downOutside && outside(e)) emit("requestClose");
   downOutside = false;
 }
 
 defineExpose({
   showModal: (): void => {
-    if (el.value && !el.value.open) el.value.showModal();
+    if (!el.value || el.value.open) return;
+    openedAt = performance.now();
+    el.value.showModal();
   },
   close: (): void => el.value?.close(),
   isOpen: (): boolean => el.value?.open ?? false,
@@ -161,8 +190,11 @@ defineExpose({
 }
 
 h2 {
+  /* A long unbroken name (a project's, in the confirmation) wraps inside the dialog. */
+  min-width: 0;
   font-size: var(--text-19);
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .close {
