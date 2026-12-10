@@ -165,6 +165,60 @@ test.describe("the privacy link in the intro", () => {
   }
 });
 
+test.describe("what a screen reader is told about the sync status", () => {
+  test("m4: a pause, offline and the return to Synced are announced; the routine flicker is not", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as { __said: string[] };
+      w.__said = [];
+      const region = document.querySelector("[data-testid=sync-announce]")!;
+      new MutationObserver(() => {
+        const t = region.textContent?.trim() ?? "";
+        if (t) w.__said.push(t);
+      }).observe(region, { childList: true, characterData: true, subtree: true });
+    });
+    const set = async (status: object) => {
+      await page.evaluate((st) => {
+        const pinia = (
+          document.querySelector("astro-island") as unknown as {
+            __vue_app__: {
+              config: { globalProperties: { $pinia: { _s: Map<string, { status: object }> } } };
+            };
+          }
+        ).__vue_app__.config.globalProperties.$pinia;
+        pinia._s.get("sync")!.status = st;
+      }, status);
+      await page.waitForTimeout(60);
+    };
+    const said = () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    // The pill itself is no live region.
+    await expect(page.getByTestId("sync-status")).not.toHaveAttribute("aria-live", /.*/);
+
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    expect(await said()).toEqual([]);
+    await expect(page.getByTestId("sync-status")).toContainText("Synced");
+
+    await set({ kind: "offline" });
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    await set({ kind: "paused", reason: "gone" });
+    await set({ kind: "synced" });
+    expect(await said()).toEqual([
+      "Sync status: Offline (saved on this device)",
+      "Sync status: Synced",
+      "Sync status: Paused: The synced board is gone.",
+      "Sync status: Synced",
+    ]);
+  });
+});
+
 test.describe("the dialog follows the status", () => {
   test("T3: another tab turns sync off under an open manage view", async ({ context, api }) => {
     const [a, b] = await twoTabs(context);

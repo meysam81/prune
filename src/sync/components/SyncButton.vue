@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { SYNC_MSG } from "../messages";
 import { useSyncStore } from "../stores/sync";
-import { statusLabel } from "../ui-logic";
+import { announcement, statusLabel } from "../ui-logic";
 import SyncDialog from "./SyncDialog.vue";
 
 const sync = useSyncStore();
@@ -12,6 +12,20 @@ const opener = ref<HTMLButtonElement | null>(null);
 const label = computed(() => statusLabel(sync.status));
 /** Paused, stopped and offline get a stronger look; the words carry the meaning. */
 const attention = computed(() => ["paused", "stopped", "offline"].includes(sync.status.kind));
+
+// The visible pill is not a live region (it flips on every edit); this hidden one says only what
+// a user needs to hear.
+const said = ref("");
+let recovering = false;
+watch(
+  () => sync.status,
+  (status) => {
+    const next = announcement(status, recovering);
+    recovering = next.recovering;
+    said.value = next.text;
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -19,17 +33,14 @@ const attention = computed(() => ["paused", "stopped", "offline"].includes(sync.
     <button ref="opener" type="button" class="open" @click="dialog?.open()">
       {{ SYNC_MSG.button }}
     </button>
-    <p
-      class="pill"
-      :class="{ 'pill--attention': attention }"
-      role="status"
-      aria-live="polite"
-      data-testid="sync-status"
-    >
+    <p class="pill" :class="{ 'pill--attention': attention }" data-testid="sync-status">
       <template v-if="label"
         ><span class="sr-only">{{ SYNC_MSG.status.label }}: </span>{{ label }}</template
       >
     </p>
+    <span class="sr-only" role="status" aria-live="polite" data-testid="sync-announce">{{
+      said
+    }}</span>
     <SyncDialog ref="dialog" @close="opener?.focus()" />
   </div>
 </template>
