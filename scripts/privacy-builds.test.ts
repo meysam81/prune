@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 
@@ -29,13 +29,33 @@ const EVERY_BUILD = [
   "We cannot read a board, cannot recover one and cannot contact its owner.",
   "never used again in the 30 days after it was created",
   "No cookies, no ads, no third-party scripts; fonts come from this site.",
-  "No analytics.",
   "You can delete your synced board yourself at any time from the sync dialog.",
   "recent request counts per network address and per board in memory",
 ];
 
+const NO_ANALYTICS = "No analytics.";
+const ANALYTICS = {
+  PUBLIC_POSTHOG_KEY: "phc_test",
+  PUBLIC_POSTHOG_HOST: "https://t.example.com",
+};
+const ANALYTICS_SENTENCES = [
+  "Visit statistics",
+  "We count visits to see how prune is used. Each page view sends PostHog, hosted in the EU: the page's address and title, the page you came from, your browser and operating system, your language and time zone, your screen and window size, the time, how fast the page loaded, how long you stayed and how far you scrolled. Nothing you type, no task or project, and no click is sent.",
+  "No cookie is set and nothing is stored in your browser for this. To tell one visitor from another, PostHog's server combines your IP address and browser name with a secret that changes every day, and keeps only the result. The IP address itself is not stored, and visits on different days cannot be linked. We only look at totals.",
+];
+
 const dirs: string[] = [];
+interface Built {
+  text: string;
+  /** The page's Content-Security-Policy, as its directives. */
+  csp: string[];
+  /** Every script the build ships, joined. */
+  js: string;
+}
 function privacyText(extra: Record<string, string>): string {
+  return build(extra).text;
+}
+function build(extra: Record<string, string>): Built {
   const out = mkdtempSync(join(process.cwd(), "node_modules", ".prune-privacy-"));
   dirs.push(out);
   const r = spawnSync("bunx", ["astro", "build", "--outDir", out], {
@@ -48,19 +68,56 @@ function privacyText(extra: Record<string, string>): string {
     encoding: "utf8",
   });
   expect(r.status, r.stderr + r.stdout).toBe(0);
-  return readFileSync(join(out, "privacy", "index.html"), "utf8")
-    .split(/<[^>]*>/)
-    .join("")
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/\s+/g, " ");
+  const html = readFileSync(join(out, "privacy", "index.html"), "utf8");
+  const csp = /http-equiv="content-security-policy" content="([^"]*)"/.exec(html)?.[1] ?? "";
+  const astro = join(out, "_astro");
+  return {
+    text: html
+      .split(/<[^>]*>/)
+      .join("")
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/\s+/g, " "),
+    csp: csp.split(";").map((d) => d.trim()),
+    js: readdirSync(astro)
+      .filter((f) => f.endsWith(".js"))
+      .map((f) => readFileSync(join(astro, f), "utf8"))
+      .join("\n"),
+  };
 }
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 describe("the privacy page by build", () => {
   test("the official build (an operator) has every hosting sentence", () => {
-    const text = privacyText(OPERATOR);
-    for (const s of [...OFFICIAL_SENTENCES, ...EVERY_BUILD]) expect(text, s).toContain(s);
+    const { text, csp, js } = build(OPERATOR);
+    for (const s of [...OFFICIAL_SENTENCES, ...EVERY_BUILD, NO_ANALYTICS])
+      expect(text, s).toContain(s);
     expect(text).not.toContain(NO_OPERATOR_SENTENCE);
+    expect(text).not.toContain("PostHog");
+    expect(csp).toContain("connect-src 'self'");
+    expect(js.toLowerCase()).not.toContain("posthog");
+  }, 120_000);
+
+  test("a build with analytics says what is counted, and only connects to the host", () => {
+    const { text, csp, js } = build({ ...OPERATOR, ...ANALYTICS });
+    for (const s of [...OFFICIAL_SENTENCES, ...EVERY_BUILD, ...ANALYTICS_SENTENCES])
+      expect(text, s).toContain(s);
+    expect(text).toContain("PostHog (EU) receives the visit statistics.");
+    expect(text).not.toContain(NO_ANALYTICS);
+    expect(csp).toContain("connect-src 'self' https://t.example.com");
+    const scriptSrc = csp.find((d) => d.startsWith("script-src")) ?? "";
+    expect(scriptSrc).toContain("'self'");
+    expect(scriptSrc).not.toContain("t.example.com");
+    expect(scriptSrc).not.toContain("unsafe");
+    expect(js).toContain("phc_test");
+    // The bundle never asks the host for code: no path under PostHog's /static/.
+    expect(js).not.toContain("/static/");
+  }, 120_000);
+
+  test("analytics without an operator names PostHog and no other host", () => {
+    const text = privacyText(ANALYTICS);
+    for (const s of ANALYTICS_SENTENCES) expect(text, s).toContain(s);
+    expect(text).not.toContain(NO_ANALYTICS);
+    for (const name of HOSTING_NAMES) expect(text, name).not.toContain(name);
   }, 120_000);
 
   test.each([
@@ -74,7 +131,8 @@ describe("the privacy page by build", () => {
       expect(text).not.toContain("access log");
       expect(text).not.toContain("Backups are kept");
       expect(text.split(NO_OPERATOR_SENTENCE)).toHaveLength(2);
-      for (const s of EVERY_BUILD) expect(text, s).toContain(s);
+      for (const s of [...EVERY_BUILD, NO_ANALYTICS]) expect(text, s).toContain(s);
+      expect(text).not.toContain("PostHog");
     },
     120_000,
   );

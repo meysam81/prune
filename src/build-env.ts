@@ -38,9 +38,7 @@ export function readSiteUrl(
 }
 
 export type ApiTarget =
-  | { mode: "off" }
-  | { mode: "same-origin" }
-  | { mode: "origin"; origin: string };
+  { mode: "off" } | { mode: "same-origin" } | { mode: "origin"; origin: string };
 
 const OFF: ApiTarget = { mode: "off" };
 
@@ -57,8 +55,42 @@ export function readPublicEnv(env: Record<string, string | undefined>): {
     : { api: OFF, errors: [ERR_API_SHAPE] };
 }
 
-export function connectSrc(api: ApiTarget): string {
-  return api.mode === "origin" ? `connect-src 'self' ${api.origin}` : "connect-src 'self'";
+export function connectSrc(api: ApiTarget, analytics: Analytics | null = null): string {
+  const origins = [api.mode === "origin" ? api.origin : "", analytics?.host ?? ""];
+  return ["connect-src 'self'", ...origins.filter(Boolean)].join(" ");
+}
+
+/** Where visit statistics go: a PostHog project key and the origin that receives the events. */
+export interface Analytics {
+  key: string;
+  host: string;
+}
+
+const ERR_ANALYTICS_PAIR = "Set both PUBLIC_POSTHOG_KEY and PUBLIC_POSTHOG_HOST or neither:";
+const ERR_ANALYTICS_KEY = "PUBLIC_POSTHOG_KEY must be a PostHog project key (phc_...).";
+const ERR_ANALYTICS_HOST =
+  "PUBLIC_POSTHOG_HOST must be https://<host>, or http://localhost or http://127.0.0.1 with any port.";
+
+/** Both variables or none. Without them the build has no analytics code at all. */
+export function readAnalyticsEnv(env: Record<string, string | undefined>): {
+  analytics: Analytics | null;
+  errors: string[];
+} {
+  const key = env.PUBLIC_POSTHOG_KEY?.trim() ?? "";
+  const rawHost = env.PUBLIC_POSTHOG_HOST?.trim() ?? "";
+  if (!key && !rawHost) return { analytics: null, errors: [] };
+  if (!key || !rawHost) {
+    const missing = key ? "PUBLIC_POSTHOG_HOST" : "PUBLIC_POSTHOG_KEY";
+    return { analytics: null, errors: [`${ERR_ANALYTICS_PAIR} ${missing} is missing.`] };
+  }
+  const host = parseOrigin(rawHost);
+  const errors = [
+    ...(/^phc_[A-Za-z0-9]+$/.test(key) ? [] : [ERR_ANALYTICS_KEY]),
+    ...(host ? [] : [ERR_ANALYTICS_HOST]),
+  ];
+  return errors.length > 0 || !host
+    ? { analytics: null, errors }
+    : { analytics: { key, host }, errors: [] };
 }
 
 /** null: sync off; "": same origin (relative URLs); otherwise the origin. */
