@@ -6,6 +6,12 @@ import { newerDocText } from "../src/board/lib/test-fixtures";
 
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
 const openData = (page) => btn(page, "Data").click();
+const ask = (page) => page.getByRole("alertdialog", { name: "Empty the trash?" });
+/** prune asks in its own dialog: the browser's must never open. */
+const noBrowserDialog = (page) =>
+  page.on("dialog", (d) => {
+    throw new Error(`browser dialog: ${d.message()}`);
+  });
 
 async function addTask(page, title) {
   await page.getByLabel("New task").fill(title);
@@ -113,7 +119,7 @@ test("a board from a newer version is read-only, and Export hands back the store
 
   await openData(page);
   await expect(btn(page, "Import")).toBeDisabled();
-  await expect(btn(page, "Remove deleted tasks permanently…")).toBeDisabled();
+  await expect(btn(page, MSG.emptyTrash)).toBeDisabled();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     btn(page, "Export").click(),
@@ -138,7 +144,7 @@ test("the newer-version banner offers a download of the stored data", async ({ p
   expect(await board(page)).toBe(seeded);
 });
 
-test("removing deleted tasks permanently asks first and drops them from the export", async ({
+test("emptying the trash asks first, in prune's own dialog, and drops the tasks from the export", async ({
   page,
 }) => {
   await page.goto("/app/");
@@ -152,30 +158,33 @@ test("removing deleted tasks permanently asks first and drops them from the expo
   const before = await readFile(await (await exportFile(page)).path(), "utf8");
   expect(before).toContain("doomed task");
 
+  noBrowserDialog(page);
   await openData(page);
-  let message = "";
-  page.once("dialog", (d) => {
-    message = d.message();
-    void d.accept();
-  });
-  await btn(page, "Remove deleted tasks permanently…").click();
-  expect(message).toBe(MSG.confirmPurge(1, 0, false));
-  expect(message).not.toContain("another device");
+  await btn(page, MSG.emptyTrash).click();
+  await expect(ask(page)).toBeVisible();
+  await expect(ask(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(ask(page)).toContainText("permanently removes 1 deleted task.");
+  await expect(ask(page)).not.toContainText("another device");
+  await ask(page).getByRole("button", { name: "Delete permanently" }).click();
+  await expect(ask(page)).toBeHidden();
 
   const after = await readFile(await (await exportFile(page)).path(), "utf8");
   expect(after).not.toContain("doomed task");
   expect(after).toContain("kept task");
 });
 
-test("cancelling the purge confirm keeps the deleted task", async ({ page }) => {
+test("Cancel keeps the deleted task and returns focus to Data", async ({ page }) => {
   await page.goto("/app/");
   await addTask(page, "still here");
   await page.getByRole("button", { name: "Task actions" }).first().click();
   await btn(page, "Delete").click();
   await page.getByText(MSG.taskDeleted).waitFor({ state: "hidden" });
+  noBrowserDialog(page);
   await openData(page);
-  page.once("dialog", (d) => void d.dismiss());
-  await btn(page, "Remove deleted tasks permanently…").click();
+  await btn(page, MSG.emptyTrash).click();
+  await ask(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(ask(page)).toBeHidden();
+  await expect(btn(page, "Data")).toBeFocused();
   const out = await readFile(await (await exportFile(page)).path(), "utf8");
   expect(out).toContain("still here");
 });
@@ -194,7 +203,7 @@ test("a full storage shows the alert, and the next saved change clears it", asyn
 test("purge is disabled while nothing is deleted", async ({ page }) => {
   await page.goto("/app/");
   await openData(page);
-  await expect(btn(page, "Remove deleted tasks permanently…")).toBeDisabled();
+  await expect(btn(page, MSG.emptyTrash)).toBeDisabled();
 });
 
 test("the export reminder shows until the first export", async ({ page }) => {

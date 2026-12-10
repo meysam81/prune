@@ -68,6 +68,28 @@ test("renaming a project updates the picker; an invalid rename keeps its draft",
   await expect(picker(page).locator("option", { hasText: "Work" })).toHaveCount(0);
 });
 
+test("Esc on the confirmation closes only it: Projects stays open with its draft", async ({
+  page,
+}) => {
+  await page.goto("/app/");
+  await create(page, "Job");
+  await create(page, "Home");
+  await openDialog(page);
+  // A taken name keeps its draft and its error.
+  await dialog(page).getByLabel("Rename Home").fill("Job");
+  await dialog(page)
+    .locator("li", { has: page.getByLabel("Rename Job") })
+    .getByRole("button", { name: "Delete" })
+    .click();
+  const ask = page.getByRole("alertdialog", { name: 'Delete "Job"?' });
+  await expect(ask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page).getByLabel("Rename Job")).toBeVisible();
+  await expect(dialog(page).getByText("You already have a project with this name.")).toBeVisible();
+});
+
 test("deleting a project moves its tasks to Inbox, and Undo restores it", async ({ page }) => {
   await page.goto("/app/");
   await create(page, "Job");
@@ -77,18 +99,20 @@ test("deleting a project moves its tasks to Inbox, and Undo restores it", async 
   }
   await expect(page.getByText("first task")).toBeVisible();
 
-  let confirmText = "";
-  page.once("dialog", (d) => {
-    confirmText = d.message();
-    void d.accept();
+  page.on("dialog", (d) => {
+    throw new Error(`browser dialog: ${d.message()}`);
   });
   await openDialog(page);
   await dialog(page)
     .locator("li", { has: page.getByLabel("Rename Job") })
     .getByRole("button", { name: "Delete" })
     .click();
+  const ask = page.getByRole("alertdialog", { name: 'Delete "Job"?' });
+  await expect(ask).toContainText("Its 2 tasks move to Inbox. You can undo this right after.");
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await ask.getByRole("button", { name: "Delete project" }).click();
+  await expect(ask).toBeHidden();
   await expect(dialog(page)).toBeHidden();
-  expect(confirmText).toBe("Move 2 tasks to Inbox and delete Job?");
   await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeFocused();
 
   await expect(page.getByText("Project deleted. Its tasks moved to Inbox.")).toBeVisible();

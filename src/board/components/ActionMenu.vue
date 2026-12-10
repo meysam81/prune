@@ -47,6 +47,9 @@ watch(open, async (isOpen) => {
 });
 
 onBeforeUnmount(() => document.removeEventListener("pointerdown", onPointerDown));
+
+/** Focus on the trigger: for a caller whose item opened something that has since closed. */
+defineExpose({ focus: (): void => button.value?.focus() });
 </script>
 
 <template>

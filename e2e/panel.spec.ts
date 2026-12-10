@@ -42,7 +42,7 @@ const stored = (page, id = ID) =>
   );
 
 const FULL =
-  "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.";
+  "Storage is full, so your last change wasn't saved. Export your board, then empty the trash from the Data menu.";
 
 /**
  * Reads the stored title as the dialog's close event starts, before the panel's own handler

@@ -533,11 +533,11 @@ describe("tasks", () => {
 
   test("the purge confirmation says an edit from another device brings a record back only with sync on", () => {
     expect(
-      MSG.confirmPurge(2, 1, true).endsWith(
+      MSG.confirmPurge(2, 1, true).body.endsWith(
         "A task edited on another device after this comes back.",
       ),
     ).toBe(true);
-    expect(MSG.confirmPurge(2, 1, false)).not.toContain("another device");
+    expect(MSG.confirmPurge(2, 1, false).body).not.toContain("another device");
   });
 });
 

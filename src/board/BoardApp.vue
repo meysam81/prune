@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import Banners from "./components/Banners.vue";
 import BoardColumn from "./components/BoardColumn.vue";
+import ConfirmDialog from "./components/ConfirmDialog.vue";
 import DataMenu from "./components/DataMenu.vue";
 import DueNotice from "./components/DueNotice.vue";
 import ProjectPicker from "./components/ProjectPicker.vue";
@@ -103,6 +104,7 @@ onBeforeUnmount(() => {
     </div>
     <TaskPanel :task-id="openTaskId" @close="openTaskId = null" />
     <Toasts @release="quickAdd?.focus({ preventScroll: true })" />
+    <ConfirmDialog />
   </div>
 </template>
 

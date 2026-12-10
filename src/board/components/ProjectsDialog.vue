@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
+import { confirm } from "../lib/confirm";
 import { MSG } from "../lib/messages";
 import { tasksInView } from "../lib/view";
 import { useBoardStore } from "../stores/board";
@@ -81,9 +82,9 @@ function add(): void {
   newError.value = inline(error);
 }
 
-function remove(id: string, name: string): void {
+async function remove(id: string, name: string): Promise<void> {
   const n = tasksInView(store.board, id).length;
-  if (!window.confirm(MSG.confirmDeleteProject(n, name))) return;
+  if (!(await confirm(MSG.confirmDeleteProject(n, name)))) return;
   store.deleteProject(id);
   // The Undo toast sits behind a modal: close so it can be reached. A failed save keeps it open.
   if (!store.liveProjects.some((p) => p.id === id)) requestClose();

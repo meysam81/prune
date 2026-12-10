@@ -1047,14 +1047,11 @@ test.describe("the Data menu", () => {
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByText("Task deleted.").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Data", exact: true }).click();
-    let message = "";
-    page.once("dialog", (d) => {
-      message = d.message();
-      void d.dismiss();
-    });
-    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
-    expect(message).toContain("This removes 1 deleted task");
-    expect(message).not.toContain("another device");
+    await page.getByRole("button", { name: "Empty trash…" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Empty the trash?" });
+    await expect(ask).toContainText("permanently removes 1 deleted task.");
+    await expect(ask).not.toContainText("another device");
+    await ask.getByRole("button", { name: "Cancel" }).click();
   });
 
   test("the purge confirmation tells a syncing device that an edit elsewhere comes back", async ({
@@ -1069,13 +1066,10 @@ test.describe("the Data menu", () => {
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByText("Task deleted.").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Data", exact: true }).click();
-    let message = "";
-    page.once("dialog", (d) => {
-      message = d.message();
-      void d.dismiss();
-    });
-    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
-    expect(message).toContain("A task edited on another device after this comes back.");
+    await page.getByRole("button", { name: "Empty trash…" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Empty the trash?" });
+    await expect(ask).toContainText("A task edited on another device after this comes back.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
   });
 });
 
