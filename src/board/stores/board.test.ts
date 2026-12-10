@@ -820,6 +820,29 @@ describe("sync hooks", () => {
     expect(cb).toHaveBeenCalledTimes(1);
   });
 
+  test("a full store from the user's own edit still sets storageFull; a merge that fits does not clear it", () => {
+    const { kv, failWith } = storage({ [KEYS.board]: boardText([]) });
+    const s = tab(kv);
+    failWith(failSet(KEYS.board, quota));
+    expect(s.addTask("lost", null)).toBe(false);
+    expect(s.storageFull).toBe(true);
+    failWith(() => null);
+    expect(s.mergeRemote(remoteWith("r"))).toEqual({ kind: "changed" });
+    expect(s.storageFull).toBe(true);
+    expect(s.addTask("saved", null)).toBe(true);
+    expect(s.storageFull).toBe(false);
+  });
+
+  test("mergeRemote says unchanged when another tab already stored what it brings", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([makeTask({ id: X, title: "x" })]) });
+    const first = tab(kv);
+    const second = tab(kv); // a second tab on the same storage, with no storage event yet
+    expect(second.mergeRemote(remoteWith("r"))).toEqual({ kind: "changed" });
+    // `first` still shows the old board, so it tries; storage already holds the remote.
+    expect(first.mergeRemote(remoteWith("r"))).toEqual({ kind: "unchanged" });
+    expect(titles(stored(kv).tasks)).toEqual(["r", "x"]);
+  });
+
   test("mergeRemote failures: readonly, full, blocked", () => {
     const ro = storage({
       [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), schemaVersion: SCHEMA_VERSION + 97 }),
@@ -831,6 +854,8 @@ describe("sync hooks", () => {
     full.failWith(failSet(KEYS.board, quota));
     expect(f.mergeRemote(remoteWith("r"))).toEqual({ kind: "failed", reason: "full" });
     expect(f.board.tasks.size).toBe(0);
+    // The user changed nothing: no "your last change wasn't saved" banner.
+    expect(f.storageFull).toBe(false);
 
     const blocked = storage({ [KEYS.board]: boardText([]) });
     const b = tab(blocked.kv);

@@ -1,7 +1,7 @@
 // The user flows of spec 8.1 to 8.5. Every flow runs under the flow lock; a resume (start or
 // a cycle that finds a `pending` record) only tries the lock, so exactly one tab runs it.
 import { KEYS } from "../../board/lib/kv";
-import type { BoardDoc } from "../../board/lib/model";
+import { hasUserRecords, type BoardDoc } from "../../board/lib/model";
 import { ApiError } from "../../lib/api";
 import type { AltchaJob } from "../altcha/client";
 import { AltchaError } from "../altcha/solve";
@@ -519,6 +519,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         if (marker && !sameBoard && o.confirmSwitch && !(await o.confirmSwitch()))
           return { kind: "declined" };
         await store.saveKeys(keys);
+        const held = hasUserRecords(port.doc());
         const taken = await takeRemote(
           { store, port },
           keys,
@@ -532,7 +533,7 @@ export function createFlows(ctx: FlowCtx): Flows {
         markerFor(keys.boardId);
         if (marker && !sameBoard) await store.deleteBoard(marker.boardId);
         ctx.markReplaced(null);
-        return { kind: "joined", merged: taken.changed };
+        return { kind: "joined", merged: held && taken.changed };
       });
       if (result.kind === "joined") await ctx.afterFlow();
       return result;

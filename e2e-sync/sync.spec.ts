@@ -716,7 +716,7 @@ test("an older (schema 2) board on the server opens on a new device: no task los
 
   await openApp(page);
   await joinWith(page, code);
-  await expect(message(page)).toHaveText(SYNC_MSG.out.merged);
+  await expect(message(page)).toHaveText(SYNC_MSG.out.on);
   await closeSync(page);
   for (const t of titles) await expect(taskCard(page, t)).toBeVisible();
   await expect(page.locator("[data-due-kind]")).toHaveCount(0);
