@@ -66,18 +66,21 @@ export function clients(version: string): Client[] {
     {
       id: "vscode",
       name: "VS Code",
-      intro: "Add this to your workspace. VS Code asks for the kit once and stores it for you.",
-      file: ".vscode/mcp.json",
+      intro: "Add this to your Copilot MCP configuration.",
+      file: "~/.copilot/mcp-config.json",
       code: json({
-        inputs: [
-          { type: "promptString", id: "prune-kit", description: "Recovery Kit", password: true },
-        ],
-        servers: {
-          prune: { type: "stdio", command: "npx", args, env: { PRUNE_KIT: "${input:prune-kit}" } },
+        mcpServers: {
+          prune: {
+            type: "stdio",
+            command: "npx",
+            args,
+            tools: ["*"],
+            env: { PRUNE_KIT: "${PRUNE_KIT}" },
+          },
         },
       }),
       lang: "json",
-      note: null,
+      note: fromShell,
     },
     {
       id: "codex",
