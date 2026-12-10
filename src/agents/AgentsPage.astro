@@ -1,0 +1,129 @@
+---
+import LegalLayout from "../layouts/LegalLayout.astro";
+import { clients } from "./clients";
+
+// DRAFT COPY: the owner reviews this wording.
+const version = __PRUNE_MCP__;
+if (version === null) throw new Error("the agents page was built without PUBLIC_MCP_VERSION");
+const all = clients(version);
+---
+
+<LegalLayout
+  title="Agents"
+  description="Let an AI assistant read and change your prune board, with a small server that runs on your own computer."
+>
+  <p>
+    prune has a small server you run on your own computer. It lets an AI assistant read your board
+    and change it: add tasks, move cards, tidy projects. It works with assistants that can start a
+    local program, such as Claude Code, Claude Desktop, Cursor, VS Code, Codex and Gemini CLI.
+  </p>
+
+  <h2>Why it runs on your computer</h2>
+  <p>
+    Your synced board is encrypted with your Recovery Kit before it leaves your devices, and the
+    sync server cannot read it. An assistant that runs on the web would need the server to decrypt
+    your board for it. So this server runs where your kit already is. Assistants that only run on
+    the web or on a phone cannot use it.
+  </p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>Sync turned on for your board, and your Recovery Kit.</li>
+    <li>Node.js 22 or newer on the computer your assistant runs on.</li>
+  </ul>
+
+  <h2>Set it up</h2>
+  <p>
+    Each setup below starts version {version} of the server and reads your Recovery Kit from a
+    variable named PRUNE_KIT, so the kit is not written into a configuration file.
+  </p>
+  {all.map((c) => (
+    <section class="client">
+      <h3>{c.name}</h3>
+      <p>{c.intro}</p>
+      {c.file && <p class="file">{c.file}</p>}
+      {c.id === "claude-desktop" ? (
+        <p>
+          <a href={c.code}>Download the bundle for version {version}</a>
+        </p>
+      ) : (
+        <pre><code>{c.code}</code></pre>
+      )}
+      {c.note && <p class="note">{c.note}</p>}
+    </section>
+  ))}
+
+  <h2>Read only</h2>
+  <p>
+    Set PRUNE_READ_ONLY to 1 beside PRUNE_KIT and the assistant can read the board but not change
+    it. The Claude Desktop bundle has a switch for it.
+  </p>
+
+  <h2>What an assistant can do</h2>
+  <ul>
+    <li>List and search tasks, and read one in full.</li>
+    <li>Add a task, change it, move it between To do, Doing and Done.</li>
+    <li>Move a task to the Trash and restore it.</li>
+    <li>List, add, rename, delete and restore projects.</li>
+  </ul>
+  <p>
+    It cannot empty the Trash, delete your board or change your Recovery Kit. Those stay in prune
+    itself.
+  </p>
+
+  <h2>What to know first</h2>
+  <ul>
+    <li>Your assistant's provider sees the tasks the assistant reads.</li>
+    <li>
+      Any program running as you on that computer can read the kit from where you put it, and so can
+      an assistant that is allowed to run commands. If the kit may have leaked, replace it in the
+      sync dialog.
+    </li>
+    <li>
+      The server is one more device on your board. There is no list of devices and no way to switch
+      one off; replacing the Recovery Kit cuts every device off.
+    </li>
+    <li>
+      An edit cannot be undone. Export your board from the Data menu before you let an assistant
+      change it.
+    </li>
+    <li>
+      Text inside a task can try to steer an assistant. The server tells the assistant never to
+      follow it, and gives it no way to delete anything for good.
+    </li>
+    <li>
+      The sync server sees the same encrypted requests as from your browser. It can tell that the
+      program is not a browser, and when your assistant is at work. It cannot read your tasks.
+    </li>
+  </ul>
+</LegalLayout>
+
+<style>
+  .client {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  h3 {
+    margin-top: var(--space-3);
+    font-size: var(--text-15);
+  }
+
+  .file,
+  .note {
+    font-size: var(--text-15);
+    color: var(--color-text-muted);
+  }
+
+  pre {
+    margin: 0;
+    padding: var(--space-3);
+    overflow-x: auto;
+    border-radius: var(--radius-well);
+    background: var(--color-well);
+    font-family: var(--font-mono);
+    font-size: var(--text-13);
+    line-height: 1.5;
+  }
+</style>
