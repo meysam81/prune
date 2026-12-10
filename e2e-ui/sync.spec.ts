@@ -165,6 +165,49 @@ test.describe("the privacy link in the intro", () => {
   }
 });
 
+test.describe("the Recovery Kit at 320 px", () => {
+  for (const media of ["screen", "print"] as const) {
+    test(`m5: a line breaks only between groups, never inside one or before a hyphen (${media})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 700 });
+      await open(page);
+      const code = await showKit(page);
+      await page.emulateMedia({ media });
+      const lines = await page.getByTestId("kit-code").evaluate((el) => {
+        const groups: { text: string; tops: number[] }[] = [];
+        // Each group is an element of its own; measure its characters one by one.
+        for (const g of Array.from(el.children)) {
+          const tops = new Set<number>();
+          const t = g.firstChild as Text;
+          for (let i = 0; i < t.length; i++) {
+            const r = document.createRange();
+            r.setStart(t, i);
+            r.setEnd(t, i + 1);
+            tops.add(Math.round(r.getBoundingClientRect().top));
+          }
+          groups.push({ text: g.textContent ?? "", tops: [...tops] });
+        }
+        return groups;
+      });
+      expect(lines.map((g) => g.text).join("")).toBe(code);
+      expect(lines.length).toBeGreaterThan(1);
+      for (const g of lines) expect(g.tops, g.text).toHaveLength(1);
+      // The hyphen stays with the group before it: no group starts with one.
+      for (const g of lines) expect(g.text.startsWith("-")).toBe(false);
+      // The kit still has to wrap at 320 px for this to prove anything.
+      const tops = new Set(
+        await page
+          .getByTestId("kit-code")
+          .evaluate((el) =>
+            Array.from(el.children).map((c) => Math.round(c.getBoundingClientRect().top)),
+          ),
+      );
+      expect(tops.size).toBeGreaterThan(1);
+    });
+  }
+});
+
 test.describe("what a screen reader is told about the sync status", () => {
   test("m4: a pause, offline and the return to Synced are announced; the routine flicker is not", async ({
     page,
