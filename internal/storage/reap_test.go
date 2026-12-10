@@ -1,12 +1,18 @@
 package storage
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/meysam81/x/sqlite"
+	"github.com/rs/zerolog"
 
 	"github.com/meysam81/prune/internal/board"
 	"github.com/meysam81/prune/internal/logger"
@@ -209,5 +215,75 @@ func TestDay(t *testing.T) {
 		if got := Day(time.Unix(sec, 0)); got != want {
 			t.Errorf("Day(%d) = %d, want %d", sec, got, want)
 		}
+	}
+}
+
+// A reader holding an old snapshot keeps TRUNCATE from finishing: the pass
+// reports it instead of claiming a clean checkpoint.
+func TestReapReportsABusyCheckpoint(t *testing.T) {
+	p := dbPath(t)
+	s, err := Open(t.Context(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close() //nolint:errcheck // test cleanup
+	seed(t, s, 1, today, today, 1)
+
+	other, err := sqlite.NewDB(t.Context(), p, sqlite.WithJournalMode("wal"), sqlite.WithBusyTimeout(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close() //nolint:errcheck // test cleanup
+	tx, err := other.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback() //nolint:errcheck // test cleanup
+	var n int
+	if err := tx.QueryRowContext(t.Context(), "SELECT count(*) FROM boards").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	// Frames the reader's snapshot does not cover.
+	seed(t, s, 2, today, today, 1)
+	// Do not wait the full busy timeout for the checkpoint.
+	if _, err := s.conn.ExecContext(t.Context(), "PRAGMA busy_timeout = 50"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Reap(t.Context(), today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.CheckpointBusy {
+		t.Fatalf("CheckpointBusy = false with a read transaction open: %+v", res)
+	}
+}
+
+type blockedReaper struct{ entered chan struct{} }
+
+func (r blockedReaper) Reap(ctx context.Context, _ int64) (ReapResult, error) {
+	close(r.entered)
+	<-ctx.Done()
+	return ReapResult{}, ctx.Err()
+}
+
+// A pass interrupted by shutdown is not a failure: nothing is logged at error
+// level when the context ends.
+func TestHousekeeperStopsQuietlyOnCancel(t *testing.T) {
+	var buf bytes.Buffer
+	log := zerolog.New(&buf)
+	reaper := blockedReaper{entered: make(chan struct{})}
+	h := Housekeeper{Store: reaper, Every: time.Millisecond, Now: time.Now, Log: &log}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	<-reaper.entered // a pass is now blocked in Reap
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+	if strings.Contains(buf.String(), "housekeeping failed") {
+		t.Fatalf("a shutdown was logged as a failure:\n%s", buf.String())
 	}
 }
