@@ -160,6 +160,9 @@ test.describe("the terms notice", () => {
     await api.install(other);
     const second = await other.newPage();
     await open(second);
+    // A device with a task of its own: only then does joining read "merged with what was here".
+    await second.getByLabel("New task").fill("from the second device");
+    await second.getByLabel("New task").press("Enter");
     await openDialog(second);
     await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
     await second.locator("#sync-join").fill(code);
