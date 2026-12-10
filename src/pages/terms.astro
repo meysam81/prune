@@ -1,0 +1,120 @@
+---
+import LegalLayout from "../layouts/LegalLayout.astro";
+import { OPERATOR } from "../operator";
+import { SITE } from "../../shared/site";
+import notices from "../notices.json";
+---
+
+<LegalLayout title="Terms" description="The terms for using prune.">
+  <p>
+    prune is free and needs no account. These terms cover the site we run. By using it you agree to
+    them. If you don't agree, don't use prune.
+  </p>
+  <p>Last updated: {notices.termsChangedOn}.</p>
+
+  <h2>What prune is</h2>
+  <ul>
+    <li>A personal task board that runs in your browser.</li>
+    <li>
+      It is free. To keep it running, secure and lawful, we may change it, pause it or stop it at
+      any time. If we plan to stop it, we will say so on this site first, so you can export your
+      board.
+    </li>
+    <li>
+      The code is published under the GNU AGPL, version 3 (<a href={SITE.source}>{SITE.source}</a>).
+      That licence covers the code. These terms cover the site we run with it. A copy someone else
+      runs is theirs, not ours.
+    </li>
+  </ul>
+
+  <h2>Your tasks</h2>
+  <ul>
+    <li>Without sync, your tasks stay only in this browser and are never sent to us.</li>
+    <li>
+      We cannot see, read, restore or recover them. Nobody at prune can get your board back for you.
+    </li>
+    <li>Keeping a copy is up to you: export your board regularly from the Data menu.</li>
+    <li>
+      Your browser can delete the board without asking us or you: when you clear site data, when
+      storage is full, in private windows, and in Safari after a week without a visit. A board lost
+      this way is gone unless you exported it or, with sync on, still have your Recovery Kit.
+    </li>
+    <li>With sync on, an encrypted copy is also kept on our server.</li>
+  </ul>
+
+  <h2>Your part</h2>
+  <ul>
+    <li>You are at least 16 years old.</li>
+    <li>Don't overload or attack the site, and don't use it to break the law.</li>
+    <li>What you write on your board is yours, and you are responsible for it.</li>
+  </ul>
+
+  <h2>No warranty, limited liability</h2>
+  <ul>
+    <li>
+      As far as the law allows, prune is provided as it is and as available, without warranties of
+      any kind.
+    </li>
+    <li>
+      As far as the law allows, we are not liable for lost tasks or other lost data, for a board
+      that would not load or save, or for lost profit or other indirect loss.
+    </li>
+    <li>Our total liability for all claims about prune is limited to 100 euros.</li>
+    <li>
+      Nothing here limits liability for damage caused intentionally or through gross negligence, for
+      death or damage to health, or any other liability the law does not allow us to limit. If you
+      are a consumer, you keep every right the law of your country gives you.
+    </li>
+  </ul>
+
+  <h2>Privacy</h2>
+  <p>
+    The <a href="/privacy/">privacy page</a> says what the site and its server record and who hosts
+    it.
+  </p>
+
+  <h2>Sync</h2>
+  <ul>
+    <li>Sync is optional.</li>
+    <li>
+      The Recovery Kit is the only way to read or change a synced board. We cannot recover it or
+      contact you, and losing it means losing the synced copy. Keep it away from this device.
+    </li>
+    <li>A stolen kit lets someone read and change your board. The remedy is to replace the kit.</li>
+    <li>
+      A board is deleted when it is never used again in the 30 days after it was created, or not
+      used for 12 months.
+    </li>
+    <li>We may change, pause or stop sync and, where we can, will say so on this site first.</li>
+    <li>
+      Changes to these terms are announced inside prune to devices that sync and apply 30 days
+      after.
+    </li>
+  </ul>
+
+  <h2>Law and disputes</h2>
+  <p>
+    Estonian law governs these terms, and disputes go to Harju County Court in Tallinn, Estonia. If
+    you are a consumer in the European Union, you keep the protection of the mandatory consumer law
+    of your country and may sue in its courts. Write to us first: most problems can be settled by
+    email.
+  </p>
+
+  <h2>Changes to these terms</h2>
+  <p>
+    We may change these terms when prune or the law changes, or to make them clearer. The new
+    version is posted here with its date and applies 30 days after that. Using prune after those 30
+    days counts as accepting it. If you don't agree, export your board and stop using prune before
+    then.
+  </p>
+
+  <h2>Who we are</h2>
+  {OPERATOR ? (
+    <p>
+      prune is run by {OPERATOR.name} ({OPERATOR.details}). Write to{" "}
+      <a href={`mailto:${OPERATOR.email}`}>{OPERATOR.email}</a>.
+    </p>
+  ) : (
+    <p>This copy of prune has no operator configured.</p>
+  )}
+</LegalLayout>

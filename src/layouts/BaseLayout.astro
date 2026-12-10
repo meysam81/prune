@@ -2,6 +2,7 @@
 import { Font } from "astro:assets";
 import tokensCss from "../../shared/design-tokens.css?raw";
 import { parseTokens } from "../../shared/tokens";
+import SiteFooter from "../components/SiteFooter.astro";
 import "../styles/global.css";
 
 interface Props {
@@ -40,5 +41,6 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
   </head>
   <body>
     <slot />
+    <SiteFooter />
   </body>
 </html>
