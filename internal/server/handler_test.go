@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/goccy/go-json"
 	"github.com/rs/zerolog"
 
@@ -119,5 +120,24 @@ func TestLogsHoldNoSecrets(t *testing.T) {
 	}
 	if logs != "" {
 		t.Fatalf("requests wrote log lines: %s", logs)
+	}
+}
+
+// The router keeps the TCP peer in RemoteAddr: no client-controlled header
+// (RealIP's X-Forwarded-For, X-Real-IP, True-Client-IP) may replace it, or
+// every per-address limit becomes spoofable.
+func TestRemoteAddrIsThePeer(t *testing.T) {
+	var got string
+	h := newTestHandler(func(api chi.Router) {
+		api.Get("/peer", func(_ http.ResponseWriter, r *http.Request) { got = r.RemoteAddr })
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/peer", http.NoBody)
+	req.RemoteAddr = "192.0.2.9:4321"
+	for _, k := range []string{"X-Forwarded-For", "X-Real-IP", "True-Client-IP"} {
+		req.Header.Set(k, "203.0.113.7")
+	}
+	serve(h, req)
+	if got != "192.0.2.9:4321" {
+		t.Fatalf("RemoteAddr = %q, want the peer", got)
 	}
 }

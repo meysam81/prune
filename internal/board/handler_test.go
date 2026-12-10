@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -879,5 +880,41 @@ func TestRetryMessagesMatchRetryAfter(t *testing.T) {
 	wantErr(t, rec, 429, httperr.CodeRateLimited)
 	if rec.Header().Get("Retry-After") != "3600" || strings.Contains(msg(rec), "moment") {
 		t.Fatalf("429: %q %q", rec.Header().Get("Retry-After"), msg(rec))
+	}
+}
+
+// The real handler set-up keeps the TCP peer as the client: X-Forwarded-For is
+// read by the resolver and nowhere else (chimux's RealIP would copy it into
+// RemoteAddr). 30 challenges a minute per address: an untrusted peer that
+// rotates the header stays in one bucket, a trusted proxy's forwarded
+// addresses each get their own.
+func TestForwardedForOnlyCountsFromATrustedPeer(t *testing.T) {
+	rotate := func(t *testing.T, proxies string) (limited int) {
+		t.Helper()
+		d := newDirect(t)
+		var trusted []netip.Prefix
+		if proxies != "" {
+			trusted = prefixes(t, proxies)
+		}
+		addr, _ := rawServer(t, d, func(dp *board.Deps) { dp.Proxies = trusted })
+		for i := range 35 {
+			req, _ := http.NewRequest("GET", "http://"+addr+"/api/v1/altcha/challenge", nil)
+			req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests {
+				limited++
+			}
+		}
+		return limited
+	}
+	if n := rotate(t, ""); n != 5 {
+		t.Fatalf("untrusted peer: %d of 35 limited, want 5 (the header chose the key)", n)
+	}
+	if n := rotate(t, "127.0.0.0/8"); n != 0 {
+		t.Fatalf("trusted proxy: %d of 35 limited, want 0 (forwarded addresses own their buckets)", n)
 	}
 }
