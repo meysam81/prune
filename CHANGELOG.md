@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/meysam81/prune/compare/v0.2.0...v0.3.0) (2026-12-10)
+
+
+### Features
+
+* **web:** cookieless visit statistics through a PostHog proxy, off by default ([#21](https://github.com/meysam81/prune/issues/21)) ([6ea2854](https://github.com/meysam81/prune/commit/6ea28546db128c596912ca29c0c14c3561938f5d))
+
 ## [0.2.0](https://github.com/meysam81/prune/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
