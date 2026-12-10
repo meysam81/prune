@@ -85,8 +85,17 @@ type Housekeeper struct {
 	}
 	Every time.Duration
 	Now   func() time.Time
-	Log   *logger.Logger
+	// Mono reads a monotonic clock as the time elapsed since some fixed
+	// moment. Nil: the time since Run started. A test sets it to move the wall
+	// clock (Now) and this one apart.
+	Mono func() time.Duration
+	Log  *logger.Logger
 }
+
+// maxClockSkew is how far the wall clock may move from the monotonic one
+// between two passes before a pass is skipped. NTP slews and leap smears stay
+// within seconds; an operator's step or a wrong time source is far beyond it.
+const maxClockSkew = 5 * time.Minute
 
 // Run blocks until ctx ends.
 func (h Housekeeper) Run(ctx context.Context) {
@@ -98,6 +107,13 @@ func (h Housekeeper) Run(ctx context.Context) {
 	if log == nil {
 		log = logger.NopPtr()
 	}
+	mono := h.Mono
+	if mono == nil {
+		start := time.Now()
+		mono = func() time.Duration { return time.Since(start) }
+	}
+	// The baseline is the start of Run, so the first pass is judged too.
+	prevWall, prevMono := now().Round(0), mono()
 	tick := time.NewTicker(h.Every)
 	defer tick.Stop()
 	for {
@@ -106,7 +122,17 @@ func (h Housekeeper) Run(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		res, err := h.Store.Reap(ctx, Day(now()))
+		// A day derived from a wall clock that jumped would reap boards that
+		// are in use (spec 9): skip the pass, and judge the next one against
+		// this reading.
+		wall, m := now().Round(0), mono()
+		skew := wall.Sub(prevWall) - (m - prevMono)
+		prevWall, prevMono = wall, m
+		if skew > maxClockSkew || skew < -maxClockSkew {
+			log.Warn().Dur("skew", skew).Msg("housekeeping skipped: the wall clock moved differently from the monotonic clock")
+			continue
+		}
+		res, err := h.Store.Reap(ctx, Day(wall))
 		switch {
 		case ctx.Err() != nil:
 			return

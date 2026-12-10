@@ -287,3 +287,74 @@ func TestHousekeeperStopsQuietlyOnCancel(t *testing.T) {
 		t.Fatalf("a shutdown was logged as a failure:\n%s", buf.String())
 	}
 }
+
+// scriptClock plays back readings of the wall clock and the monotonic clock:
+// one reading when Run starts, then one per tick. Now and Mono are called
+// together, Now first.
+type scriptClock struct {
+	mu       sync.Mutex
+	i        int
+	wall     []time.Time
+	mono     []time.Duration
+	onLast   func()
+	finished chan struct{}
+}
+
+func (c *scriptClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wall[min(c.i, len(c.wall)-1)]
+}
+
+func (c *scriptClock) Mono() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := c.mono[min(c.i, len(c.mono)-1)]
+	if c.i == len(c.mono)-1 && c.onLast != nil {
+		c.onLast()
+		c.onLast = nil
+	}
+	c.i++
+	return d
+}
+
+// A wall clock that moves differently from the monotonic one between two
+// passes (stepped by an operator or a bad NTP answer) makes the pass skip: a
+// forward jump of 30 days would otherwise reap every board that was not used
+// since.
+func TestHousekeeperSkipsAPassOnAClockJump(t *testing.T) {
+	t0 := time.Unix(3*86400+5, 0)
+	h1 := time.Hour
+	jump := 40 * 24 * time.Hour
+	c := &scriptClock{
+		// start; normal hour; wall +40 days in an hour; wall and mono agree
+		// again; wall back two hours in an hour.
+		wall: []time.Time{t0, t0.Add(h1), t0.Add(2*h1 + jump), t0.Add(3*h1 + jump), t0.Add(2*h1 + jump)},
+		mono: []time.Duration{0, h1, 2 * h1, 3 * h1, 4 * h1},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	c.onLast = cancel
+	f := &fakeReaper{}
+	var buf bytes.Buffer
+	log := zerolog.New(&buf)
+	h := Housekeeper{Store: f, Every: time.Millisecond, Now: c.Now, Mono: c.Mono, Log: &log}
+	done := make(chan struct{})
+	go func() { h.Run(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not finish the script")
+	}
+	// Ticks 1 (normal) and 3 (the clocks agree again) reap; 2 (forward jump)
+	// and 4 (backward) are skipped.
+	days := []int64{Day(t0.Add(h1)), Day(t0.Add(3*h1 + jump))}
+	if len(f.calls) != len(days) || f.calls[0] != days[0] || f.calls[1] != days[1] {
+		t.Fatalf("reaped days %v, want %v", f.calls, days)
+	}
+	if n := strings.Count(buf.String(), `"level":"warn"`); n != 2 {
+		t.Fatalf("%d warnings, want 2 (the jump, the step back):\n%s", n, buf.String())
+	}
+	if strings.Contains(buf.String(), "error") {
+		t.Fatalf("a skipped pass is a warning, not an error:\n%s", buf.String())
+	}
+}
