@@ -577,7 +577,7 @@ func TestGetAndDeleteRefuseABody(t *testing.T) {
 				_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
 				if _, err := br.ReadByte(); err == nil {
 					t.Fatal("the connection stayed open")
-				} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				} else if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
 					t.Fatal("the connection is still held")
 				}
 				if n := read.Load(); n != 0 {

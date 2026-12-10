@@ -292,12 +292,11 @@ func TestHousekeeperStopsQuietlyOnCancel(t *testing.T) {
 // one reading when Run starts, then one per tick. Now and Mono are called
 // together, Now first.
 type scriptClock struct {
-	mu       sync.Mutex
-	i        int
-	wall     []time.Time
-	mono     []time.Duration
-	onLast   func()
-	finished chan struct{}
+	mu     sync.Mutex
+	i      int
+	wall   []time.Time
+	mono   []time.Duration
+	onLast func()
 }
 
 func (c *scriptClock) Now() time.Time {

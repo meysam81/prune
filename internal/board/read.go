@@ -86,7 +86,7 @@ func refuseBody(w http.ResponseWriter, r *http.Request) bool {
 	}
 	// A writer without read deadlines (a test recorder) has no connection to
 	// release.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now()) //nolint:errcheck // no deadline support, no connection to release
 	invalid(w)
 	return true
 }
