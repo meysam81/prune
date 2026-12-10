@@ -157,7 +157,10 @@ test("the default build, which names no operator, asks not to be indexed", async
   page,
   request,
 }) => {
-  expect(await (await request.get("/robots.txt")).text()).toBe("User-agent: *\nDisallow: /\n");
+  // The pages stay readable so a crawler sees their noindex; the text copies are closed.
+  expect(await (await request.get("/robots.txt")).text()).toBe(
+    "User-agent: *\nDisallow: /index.md\nDisallow: /llms.txt\n",
+  );
   expect((await request.get("/sitemap.xml")).status()).toBe(404);
   for (const path of ["/", "/privacy/"]) {
     await page.goto(path);
@@ -203,4 +206,11 @@ test("the social image says its size and what it shows, and iOS gets an icon", a
   );
   const icon = await (await request.get("/apple-touch-icon.png")).body();
   expect([icon.readUInt32BE(16), icon.readUInt32BE(20)]).toEqual([180, 180]);
+});
+
+test("the landing page fits a 320px window", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(over).toBeLessThanOrEqual(0);
 });

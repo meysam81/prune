@@ -32,6 +32,9 @@ test("an indexable build ends by naming the sitemap on its own origin", () => {
   );
 });
 
-test("a build that is not indexable turns every crawler away and names no sitemap", () => {
-  expect(robotsTxt(SITE, false)).toBe("User-agent: *\nDisallow: /\n");
+test("a build that is not indexable lets its pages say so, and closes its text copies", () => {
+  // A crawler kept out by robots.txt never reads a page's noindex, and the address can then
+  // still be listed: the pages stay readable. The markdown and llms.txt copies can carry no
+  // such tag, so those two are closed here.
+  expect(robotsTxt(SITE, false)).toBe("User-agent: *\nDisallow: /index.md\nDisallow: /llms.txt\n");
 });

@@ -16,3 +16,17 @@ test("with sync the landing page says how sync keeps a board private", async ({ 
     /unless you turn on end-to-end encrypted sync\.$/,
   );
 });
+
+test("the landing page fits a 320px window", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/");
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(over).toBeLessThanOrEqual(0);
+});
+
+test("the board's link preview does not say everything stays in the browser", async ({ page }) => {
+  // True without sync, false with it: the board page's description must hold in both builds.
+  await page.goto("/app/");
+  for (const selector of ["meta[name=description]", 'meta[property="og:description"]'])
+    await expect(page.locator(selector)).toHaveAttribute("content", /^(?!.*[Ee]verything stays)/);
+});

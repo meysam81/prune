@@ -425,7 +425,8 @@ const graph = {
 
   .split {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    /* min(): a 300px track must not be wider than a 320px window's content. */
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
     gap: var(--space-6) 48px;
     align-items: center;
   }

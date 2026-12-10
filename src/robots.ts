@@ -1,8 +1,12 @@
 /**
  * robots.txt for this build. An indexable build welcomes every crawler and says so to the AI
  * crawlers by name, with one Content-Signal line per group: a crawler that matches a named
- * group never reads the `*` group. A build that is not indexable (it names no operator) turns
- * every crawler away.
+ * group never reads the `*` group.
+ *
+ * A build that is not indexable (it names no operator) says so in each page (`noindex`), and a
+ * crawler must be able to read the page to see that: one kept out by robots.txt can still list
+ * the address. So the pages stay open, and only the text copies, which can carry no such tag,
+ * are closed.
  */
 const SIGNAL = "Content-Signal: search=yes, ai-input=yes, ai-train=yes";
 
@@ -23,7 +27,7 @@ const group = (agents: string[]): string =>
   [...agents.map((a) => `User-agent: ${a}`), SIGNAL, "Allow: /"].join("\n");
 
 export function robotsTxt(site: URL, indexable: boolean): string {
-  if (!indexable) return "User-agent: *\nDisallow: /\n";
+  if (!indexable) return "User-agent: *\nDisallow: /index.md\nDisallow: /llms.txt\n";
   return [
     group(["*"]),
     group(AI_SEARCH),

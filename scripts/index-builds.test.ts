@@ -37,7 +37,9 @@ describe("what search engines are told, by build", () => {
     for (const page of ["index.html", "privacy/index.html", "terms/index.html", "app/index.html"])
       expect(readBuilt(out, page), page).toContain(NOINDEX);
     expect(readBuilt(out, "index.html")).not.toContain('rel="sitemap"');
-    expect(readBuilt(out, "robots.txt")).toBe("User-agent: *\nDisallow: /\n");
+    expect(readBuilt(out, "robots.txt")).toBe(
+      "User-agent: *\nDisallow: /index.md\nDisallow: /llms.txt\n",
+    );
     expect(existsSync(join(out, "sitemap.xml"))).toBe(false);
   }, 120_000);
 });
