@@ -19,6 +19,8 @@ const { title, description, noindex = false, app = false } = Astro.props;
 const { light, dark } = parseTokens(tokensCss);
 const ANALYTICS = __PRUNE_ANALYTICS__ !== null;
 const canonical = new URL(Astro.url.pathname, Astro.site);
+// One card for the whole site: the logo, the headline and the board (public/og.png).
+const image = new URL("/og.png", Astro.site);
 ---
 
 <!doctype html>
@@ -29,6 +31,12 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={image} />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta
       name="theme-color"

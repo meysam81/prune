@@ -117,3 +117,29 @@ test("the priority chips in the landing page's pictures keep the board's colours
   expect(await colour(".vignette .chip--p0")).toBe(await colour(".preview .chip--p0"));
   expect(await colour(".vignette .chip--p1")).toBe(await colour(".preview .chip--p1"));
 });
+
+for (const path of ["/", "/privacy/", "/app/"]) {
+  test(`${path} carries social preview tags with an absolute image`, async ({ page }) => {
+    await page.goto(path);
+    const meta = (key: string) =>
+      page.locator(`meta[property="${key}"], meta[name="${key}"]`).getAttribute("content");
+    expect(await meta("og:image")).toMatch(/^https?:\/\/.+\/og\.png$/);
+    expect(await meta("og:title")).toBe(await page.title());
+    expect(await meta("og:description")).toBe(await meta("description"));
+    expect(await meta("og:url")).toBe(
+      await page.locator("link[rel=canonical]").getAttribute("href"),
+    );
+    expect(await meta("og:type")).toBe("website");
+    expect(await meta("twitter:card")).toBe("summary_large_image");
+  });
+}
+
+test("the social image is a PNG the site serves", async ({ request }) => {
+  const res = await request.get("/og.png");
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toContain("image/png");
+  // 1200 by 630, read from the PNG header.
+  const body = await res.body();
+  expect([body.readUInt32BE(16), body.readUInt32BE(20)]).toEqual([1200, 630]);
+  expect(body.length).toBeLessThan(150_000);
+});
