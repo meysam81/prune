@@ -59,6 +59,13 @@ export interface Board {
 }
 
 export const INBOX_ID = "inbox";
+
+/** Whether the board holds anything the user made: a task or a project (deleted ones too) or a purge record. The Inbox alone is not. */
+export function hasUserRecords(doc: BoardDoc): boolean {
+  return (
+    doc.tasks.length > 0 || doc.purged.length > 0 || doc.projects.some((p) => p.id !== INBOX_ID)
+  );
+}
 export const SCHEMA_VERSION = 3;
 export const STATUSES = ["todo", "doing", "done"] as const;
 

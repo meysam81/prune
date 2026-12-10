@@ -59,3 +59,17 @@ test("with the sync clock a day away, today, the chip and the reminder follow th
   stopClock();
   stop();
 });
+
+test("the board store stamps with the sync-corrected clock", () => {
+  const now = Date.now();
+  clock.learn(new Date(now + 3 * 3_600_000).toUTCString());
+  expect(clock.offsetMs()).toBeGreaterThan(2.9 * 3_600_000);
+  setActivePinia(createPinia());
+  const stop = bootSync();
+  const s = useBoardStore();
+  s.addTask("stamped", null);
+  const created = Date.parse([...s.board.tasks.values()][0]!.createdAt);
+  // About three hours ahead of the device clock, not the device clock itself.
+  expect(created - now).toBeGreaterThan(2.9 * 3_600_000);
+  stop();
+});

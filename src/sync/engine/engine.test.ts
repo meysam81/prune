@@ -1031,6 +1031,30 @@ describe("a sticky pause", () => {
   });
 });
 
+describe("a clock pause", () => {
+  test("is sticky: once the clock is right again, only a user action resumes sync", async () => {
+    const r = await rig();
+    r.server.setSkew(2 * 86_400_000);
+    await r.engine.syncNow();
+    expect(pausedReason(r)).toBe("clock");
+    // The clock is corrected, yet nothing the engine does on its own resumes.
+    r.server.setSkew(0);
+    r.dev.clock.learn(new Date(Date.now()).toUTCString());
+    expect(r.dev.clock.disagrees()).toBe(false);
+    r.timers.fireAll();
+    expect(r.timers.scheduled()).not.toContain(60_000);
+    r.seen.length = 0;
+    r.engine.onOnline();
+    r.dev.port.add("edited while paused");
+    r.timers.fireAll();
+    await new Promise((res) => setTimeout(res, 50));
+    expect(r.seen).toEqual([]);
+    expect(pausedReason(r)).toBe("clock");
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("synced");
+  });
+});
+
 describe("a device that turns sync on without a page reload", () => {
   test("edits after turn on are pushed: the change listener and the poll are armed by the flow", async () => {
     const r = bareRig({ altcha: okJob });
@@ -1131,6 +1155,17 @@ describe("storage events and timers", () => {
 
   test("start() arms the 60 s poll while visible", async () => {
     const r = await rig();
+    await r.engine.start();
+    expect(r.timers.scheduled()).toContain(60_000);
+  });
+
+  test("the poll is not armed while the page is hidden", async () => {
+    let visible = false;
+    const r = await rig({ visible: () => visible });
+    await r.engine.start();
+    await new Promise((res) => setTimeout(res, 50));
+    expect(r.timers.scheduled()).not.toContain(60_000);
+    visible = true;
     await r.engine.start();
     expect(r.timers.scheduled()).toContain(60_000);
   });

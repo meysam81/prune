@@ -10,6 +10,7 @@ const emit = defineEmits<{ continue: [] }>();
 const typed = ref("");
 const input = ref<HTMLInputElement | null>(null);
 const matches = computed(() => thirdGroupMatches(props.code, typed.value));
+const groups = computed(() => props.code.split("-"));
 const wrong = computed(() => thirdGroupWrong(props.code, typed.value));
 
 function download(): void {
@@ -33,7 +34,11 @@ defineExpose({ focusInput: () => input.value?.focus() });
     <section class="kit-sheet" aria-labelledby="kit-title">
       <h3 id="kit-title" class="sheet-title">{{ SYNC_MSG.kit.printHeading }}</h3>
       <p class="sheet-body">{{ SYNC_MSG.kit.body }}</p>
-      <p class="code" data-testid="kit-code">{{ code }}</p>
+      <p class="code" data-testid="kit-code">
+        <span v-for="(group, i) in groups" :key="i" class="group">{{
+          i < groups.length - 1 ? `${group}-` : group
+        }}</span>
+      </p>
     </section>
     <div class="actions">
       <button type="button" class="action" @click="print">
@@ -93,8 +98,13 @@ defineExpose({ focusInput: () => input.value?.focus() });
   font-size: var(--text-17);
   font-weight: 500;
   letter-spacing: 0.04em;
-  word-break: break-all;
   user-select: all;
+}
+
+/* A line breaks only between groups; the hyphen stays with the group before it. */
+.group {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .actions,

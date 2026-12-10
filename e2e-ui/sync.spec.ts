@@ -327,6 +327,219 @@ test.describe("the kit view", () => {
   });
 });
 
+test.describe("the privacy link in the intro", () => {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`A1: it reads like the text around it, underlined (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await open(page);
+      await openDialog(page);
+      const link = dialog(page).getByRole("link", { name: /privacy page/ });
+      await expect(link).toBeVisible();
+      const styles = await link.evaluate((a) => ({
+        link: getComputedStyle(a).color,
+        text: getComputedStyle(a.parentElement!).color,
+        line: getComputedStyle(a).textDecorationLine,
+      }));
+      expect(styles.link).toBe(styles.text);
+      expect(styles.line).toBe("underline");
+    });
+  }
+});
+
+test.describe("the Recovery Kit at 320 px", () => {
+  for (const media of ["screen", "print"] as const) {
+    test(`m5: a line breaks only between groups, never inside one or before a hyphen (${media})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 700 });
+      await open(page);
+      const code = await showKit(page);
+      await page.emulateMedia({ media });
+      const lines = await page.getByTestId("kit-code").evaluate((el) => {
+        const groups: { text: string; tops: number[] }[] = [];
+        // Each group is an element of its own; measure its characters one by one.
+        for (const g of Array.from(el.children)) {
+          const tops = new Set<number>();
+          const t = g.firstChild as Text;
+          for (let i = 0; i < t.length; i++) {
+            const r = document.createRange();
+            r.setStart(t, i);
+            r.setEnd(t, i + 1);
+            tops.add(Math.round(r.getBoundingClientRect().top));
+          }
+          groups.push({ text: g.textContent ?? "", tops: [...tops] });
+        }
+        return groups;
+      });
+      expect(lines.map((g) => g.text).join("")).toBe(code);
+      expect(lines.length).toBeGreaterThan(1);
+      for (const g of lines) expect(g.tops, g.text).toHaveLength(1);
+      // The hyphen stays with the group before it: no group starts with one.
+      for (const g of lines) expect(g.text.startsWith("-")).toBe(false);
+      // The kit still has to wrap at 320 px for this to prove anything.
+      const tops = new Set(
+        await page
+          .getByTestId("kit-code")
+          .evaluate((el) =>
+            Array.from(el.children).map((c) => Math.round(c.getBoundingClientRect().top)),
+          ),
+      );
+      expect(tops.size).toBeGreaterThan(1);
+    });
+  }
+});
+
+/** Calls a method of a Pinia store of the page (the board or the sync store). */
+const call = (page: Page, store: string, method: string, ...args: unknown[]) =>
+  page.evaluate(
+    ({ store, method, args }) => {
+      const pinia = (
+        document.querySelector("astro-island") as unknown as {
+          __vue_app__: {
+            config: {
+              globalProperties: {
+                $pinia: { _s: Map<string, Record<string, (...a: unknown[]) => unknown>> };
+              };
+            };
+          };
+        }
+      ).__vue_app__.config.globalProperties.$pinia;
+      return JSON.parse(JSON.stringify(pinia._s.get(store)![method]!(...args) ?? null));
+    },
+    { store, method, args },
+  );
+
+test.describe("a synced board that cannot be stored", () => {
+  test("m7 / j9: no banner about the user's last change when only a remote merge did not fit", async ({
+    browser,
+    context,
+    api,
+  }) => {
+    const a = await context.newPage();
+    await open(a);
+    await a.getByLabel("New task").fill("base");
+    await a.getByLabel("New task").press("Enter");
+    const kit = await turnOn(a);
+    await a.keyboard.press("Escape");
+    const other = await browser.newContext();
+    await api.install(other);
+    const b = await other.newPage();
+    await open(b);
+    await openDialog(b);
+    await b.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await b.locator("#sync-join").fill(kit);
+    await b.getByRole("button", { name: "Sync this device" }).click();
+    await expect(b.getByTestId("sync-message")).toBeVisible();
+    await b.keyboard.press("Escape");
+    // B's storage is filled to the brim.
+    await b.evaluate(() => {
+      let i = 0;
+      for (let size = 200_000; size >= 1; size = Math.floor(size / 2)) {
+        for (;;) {
+          try {
+            localStorage.setItem(`fill${i++}`, "x".repeat(size));
+          } catch {
+            i--;
+            break;
+          }
+        }
+      }
+    });
+    // A adds a lot; B pulls it.
+    const id = ((await call(a, "board", "docSnapshot")) as { tasks: { id: string }[] }).tasks[0]!
+      .id;
+    await call(a, "board", "editTask", id, { body: "N".repeat(9000) });
+    for (let k = 0; k < 5; k++) await call(a, "board", "addTask", `big${k}`, null);
+    await expect.poll(() => api.puts.length, { timeout: 8000 }).toBeGreaterThan(1);
+    await call(b, "sync", "syncNow");
+    await expect(b.getByTestId("sync-status")).toContainText(
+      "Storage is full on this device, so the synced board can't be saved here.",
+    );
+    await expect(b.getByText("Storage is full, so your last change wasn't saved")).toHaveCount(0);
+    await other.close();
+  });
+});
+
+test.describe("waking up", () => {
+  test("a page restored from the back-forward cache pulls once; an ordinary pageshow does not", async ({
+    page,
+    api,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("sync-status")).toContainText("Synced");
+    await page.waitForTimeout(500);
+    const show = (persisted: boolean) =>
+      page.evaluate(
+        (persisted) => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted })),
+        persisted,
+      );
+    const before = api.getsArrived;
+    await show(false);
+    await page.waitForTimeout(500);
+    expect(api.getsArrived).toBe(before);
+    await show(true);
+    await expect.poll(() => api.getsArrived).toBe(before + 1);
+    await page.waitForTimeout(500);
+    expect(api.getsArrived).toBe(before + 1);
+  });
+});
+
+test.describe("what a screen reader is told about the sync status", () => {
+  test("m4: a pause, offline and the return to Synced are announced; the routine flicker is not", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as { __said: string[] };
+      w.__said = [];
+      const region = document.querySelector("[data-testid=sync-announce]")!;
+      new MutationObserver(() => {
+        const t = region.textContent?.trim() ?? "";
+        if (t) w.__said.push(t);
+      }).observe(region, { childList: true, characterData: true, subtree: true });
+    });
+    const set = async (status: object) => {
+      await page.evaluate((st) => {
+        const pinia = (
+          document.querySelector("astro-island") as unknown as {
+            __vue_app__: {
+              config: { globalProperties: { $pinia: { _s: Map<string, { status: object }> } } };
+            };
+          }
+        ).__vue_app__.config.globalProperties.$pinia;
+        pinia._s.get("sync")!.status = st;
+      }, status);
+      await page.waitForTimeout(60);
+    };
+    const said = () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+    // The pill itself is no live region.
+    await expect(page.getByTestId("sync-status")).not.toHaveAttribute("aria-live", /.*/);
+
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    expect(await said()).toEqual([]);
+    await expect(page.getByTestId("sync-status")).toContainText("Synced");
+
+    await set({ kind: "offline" });
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    await set({ kind: "syncing" });
+    await set({ kind: "synced" });
+    await set({ kind: "paused", reason: "gone" });
+    await set({ kind: "synced" });
+    expect(await said()).toEqual([
+      "Sync status: Offline (saved on this device)",
+      "Sync status: Synced",
+      "Sync status: Paused: The synced board is gone.",
+      "Sync status: Synced",
+    ]);
+  });
+});
+
 test.describe("the dialog follows the status", () => {
   test("T3: another tab turns sync off under an open manage view", async ({ context, api }) => {
     const [a, b] = await twoTabs(context);
@@ -356,6 +569,90 @@ test.describe("the dialog follows the status", () => {
     await expect(page.getByRole("button", { name: "Enter a new Recovery Kit" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Turn off sync here" })).toBeVisible();
     await expect(heading(page)).not.toHaveText("");
+  });
+
+  test("M1: the gone view puts entering a new kit first and uploading again last, behind the question", async ({
+    page,
+    api,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    for (const id of api.boards.keys()) api.drop(id);
+    await page.getByRole("button", { name: "Sync now" }).click();
+    const d = page.locator("dialog[open]");
+    await expect(d.getByRole("button", { name: "Upload this device's board again" })).toBeVisible();
+    const buttons = d.locator("section button");
+    await expect(buttons).toHaveText([
+      "Enter a new Recovery Kit",
+      "Turn off sync here",
+      "Upload this device's board again",
+    ]);
+    // Only the first is primary-styled.
+    const primary = await buttons.evaluateAll((els) =>
+      els.map((e) => e.classList.contains("action--primary")),
+    );
+    expect(primary).toEqual([true, false, false]);
+    // The question sits directly above the last action.
+    const above = await d
+      .getByRole("button", { name: "Upload this device's board again" })
+      .evaluate((b) => {
+        let el: Element | null = b;
+        while (el && !el.previousElementSibling) el = el.parentElement;
+        return el?.previousElementSibling?.textContent?.trim() ?? null;
+      });
+    expect(above).toBe(
+      "Did you replace the kit on another device? If so, enter the new kit instead.",
+    );
+    // Opening the view lands on the first action.
+    await expect(d.getByRole("button", { name: "Enter a new Recovery Kit" })).toBeFocused();
+  });
+
+  test("M1 / j11: after another device replaces the kit, Enter on the old device leads to a kit, never a re-upload", async ({
+    browser,
+    context,
+    api,
+  }) => {
+    const a = await context.newPage();
+    await open(a);
+    await a.getByLabel("New task").fill("base");
+    await a.getByLabel("New task").press("Enter");
+    const kit = await turnOn(a);
+    await a.keyboard.press("Escape");
+
+    const other = await browser.newContext();
+    await api.install(other);
+    const b = await other.newPage();
+    await open(b);
+    await openDialog(b);
+    await b.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await b.locator("#sync-join").fill(kit);
+    await b.getByRole("button", { name: "Sync this device" }).click();
+    await expect(b.getByTestId("sync-message")).toBeVisible();
+    await b.keyboard.press("Escape");
+
+    await openDialog(a);
+    await a.getByRole("button", { name: "Replace Recovery Kit" }).click();
+    const kit2 = (await a.getByTestId("kit-code").textContent())!.trim();
+    await a.getByLabel(/Third group/).fill(third(kit2));
+    await a.getByRole("button", { name: "Continue" }).click();
+    await expect(a.getByTestId("sync-message")).toHaveText("Recovery Kit replaced");
+    const boards = [...api.boards.keys()];
+    expect(boards).toHaveLength(1);
+    const putsBefore = api.puts.length;
+
+    await openDialog(b);
+    await b.getByRole("button", { name: "Sync now" }).click();
+    const first = b.getByRole("button", { name: "Enter a new Recovery Kit" });
+    await expect(first).toBeFocused();
+    await b.keyboard.press("Enter");
+    await expect(b.locator("#sync-join")).toBeVisible();
+    await b.locator("#sync-join").fill(kit2);
+    await b.getByRole("button", { name: "Sync this device" }).click();
+    await expect(b.getByTestId("sync-message")).toBeVisible();
+    // Nothing was re-created: still the one new board, and B joined it.
+    expect([...api.boards.keys()]).toEqual(boards);
+    expect(api.puts.slice(putsBefore).every((p) => p.baseVer > 0)).toBe(true);
+    await other.close();
   });
 
   test("T2 and M2: a kit on screen while another tab turns sync on is told it will not work", async ({
@@ -746,7 +1043,7 @@ test.describe("what the dialog says out loud", () => {
     await expect(page.getByTestId("sync-message")).toHaveText("Recovery Kit replaced");
   });
 
-  test("a second, empty device that joins is told what happened", async ({
+  test("a second, empty device that joins is only told sync is on", async ({
     browser,
     context,
     api,
@@ -760,6 +1057,30 @@ test.describe("what the dialog says out loud", () => {
     await api.install(other);
     const second = await other.newPage();
     await open(second);
+    await openDialog(second);
+    await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await second.locator("#sync-join").fill(code);
+    await second.getByRole("button", { name: "Sync this device" }).click();
+    await expect(second.getByTestId("sync-message")).toHaveText("Sync is on.");
+    await other.close();
+  });
+
+  test("a second device that already held a task is told its boards merged", async ({
+    browser,
+    context,
+    api,
+  }) => {
+    const page = await context.newPage();
+    await open(page);
+    await page.getByLabel("New task").fill("from the first device");
+    await page.getByLabel("New task").press("Enter");
+    const code = await turnOn(page);
+    const other = await browser.newContext();
+    await api.install(other);
+    const second = await other.newPage();
+    await open(second);
+    await second.getByLabel("New task").fill("from the second device");
+    await second.getByLabel("New task").press("Enter");
     await openDialog(second);
     await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
     await second.locator("#sync-join").fill(code);

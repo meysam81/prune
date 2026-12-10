@@ -49,6 +49,33 @@ export function statusLabel(s: SyncStatus): string {
   }
 }
 
+/**
+ * What a screen reader is told about the status: a pause, offline and stopped, and the return
+ * to Synced from one of them. The routine Syncing and Synced flicker of an edit is not said.
+ * `recovering` is true from an announced problem until Synced has been said.
+ */
+export function announcement(
+  s: SyncStatus,
+  recovering: boolean,
+): { text: string; recovering: boolean } {
+  const say = (recovering: boolean) => ({
+    text: `${SYNC_MSG.status.label}: ${statusLabel(s)}`,
+    recovering,
+  });
+  switch (s.kind) {
+    case "paused":
+    case "offline":
+    case "stopped":
+      return say(true);
+    case "synced":
+      return recovering ? say(false) : { text: "", recovering: false };
+    case "syncing":
+      return { text: "", recovering };
+    case "off":
+      return { text: "", recovering: false };
+  }
+}
+
 export function refusalText(r: CreateRefusal): string {
   switch (r.kind) {
     case "restart":

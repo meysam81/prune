@@ -454,6 +454,18 @@ test.describe("the chip", () => {
     await expect(chipOf(page, "overdue one")).toContainText("Overdue");
   });
 
+  test("a page restored from the back-forward cache re-reads the day", async ({ page }) => {
+    await page.clock.install({ time: Date.parse("2026-12-15T10:00:00+02:00") });
+    await seedBoard(page, chipBoard());
+    await expect(chipOf(page, "due today")).toHaveAttribute("data-due-kind", "today");
+    // The page slept in the cache over midnight; only `pageshow` tells it it is back.
+    await page.clock.setSystemTime(Date.parse("2026-12-16T10:00:00+02:00"));
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    );
+    await expect(chipOf(page, "due today")).toHaveAttribute("data-due-kind", "overdue");
+  });
+
   test("a done task shows only its muted date, never Overdue", async ({ page }) => {
     await page.clock.install({ time: Date.parse("2026-12-15T10:00:00+02:00") });
     await seedBoard(page, chipBoard());

@@ -4,6 +4,7 @@ import { seq } from "./crypto/test-helpers";
 import type { CreateRefusal, PauseReason, SyncStatus } from "./engine/engine";
 import { SYNC_MSG } from "./messages";
 import {
+  announcement,
   isSafariBrowser,
   joinErrorText,
   noticeText,
@@ -191,5 +192,53 @@ describe("texts", () => {
     for (const kind of ["synced", "syncing", "offline"] as const)
       expect(viewForStatus({ kind })).toBe("manage");
     expect(viewForStatus({ kind: "paused", reason: "clock" })).toBe("manage");
+  });
+});
+
+describe("announcement", () => {
+  const run = (kinds: SyncStatus[]) => {
+    let recovering = false;
+    return kinds.map((k) => {
+      const a = announcement(k, recovering);
+      recovering = a.recovering;
+      return a.text;
+    });
+  };
+  const paused: SyncStatus = { kind: "paused", reason: "gone" };
+
+  test("the routine Syncing and Synced flicker says nothing", () => {
+    expect(
+      run([{ kind: "syncing" }, { kind: "synced" }, { kind: "syncing" }, { kind: "synced" }]),
+    ).toEqual(["", "", "", ""]);
+  });
+
+  test("a pause, offline and stopped are announced with the status label", () => {
+    for (const s of [paused, { kind: "offline" }, { kind: "stopped" }] as SyncStatus[]) {
+      expect(announcement(s, false)).toEqual({
+        text: `${SYNC_MSG.status.label}: ${statusLabel(s)}`,
+        recovering: true,
+      });
+    }
+  });
+
+  test("the return to Synced is announced once, even through Syncing", () => {
+    const out = run([
+      paused,
+      { kind: "syncing" },
+      { kind: "synced" },
+      { kind: "syncing" },
+      { kind: "synced" },
+    ]);
+    expect(out[1]).toBe("");
+    expect(out[2]).toBe(`${SYNC_MSG.status.label}: ${SYNC_MSG.status.synced}`);
+    expect(out.slice(3)).toEqual(["", ""]);
+  });
+
+  test("turning sync off ends the recovery", () => {
+    expect(run([paused, { kind: "off" }, { kind: "synced" }])).toEqual([
+      expect.any(String),
+      "",
+      "",
+    ]);
   });
 });
