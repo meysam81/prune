@@ -610,14 +610,14 @@ test.describe("the reminder", () => {
     ]);
     // Stop, then the next day: the notice comes, no system notification.
     await btn(page, "Data").click();
-    await btn(page, "Stop desktop reminders").click();
+    await btn(page, MSG.due.stopRemind).click();
     expect((await prefs(page)).remind).toBe(false);
     await page.clock.runFor(24 * 60 * 60 * 1000);
     await expect(page.getByRole("status")).toHaveText(/1 task due today/);
     expect(await page.evaluate(() => window.made.length)).toBe(2);
   });
 
-  test("Stop desktop reminders in one tab stops a tab that opened with reminders on", async ({
+  test("Stop reminders in one tab stops a tab that opened with reminders on", async ({
     page,
     context,
   }) => {
@@ -633,7 +633,7 @@ test.describe("the reminder", () => {
     await expect(b.getByRole("button", { name: "first" })).toBeVisible();
     // The first tab stops desktop reminders, then goes away so only the second tab ticks.
     await btn(page, "Data").click();
-    await btn(page, "Stop desktop reminders").click();
+    await btn(page, MSG.due.stopRemind).click();
     expect((await prefs(page)).remind).toBe(false);
     await page.close();
     await nextDay(b);

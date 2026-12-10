@@ -5,6 +5,10 @@ export interface MenuItem {
   label: string;
   onSelect: () => void;
   disabled?: boolean;
+  /** A short note at the item's right edge, for the eye only (a count). */
+  hint?: string;
+  /** A hairline before this item: the start of a new group. */
+  divider?: boolean;
 }
 
 defineProps<{ label: string; items: MenuItem[]; visibleLabel?: boolean }>();
@@ -71,18 +75,19 @@ defineExpose({ focus: (): void => button.value?.focus() });
       </svg>
     </button>
     <div v-if="open" class="list">
-      <button
-        v-for="item in items"
-        :key="item.label"
-        type="button"
-        class="item"
-        data-menu-item
-        :disabled="item.disabled"
-        @click="select(item)"
-      >
-        {{ item.label }}
-      </button>
-      <slot name="footer" :close="close" />
+      <template v-for="item in items" :key="item.label">
+        <hr v-if="item.divider" class="rule" />
+        <button
+          type="button"
+          class="item"
+          data-menu-item
+          :disabled="item.disabled"
+          @click="select(item)"
+        >
+          {{ item.label }}
+          <span v-if="item.hint" class="hint" aria-hidden="true">{{ item.hint }}</span>
+        </button>
+      </template>
     </div>
   </div>
 </template>
@@ -127,7 +132,14 @@ defineExpose({ focus: (): void => button.value?.focus() });
   z-index: 5;
   display: flex;
   flex-direction: column;
+  /*
+   * As wide as its longest label, never wider than the page's content. A trigger at the
+   * content's right edge (Data, a card's menu) therefore keeps its list inside the window
+   * whatever the label length or text size.
+   */
+  width: max-content;
   min-width: 180px;
+  max-width: calc(100vw - 2 * var(--space-5));
   padding: 6px;
   border-radius: var(--radius-card);
   background: var(--menu-bg);
@@ -136,6 +148,10 @@ defineExpose({ focus: (): void => button.value?.focus() });
 }
 
 .item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
   min-height: var(--touch);
   padding: 10px 14px;
   border: 0;
@@ -144,8 +160,21 @@ defineExpose({ focus: (): void => button.value?.focus() });
   color: inherit;
   font-size: var(--text-15);
   text-align: left;
-  white-space: nowrap;
   cursor: pointer;
+}
+
+.hint {
+  font-family: var(--font-mono);
+  font-size: var(--text-13);
+  opacity: 0.75;
+}
+
+.rule {
+  height: 1px;
+  margin: 4px 10px;
+  border: 0;
+  background: currentColor;
+  opacity: 0.16;
 }
 
 .item:hover:not(:disabled) {

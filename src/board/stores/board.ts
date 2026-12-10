@@ -273,7 +273,7 @@ export const useBoardStore = defineStore("board", () => {
     const text = MSG.due.summary(n.today, n.overdue);
     dueNotice.value = text;
     patchPrefs({ remindedOn: day });
-    // The preference is read at fire time: "Stop desktop reminders" in one tab stops every tab.
+    // The preference is read at fire time: "Stop reminders" in one tab stops every tab.
     let remind = prefs.value.remind;
     try {
       remind = loadPrefs(kv).remind;

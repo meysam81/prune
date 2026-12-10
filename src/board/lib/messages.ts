@@ -47,8 +47,6 @@ export const MSG = {
       action: "Delete permanently",
     };
   },
-  safariHelp:
-    "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
   exportReminder: (days: number | null) =>
     days === null ? "Not exported yet" : `Last export ${days} ${days === 1 ? "day" : "days"} ago`,
   due: {
@@ -66,7 +64,7 @@ export const MSG = {
     },
     dismiss: "Dismiss",
     remindMe: "Remind me",
-    stopRemind: "Stop desktop reminders",
+    stopRemind: "Stop reminders",
     remindOn: "Desktop reminders are on.",
     remindBlocked:
       "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.",

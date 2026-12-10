@@ -50,7 +50,7 @@ test("the due strings", () => {
     srPrefix: "Due ",
     dismiss: "Dismiss",
     remindMe: "Remind me",
-    stopRemind: "Stop desktop reminders",
+    stopRemind: "Stop reminders",
     remindOn: "Desktop reminders are on.",
     remindBlocked:
       "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.",

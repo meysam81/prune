@@ -215,10 +215,26 @@ test("the export reminder shows until the first export", async ({ page }) => {
   await expect(page.getByText(MSG.exportReminder(null))).toHaveCount(0);
 });
 
-test("the menu footer carries the Safari storage note", async ({ page }) => {
+test("the menu holds four short items and no note", async ({ page }) => {
   await page.goto("/app/");
   await openData(page);
-  await expect(page.getByText(MSG.safariHelp)).toBeVisible();
+  await expect(page.locator("[data-menu-item]")).toHaveText([
+    "Export",
+    "Import",
+    MSG.emptyTrash,
+    MSG.due.remindMe,
+  ]);
+  await expect(page.getByText("Safari")).toHaveCount(0);
+});
+
+test("the trash item shows how many records it would remove", async ({ page }) => {
+  await page.goto("/app/");
+  await addTask(page, "doomed task");
+  await page.getByRole("button", { name: "Task actions" }).first().click();
+  await btn(page, "Delete").click();
+  await openData(page);
+  // The count is for the eye: the button's name stays "Empty trash…".
+  await expect(btn(page, MSG.emptyTrash)).toContainText("1");
 });
 
 test("an M1 board loads after the upgrade", async ({ page }) => {

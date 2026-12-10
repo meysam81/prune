@@ -131,11 +131,14 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 
+/* Always at the right edge, wrapped or not: the Data menu opens leftwards from there. */
 .tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  margin-left: auto;
 }
 
 .hide {
@@ -159,6 +162,17 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
+}
+
+/* A phone: the tools take their own row, "Hide done" at its left. */
+@media (max-width: 599px) {
+  .tools {
+    flex: 1 1 100%;
+  }
+
+  .hide {
+    margin-right: auto;
+  }
 }
 
 @media (min-width: 768px) {

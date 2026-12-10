@@ -60,12 +60,15 @@ const items = computed<MenuItem[]>(() => {
       label: MSG.emptyTrash,
       onSelect: () => void purge(),
       disabled: !store.canEdit || (tasks === 0 && projects === 0),
+      hint: tasks + projects > 0 ? String(tasks + projects) : undefined,
+      divider: true,
     },
     ...(store.desktopSupported
       ? [
           {
             label: store.desktopOn ? MSG.due.stopRemind : MSG.due.remindMe,
             onSelect: () => void toggleReminders(),
+            divider: true,
           },
         ]
       : []),
@@ -76,11 +79,7 @@ const items = computed<MenuItem[]>(() => {
 <template>
   <div class="data">
     <p v-if="store.exportReminder" class="pill">{{ store.exportReminder }}</p>
-    <ActionMenu ref="menu" label="Data" visible-label :items="items">
-      <template #footer>
-        <p class="help">{{ MSG.safariHelp }}</p>
-      </template>
-    </ActionMenu>
+    <ActionMenu ref="menu" label="Data" visible-label :items="items" />
     <input
       ref="fileInput"
       type="file"
@@ -105,15 +104,5 @@ const items = computed<MenuItem[]>(() => {
   background: var(--color-notice-bg);
   color: var(--color-notice-text);
   font-size: var(--text-13);
-}
-
-.help {
-  max-width: 260px;
-  margin: 0;
-  padding: 8px 14px 10px;
-  font-size: var(--text-13);
-  line-height: 1.5;
-  opacity: 0.75;
-  white-space: normal;
 }
 </style>
