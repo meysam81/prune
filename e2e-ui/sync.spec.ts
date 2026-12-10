@@ -14,6 +14,7 @@ const test = base.extend<{ api: MockApi }>({
   ],
 });
 
+const JOIN_BUTTON = "Already syncing? Enter your Recovery Kit.";
 const MERGED = "Sync is on. Your synced board is now on this device, merged with what was here.";
 const ELSEWHERE =
   "Sync was turned on from another tab, with that tab's Recovery Kit. The kit shown here was not used and will not work: keep the other one, or replace the Recovery Kit below.";
@@ -127,6 +128,37 @@ test.describe("the header", () => {
     expect(Math.abs(sync.y - select.y)).toBeLessThan(1);
     const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     expect(over).toBeLessThanOrEqual(0);
+  });
+});
+
+test.describe("a click outside the dialog", () => {
+  // 1280px wide: the dialog is a centred card, so the top-left corner is the dimmed area.
+  const outside = (page: Page) => page.mouse.click(10, 10);
+
+  test("closes it before anything is started, and focus returns to Sync", async ({ page }) => {
+    await open(page);
+    await openDialog(page);
+    await outside(page);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByRole("button", { name: "Sync", exact: true })).toBeFocused();
+  });
+
+  test("keeps a Recovery Kit that is on screen", async ({ page }) => {
+    await open(page);
+    const code = await showKit(page);
+    await outside(page);
+    await expect(dialog(page)).toBeVisible();
+    expect((await page.getByTestId("kit-code").textContent())!.trim()).toBe(code);
+  });
+
+  test("keeps what was typed while joining", async ({ page }) => {
+    await open(page);
+    await openDialog(page);
+    await page.getByRole("button", { name: JOIN_BUTTON }).click();
+    await page.locator("#sync-join").fill("ABCD-EFGH");
+    await outside(page);
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.locator("#sync-join")).toHaveValue("ABCD-EFGH");
   });
 });
 
