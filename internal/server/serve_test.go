@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -266,4 +267,71 @@ func closeOrFail(t *testing.T, c io.Closer) {
 	if err := c.Close(); err != nil {
 		t.Errorf("close: %v", err)
 	}
+}
+
+// probeListener wraps each accepted connection so the test sees, at the
+// instant the server closes it, whether the request context was already
+// cancelled.
+type probeListener struct {
+	*pipeListener
+	onClose func()
+}
+
+func (l probeListener) Accept() (net.Conn, error) {
+	c, err := l.pipeListener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return probeConn{Conn: c, onClose: l.onClose}, nil
+}
+
+type probeConn struct {
+	net.Conn
+	onClose func()
+}
+
+func (c probeConn) Close() error {
+	c.onClose()
+	return c.Conn.Close()
+}
+
+// When the soft budget is spent the request contexts are cancelled before the
+// remaining connections are closed, so a handler that honours its context
+// sees the cancellation itself and not merely a dead connection.
+func TestServeCancelsRequestsBeforeClosingConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		var reqCtx atomic.Pointer[context.Context]
+		var cancelledAtClose atomic.Bool
+		ln := probeListener{newPipeListener(), func() {
+			if c := reqCtx.Load(); c != nil && (*c).Err() != nil {
+				cancelledAtClose.Store(true)
+			}
+		}}
+		started, stuck := make(chan struct{}), make(chan struct{})
+		h := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			reqCtx.Store(&ctx)
+			close(started)
+			<-stuck
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		wg.Go(func() { done <- Serve(ctx, ln, h, logger.NopPtr()) })
+
+		client := ln.pipeListener.dial()
+		wg.Go(func() { _, _ = client.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")) })
+		<-started
+		cancel()
+		err := <-done
+		close(stuck)
+		closeOrFail(t, client)
+		if err != nil {
+			t.Errorf("Serve = %v, want nil", err)
+		}
+		if !cancelledAtClose.Load() {
+			t.Error("the connection was closed before the request context was cancelled")
+		}
+	})
 }
