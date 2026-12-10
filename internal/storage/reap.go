@@ -95,6 +95,9 @@ type Housekeeper struct {
 // maxClockSkew is how far the wall clock may move from the monotonic one
 // between two passes before a pass is skipped. NTP slews and leap smears stay
 // within seconds; an operator's step or a wrong time source is far beyond it.
+// The limit: the guard skips the one pass that straddles a jump and then
+// judges the next against the new reading, so a clock that jumps and stays
+// there is acted on at the next pass.
 const maxClockSkew = 5 * time.Minute
 
 // Run blocks until ctx ends.

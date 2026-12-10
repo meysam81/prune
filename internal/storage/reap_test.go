@@ -318,20 +318,16 @@ func (c *scriptClock) Mono() time.Duration {
 	return d
 }
 
-// A wall clock that moves differently from the monotonic one between two
-// passes (stepped by an operator or a bad NTP answer) makes the pass skip: a
-// forward jump of 30 days would otherwise reap every board that was not used
-// since.
-func TestHousekeeperSkipsAPassOnAClockJump(t *testing.T) {
-	t0 := time.Unix(3*86400+5, 0)
-	h1 := time.Hour
-	jump := 40 * 24 * time.Hour
-	c := &scriptClock{
-		// start; normal hour; wall +40 days in an hour; wall and mono agree
-		// again; wall back two hours in an hour.
-		wall: []time.Time{t0, t0.Add(h1), t0.Add(2*h1 + jump), t0.Add(3*h1 + jump), t0.Add(2*h1 + jump)},
-		mono: []time.Duration{0, h1, 2 * h1, 3 * h1, 4 * h1},
+// runClockScript runs a housekeeper over the scripted clocks (one reading at
+// start, one per tick, mono advancing an hour a tick) and returns the days it
+// reaped and its log.
+func runClockScript(t *testing.T, wall ...time.Time) (days []int64, logged string) {
+	t.Helper()
+	mono := make([]time.Duration, len(wall))
+	for i := range mono {
+		mono[i] = time.Duration(i) * time.Hour
 	}
+	c := &scriptClock{wall: wall, mono: mono}
 	ctx, cancel := context.WithCancel(t.Context())
 	c.onLast = cancel
 	f := &fakeReaper{}
@@ -345,16 +341,63 @@ func TestHousekeeperSkipsAPassOnAClockJump(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not finish the script")
 	}
-	// Ticks 1 (normal) and 3 (the clocks agree again) reap; 2 (forward jump)
-	// and 4 (backward) are skipped.
-	days := []int64{Day(t0.Add(h1)), Day(t0.Add(3*h1 + jump))}
-	if len(f.calls) != len(days) || f.calls[0] != days[0] || f.calls[1] != days[1] {
-		t.Fatalf("reaped days %v, want %v", f.calls, days)
-	}
-	if n := strings.Count(buf.String(), `"level":"warn"`); n != 2 {
-		t.Fatalf("%d warnings, want 2 (the jump, the step back):\n%s", n, buf.String())
-	}
-	if strings.Contains(buf.String(), "error") {
+	if strings.Contains(buf.String(), `"level":"error"`) {
 		t.Fatalf("a skipped pass is a warning, not an error:\n%s", buf.String())
+	}
+	return f.calls, buf.String()
+}
+
+var clockT0 = time.Unix(3*86400+5, 0)
+
+const clockJump = 40 * 24 * time.Hour
+
+// A wall clock that moves differently from the monotonic one between two
+// passes (stepped by an operator or a bad NTP answer) makes the pass skip: a
+// 40-day forward step would otherwise reap every board not used since.
+func TestHousekeeperSkipsAPassOnAForwardClockJump(t *testing.T) {
+	h := time.Hour
+	days, logged := runClockScript(t, clockT0, clockT0.Add(h), clockT0.Add(2*h+clockJump))
+	// The normal hourly tick reaps (day 3); the jumped one deletes nothing.
+	if len(days) != 1 || days[0] != Day(clockT0) {
+		t.Fatalf("reaped days %v, want just [%d]", days, Day(clockT0))
+	}
+	if n := strings.Count(logged, `"level":"warn"`); n != 1 {
+		t.Fatalf("%d warnings, want 1:\n%s", n, logged)
+	}
+}
+
+// The clock is put right again after the jump: the step back is skipped as
+// well, and the pass after it reaps what a normal pass would.
+func TestHousekeeperAfterAJumpCorrectedBackReapsNormally(t *testing.T) {
+	h := time.Hour
+	days, logged := runClockScript(t, clockT0, clockT0.Add(h), clockT0.Add(2*h+clockJump), clockT0.Add(3*h), clockT0.Add(4*h))
+	if len(days) != 2 || days[0] != Day(clockT0) || days[1] != Day(clockT0) {
+		t.Fatalf("reaped days %v, want [%d %d]", days, Day(clockT0), Day(clockT0))
+	}
+	if n := strings.Count(logged, `"level":"warn"`); n != 2 {
+		t.Fatalf("%d warnings, want 2 (the jump, the step back):\n%s", n, logged)
+	}
+}
+
+// The limit of the guard: it skips the one pass that straddles the jump and
+// then judges the next against the new reading. A jump that persists is
+// acted on at the next pass, with the jumped date.
+func TestHousekeeperAJumpThatPersistsIsActedOnAtTheNextPass(t *testing.T) {
+	h := time.Hour
+	days, logged := runClockScript(t, clockT0, clockT0.Add(h), clockT0.Add(2*h+clockJump), clockT0.Add(3*h+clockJump))
+	want := []int64{Day(clockT0), Day(clockT0.Add(3*h + clockJump))}
+	if len(days) != 2 || days[0] != want[0] || days[1] != want[1] {
+		t.Fatalf("reaped days %v, want %v", days, want)
+	}
+	if n := strings.Count(logged, `"level":"warn"`); n != 1 {
+		t.Fatalf("%d warnings, want 1:\n%s", n, logged)
+	}
+}
+
+func TestHousekeeperSkipsAPassOnABackwardClockStep(t *testing.T) {
+	h := time.Hour
+	days, logged := runClockScript(t, clockT0, clockT0.Add(h), clockT0.Add(-time.Hour))
+	if len(days) != 1 || strings.Count(logged, `"level":"warn"`) != 1 {
+		t.Fatalf("reaped %v, log:\n%s", days, logged)
 	}
 }
