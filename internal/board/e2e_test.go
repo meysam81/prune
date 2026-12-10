@@ -414,8 +414,8 @@ func TestEndToEndKeepAliveAfterConsumedBody(t *testing.T) {
 		want   int
 	}{
 		{"PUT", up, 200},
-		{"GET", []byte("x"), 200},
-		{"DELETE", []byte("x"), 204},
+		{"GET", nil, 200},
+		{"DELETE", nil, 204},
 	} {
 		req, err := http.NewRequest(tc.method, e.base+"/board", bytes.NewReader(tc.body))
 		if err != nil {
