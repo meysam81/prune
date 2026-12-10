@@ -1,48 +1,557 @@
 ---
+import PriorityChip from "../board/components/PriorityChip.vue";
+import BoardPreview from "../components/landing/BoardPreview.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { landing, type Fact } from "../landing/copy";
 import { SITE } from "../../shared/site";
+
+// A build without sync makes no promise about it: the copy comes per build.
+const copy = landing(__PRUNE_SYNC__);
+
+/** Stroke paths on a 24px grid. */
+const ICONS: Record<Fact["icon"], string> = {
+  screen: "M4 5h16v12H4zM9 20h6",
+  lock: "M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3",
+  key: "M8 11a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM11 12l8-8M16 7l3 3",
+  merge: "M6 4v6a6 6 0 0 0 6 6h6M18 4v6M14 12l4 4-4 4",
+  file: "M7 3h7l4 4v14H7zM14 3v4h4M12 11v6M9.5 14.5L12 17l2.5-2.5",
+};
+
+// `<` is written as its JSON escape, so no text can close the script element.
+const data = (value: object): string => JSON.stringify(value).replace(/</g, "\\u003c");
+
+const application = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: SITE.name,
+  url: new URL("/", Astro.site).href,
+  description: copy.description,
+  applicationCategory: "BusinessApplication",
+  operatingSystem: "Any",
+  isAccessibleForFree: true,
+  license: SITE.license,
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
+
+const questions = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: copy.faq.items.map(({ q, a }) => ({
+    "@type": "Question",
+    name: q,
+    acceptedAnswer: { "@type": "Answer", text: a },
+  })),
+};
 ---
 
-<BaseLayout title={`${SITE.name}: a calm kanban board`} description={SITE.tagline}>
-  <div class="home measure">
-    <p class="tagline">{SITE.tagline}</p>
-    <a class="open" href="/app/">
-      Open the board
-    </a>
-    <p class="agree">
-      By using prune you agree to the <a href="/terms/">terms</a>.
+<BaseLayout title={copy.title} description={copy.description}>
+  <section class="hero" aria-labelledby="hero-heading">
+    <h1 id="hero-heading">
+      <span class="kicker">{copy.hero.chip}</span>
+      <span class="headline">{copy.hero.headline}</span>
+    </h1>
+    <p class="sub">{copy.hero.sub}</p>
+    <div class="calls">
+      <a class="call call--large" href="/app/">
+        {copy.hero.call}
+      </a>
+      <a class="more" href="#how">
+        {copy.hero.how}
+      </a>
+    </div>
+    <p class="notes">
+      {copy.hero.notes.join(" · ")} · <a href="/terms/">Terms</a>
     </p>
-  </div>
+    <BoardPreview />
+  </section>
+
+  <section aria-labelledby="get-heading">
+    <h2 id="get-heading">{copy.get.heading}</h2>
+    <div class="trio">
+      {copy.get.cards.map((card, i) => (
+        <div class="card">
+          <div class="vignette" aria-hidden="true">
+            {i === 0 && (
+              <p class="typed">
+                <code>p1</code> call the bank
+                <span class="caret" />
+              </p>
+            )}
+            {i === 1 && (
+              <>
+                <p class="row">
+                  <PriorityChip priority={0} />
+                  Draft the client proposal
+                </p>
+                <p class="row">
+                  <PriorityChip priority={1} />
+                  Call the bank
+                </p>
+                <p class="row">
+                  <PriorityChip priority={3} />
+                  Book the dentist
+                </p>
+              </>
+            )}
+            {i === 2 && (
+              <p class="tally">
+                4<span>done this week</span>
+              </p>
+            )}
+          </div>
+          <h3>{card.title}</h3>
+          <p>{card.body}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section id="how" aria-labelledby="how-heading">
+    <h2 id="how-heading">{copy.steps.heading}</h2>
+    <div class="trio">
+      {copy.steps.cards.map((card) => (
+        <div class="card">
+          <h3>{card.title}</h3>
+          <p>{card.body}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section id="private" aria-labelledby="private-heading">
+    <div class:list={["split", { "split--one": !copy.privacy.picture }]}>
+      <div>
+        <h2 id="private-heading">{copy.privacy.heading}</h2>
+        <ul class="facts">
+          {copy.privacy.facts.map((fact) => (
+            <li>
+              <svg viewBox="0 0 24 24" width="36" height="36" aria-hidden="true">
+                <path d={ICONS[fact.icon]} />
+              </svg>
+              <b>{fact.title}</b>
+              <span>{fact.body}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {copy.privacy.picture && (
+        <div class="wire" aria-hidden="true">
+          <p class="label">{copy.privacy.picture.see}</p>
+          <p class="row row--card">
+            <PriorityChip priority={1} />
+            Call the bank about the card
+          </p>
+          <p class="label label--arrow">{copy.privacy.picture.arrow} ↓</p>
+          <p class="label">{copy.privacy.picture.stores}</p>
+          <p class="cipher">
+            9f2c 41a7 e0b3 7d15 c8aa 02f6 5b9e 31d4 a6c0 7e18 f39b 204d 8c57 b1e2 6a90 d3f4 …
+          </p>
+        </div>
+      )}
+    </div>
+  </section>
+
+  <section aria-labelledby="open-heading">
+    <h2 id="open-heading">{copy.open.heading}</h2>
+    <p class="lead">{copy.open.body}</p>
+    <pre class="command"><code>{SITE.dockerRun}</code></pre>
+    <a class="call call--quiet" href={SITE.source}>
+      {copy.open.call}
+    </a>
+  </section>
+
+  <section id="questions" aria-labelledby="questions-heading">
+    <h2 id="questions-heading">{copy.faq.heading}</h2>
+    <div class="faq">
+      {copy.faq.items.map((item) => (
+        <details>
+          <summary>{item.q}</summary>
+          <p>{item.a}</p>
+        </details>
+      ))}
+    </div>
+  </section>
+
+  <section aria-labelledby="closing-heading">
+    <div class="closing">
+      <h2 id="closing-heading">{copy.closing.heading}</h2>
+      <a class="call call--large" href="/app/">
+        {copy.closing.call}
+      </a>
+      <p class="notes">{copy.closing.note}</p>
+    </div>
+  </section>
+
+  <script type="application/ld+json" set:html={data(application)} />
+  <script type="application/ld+json" set:html={data(questions)} />
 </BaseLayout>
 
 <style>
-  .home {
+  section {
+    padding-block: 56px;
+  }
+
+  .hero {
+    padding-block: var(--space-3) var(--space-5);
+  }
+
+  h1 {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 20px;
   }
 
-  .tagline {
+  /* Not `.chip`: that name is the priority chip's, and this rule would repaint it. */
+  .kicker {
+    padding: 6px var(--space-3);
+    border-radius: var(--radius-chip);
+    background: var(--color-well);
+    font-family: var(--font-mono);
+    font-size: var(--text-13);
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+  }
+
+  .headline {
+    max-width: 16ch;
+    font-size: clamp(var(--text-36), 6vw, var(--text-64));
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.02;
+  }
+
+  .sub {
+    max-width: 52ch;
+    margin-top: 20px;
     font-size: var(--text-19);
     color: var(--color-text-muted);
   }
 
-  .agree {
-    font-size: var(--text-15);
+  .calls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) 20px;
+    margin-top: 28px;
+  }
+
+  .call {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 10px 20px;
+    border-radius: var(--radius-control);
+    background: var(--button-primary-bg);
+    color: var(--button-primary-text);
+    font-weight: 600;
+    text-decoration: none;
+    transition: background var(--motion) ease-out;
+  }
+
+  .call:hover {
+    background: var(--button-primary-bg-hover);
+  }
+
+  .call--large {
+    min-height: 52px;
+    padding: var(--space-3) 28px;
+    border-radius: var(--radius-card);
+    font-size: var(--text-17);
+  }
+
+  .call--quiet,
+  .call--quiet:hover {
+    margin-top: 20px;
+    background: var(--button-secondary-bg);
+    color: var(--color-text);
+  }
+
+  .more {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    color: var(--color-text);
+    font-weight: 600;
+    text-underline-offset: 4px;
+  }
+
+  .notes {
+    margin-top: 14px;
+    font-size: var(--text-13);
     color: var(--color-text-muted);
   }
 
-  .agree a {
-    color: var(--color-text);
-    text-decoration: underline;
+  .notes a {
+    display: inline-block;
+    padding-block: var(--space-3);
+    color: inherit;
   }
 
-  .open {
-    display: inline-flex;
+  .hero :global(.preview) {
+    margin-top: var(--space-6);
+  }
+
+  h2 {
+    max-width: 22ch;
+    font-size: clamp(var(--text-28), 3.4vw, var(--text-36));
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+  }
+
+  .lead {
+    max-width: 56ch;
+    margin-top: var(--space-3);
+    font-size: var(--text-17);
+    color: var(--color-text-muted);
+  }
+
+  .trio {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: var(--space-4);
+    margin-top: var(--space-6);
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 22px;
+    border-radius: var(--radius-well);
+    background: var(--color-well);
+  }
+
+  .card h3 {
+    font-size: var(--text-19);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .card > p {
+    color: var(--color-text-muted);
+  }
+
+  .vignette {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-2);
+    height: 176px;
+    margin-bottom: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-card);
+    background: var(--color-bg);
+  }
+
+  .typed,
+  .row {
+    display: flex;
     align-items: center;
-    min-height: 44px;
-    color: var(--color-text);
+    gap: 10px;
+    padding: 9px var(--space-3);
+    border-radius: var(--radius-control);
+    background: var(--color-card);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .typed {
+    gap: 0;
+    padding: var(--space-3) 14px;
+    font-size: var(--text-15);
+    font-weight: 400;
+    white-space: pre;
+  }
+
+  .typed code {
+    font-family: var(--font-mono);
+    color: var(--color-accent);
+  }
+
+  .caret {
+    width: 2px;
+    height: 1.1em;
+    margin-left: 1px;
+    background: var(--color-accent);
+  }
+
+  .tally {
+    font-size: 44px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+
+  .tally span {
+    display: block;
+    margin-top: 6px;
+    font-size: var(--text-13);
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--color-text-muted);
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: var(--space-6) 48px;
+    align-items: center;
+  }
+
+  .split--one {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .facts {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin-top: var(--space-5);
+    padding: 0;
+    list-style: none;
+  }
+
+  .facts li {
+    display: grid;
+    grid-template-columns: 36px 1fr;
+    gap: 4px 14px;
+  }
+
+  .facts svg {
+    grid-row: span 2;
+    padding: var(--space-2);
+    border-radius: var(--radius-control);
+    background: var(--color-well);
+    fill: none;
+    stroke: var(--color-secondary);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .facts span {
+    max-width: 52ch;
+    color: var(--color-text-muted);
+  }
+
+  .wire {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px;
+    border-radius: var(--radius-well);
+    background: var(--color-well);
+  }
+
+  .label {
+    font-family: var(--font-mono);
+    font-size: var(--text-12);
+    color: var(--color-text-muted);
+  }
+
+  .label--arrow {
+    align-self: center;
+  }
+
+  .row--card {
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-card);
+    font-size: var(--text-15);
+  }
+
+  .cipher {
+    padding: 14px var(--space-4);
+    border-radius: var(--radius-card);
+    background: var(--color-bg);
+    font-family: var(--font-mono);
+    font-size: var(--text-13);
+    line-height: 1.6;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .command {
+    margin-top: 20px;
+    padding: var(--space-4) 18px;
+    border-radius: var(--radius-card);
+    background: var(--color-well);
+    font-family: var(--font-mono);
+    font-size: var(--text-13);
+    overflow-x: auto;
+  }
+
+  .faq {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-width: 820px;
+    margin-top: var(--space-5);
+  }
+
+  details {
+    border-radius: var(--radius-card);
+    background: var(--color-card);
+  }
+
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 52px;
+    padding: var(--space-3) 18px;
+    border-radius: var(--radius-card);
+    font-size: var(--text-17);
     font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: "+" / "";
+    font-family: var(--font-mono);
+    font-size: 18px;
+    color: var(--color-text-muted);
+  }
+
+  details[open] summary::after {
+    content: "–" / "";
+  }
+
+  details p {
+    max-width: 68ch;
+    padding: 0 18px var(--space-4);
+    color: var(--color-text-muted);
+  }
+
+  .closing {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: 40px;
+    border-radius: 28px;
+    background: var(--color-well);
+  }
+
+  .closing .notes {
+    margin-top: 0;
+  }
+
+  @media (max-width: 599px) {
+    section {
+      padding-block: 40px;
+    }
+
+    .closing {
+      padding: 28px 22px;
+    }
   }
 </style>

@@ -2,9 +2,53 @@ import { expect, test } from "./fixtures";
 
 const PAGES = ["/", "/app/", "/404.html"];
 
-test("home links to the board", async ({ page }) => {
+test("the landing page says what you get in one heading, and where to start", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Open the board" })).toHaveAttribute("href", "/app/");
+  await expect(page).toHaveTitle("Free personal kanban board, no sign-up · prune");
+  await expect(page.locator("meta[name=description]")).toHaveAttribute(
+    "content",
+    "A free personal kanban board in your browser. No account, no ads, open source. Your tasks stay on your device.",
+  );
+  const h1 = page.getByRole("heading", { level: 1 });
+  await expect(h1).toHaveCount(1);
+  await expect(h1).toContainText("Free personal kanban board");
+  await expect(h1).toContainText("Know what to do next.");
+  // Header, hero and closing: the same call three times.
+  const calls = page.getByRole("link", { name: "Open your board" });
+  await expect(calls).toHaveCount(3);
+  for (const call of await calls.all()) await expect(call).toHaveAttribute("href", "/app/");
+  const how = await page.getByRole("link", { name: "See how it works" }).getAttribute("href");
+  expect(how).toMatch(/^#/);
+  await expect(page.locator(how!)).toHaveCount(1);
+});
+
+test("the default build's landing page promises no sync and nothing prune lacks", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const text = await page.locator("main").innerText();
+  for (const word of ["sync", "Recovery Kit", "end-to-end", "offline"])
+    expect(text.toLowerCase(), word).not.toContain(word.toLowerCase());
+  await expect(page.locator("#private li")).toHaveCount(3);
+});
+
+test("the structured data parses and matches the questions on the page", async ({ page }) => {
+  await page.goto("/");
+  const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map(
+    (t) => JSON.parse(t),
+  );
+  const app = blocks.find((b) => b["@type"] === "SoftwareApplication");
+  expect(app.offers.price).toBe("0");
+  expect(app).not.toHaveProperty("aggregateRating");
+  const faq = blocks.find((b) => b["@type"] === "FAQPage");
+  const shown = page.locator("#questions details");
+  await expect(shown).toHaveCount(7);
+  expect(faq.mainEntity).toHaveLength(7);
+  // Every question in the data is a question a visitor can read.
+  for (const [i, entry] of faq.mainEntity.entries()) {
+    await expect(shown.nth(i).locator("summary")).toHaveText(entry.name);
+    await expect(shown.nth(i).locator("p")).toHaveText(entry.acceptedAnswer.text);
+  }
 });
 
 test("the board page is noindex", async ({ page }) => {
@@ -58,4 +102,18 @@ test("self-hosted fonts load under the CSP", async ({ page }) => {
       family,
     ).toBe(true);
   }
+});
+
+test("the priority chips in the landing page's pictures keep the board's colours", async ({
+  page,
+}) => {
+  await page.goto("/");
+  // A page rule named like the chip's own class once repainted the chips it contains.
+  const colour = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await colour(".vignette .chip--p0")).toBe(await colour(".preview .chip--p0"));
+  expect(await colour(".vignette .chip--p1")).toBe(await colour(".preview .chip--p1"));
 });
