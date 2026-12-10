@@ -29,9 +29,9 @@ sec-secrets:
 test:
     CGO_ENABLED=1 go test -race -count=1 {{pkgs}}
 
-# The storage tests on the pure-Go driver.
+# The whole tree on the pure-Go SQLite driver the release ships.
 test-nocgo:
-    CGO_ENABLED=0 go test -count=1 ./internal/storage/...
+    CGO_ENABLED=0 go test -count=1 {{pkgs}}
 
 lint:
     golangci-lint run {{pkgs}}

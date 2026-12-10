@@ -25,8 +25,13 @@ const (
 )
 
 // OpenError is every failure of Open except a schema newer than the binary.
-// Its text is fixed so it can never contain the database path.
-type OpenError struct{ Step string }
+// Its text is fixed so it can never contain the database path. Cause is the
+// underlying error for the operator's own log (it can name the path): never
+// put it in a response or in Error().
+type OpenError struct {
+	Step  string
+	Cause error
+}
 
 func (*OpenError) Error() string { return "storage: cannot open the database" }
 
@@ -51,7 +56,7 @@ const journalSizeLimit = 64 << 20
 // together with an error wrapping ErrSchemaAhead; callers test errors.Is first.
 func Open(ctx context.Context, path string) (*Store, error) {
 	if err := createPrivate(path); err != nil {
-		return nil, &OpenError{Step: stepOpen}
+		return nil, &OpenError{Step: stepOpen, Cause: err}
 	}
 	conn, err := sqlite.NewDB(ctx, path,
 		sqlite.WithJournalMode("wal"),
@@ -63,25 +68,25 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		sqlite.WithConnMaxIdleTime(0),
 	)
 	if err != nil {
-		// x/sqlite's error embeds the path: drop it.
-		return nil, &OpenError{Step: stepOpen}
+		// x/sqlite's error embeds the path: it stays in Cause, out of Error().
+		return nil, &OpenError{Step: stepOpen, Cause: err}
 	}
-	fail := func(step string) (*Store, error) {
+	fail := func(step string, cause error) (*Store, error) {
 		conn.Close() //nolint:errcheck,gosec // the step is the one error reported
-		return nil, &OpenError{Step: step}
+		return nil, &OpenError{Step: step, Cause: cause}
 	}
 	if err := verifyFn(ctx, conn); err != nil {
-		return fail(stepPragma)
+		return fail(stepPragma, err)
 	}
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA journal_size_limit = %d", journalSizeLimit)); err != nil {
-		return fail(stepPragma)
+		return fail(stepPragma, err)
 	}
 	s := &Store{conn: conn, q: db.New(conn)}
 	if err := migrateFn(conn); err != nil {
 		if errors.Is(err, ErrSchemaAhead) {
 			return s, ErrSchemaAhead
 		}
-		return fail(stepMigrate)
+		return fail(stepMigrate, err)
 	}
 	return s, nil
 }

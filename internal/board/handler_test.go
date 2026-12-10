@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -256,6 +257,7 @@ func TestNoBodyReadBeforeSignature(t *testing.T) {
 		}
 		for name, auth := range cases {
 			r := httptest.NewRequest(method, "/board", panicBody{t})
+			r.ContentLength = 0 // a bodyless request: the body is refused earlier
 			r.RemoteAddr = "192.0.2.7:1"
 			r.Header.Set("Authorization", auth)
 			rec := deadlineRecorder{httptest.NewRecorder()}
@@ -267,6 +269,7 @@ func TestNoBodyReadBeforeSignature(t *testing.T) {
 		// An unknown board on GET and DELETE answers 404 without a read.
 		d2 := newDirect(t)
 		r := httptest.NewRequest(method, "/board", panicBody{t})
+		r.ContentLength = 0
 		r.RemoteAddr = "192.0.2.7:1"
 		r.Header.Set("Authorization", d2.sign(method, nil, false))
 		rec := deadlineRecorder{httptest.NewRecorder()}
@@ -343,8 +346,13 @@ func TestNoBodyReadBeforeSignatureOverTheWire(t *testing.T) {
 				t.Fatalf("no answer within 1 s: %v", err)
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != 401 {
-				t.Fatalf("status = %d", resp.StatusCode)
+			// GET and DELETE refuse the body before the signature is looked at.
+			want := 401
+			if method != "PUT" {
+				want = 400
+			}
+			if resp.StatusCode != want {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, want)
 			}
 			if n := read.Load(); n != 0 {
 				t.Fatalf("%d body bytes read", n)
@@ -494,14 +502,12 @@ func TestGetETagComesFromTheRecordRead(t *testing.T) {
 	}
 }
 
-func TestGetBodyDigestChecked(t *testing.T) {
+// A bodyless GET still carries d = SHA-256 of the empty body.
+func TestGetDigestOfTheEmptyBodyChecked(t *testing.T) {
 	d := newDirect(t)
 	d.seed(1, 1)
-	rec := d.do("GET", "/board", d.sign("GET", nil, false), strings.NewReader("x"), nil)
-	wantErr(t, rec, 400, httperr.CodeInvalid)
-	// The same body with its own digest is fine.
-	rec = d.do("GET", "/board", d.sign("GET", []byte("x"), false), strings.NewReader("x"), nil)
-	if rec.Code != 200 {
+	wantErr(t, d.do("GET", "/board", d.sign("GET", []byte("x"), false), nil, nil), 400, httperr.CodeInvalid)
+	if rec := d.do("GET", "/board", d.sign("GET", nil, false), nil, nil); rec.Code != 200 {
 		t.Fatalf("status = %d", rec.Code)
 	}
 }
@@ -531,35 +537,60 @@ type raceDeleteStore struct{ *fakeStore }
 
 func (s *raceDeleteStore) Delete(context.Context, board.ID) (bool, error) { return false, nil }
 
-func TestOtherBodiesCapped16KiB(t *testing.T) {
-	d := newDirect(t)
-	d.seed(1, 1)
-	addr, _ := rawServer(t, d)
-	chunked := func(method string, size int) int {
-		body := bytes.Repeat([]byte{'a'}, size)
-		auth := boardtest.AuthHeader(kit(), method, d.clk.Now().Unix(), body, false)
-		req := fmt.Sprintf("%s /api/v1/board HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n",
-			method, auth, size, body)
-		br, c := rawRequest(t, addr, req)
-		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
-		resp, err := http.ReadResponse(br, nil)
-		if err != nil {
-			t.Fatalf("%s %d: %v", method, size, err)
-		}
-		resp.Body.Close()
-		return resp.StatusCode
+// GET and DELETE carry no body: one that is announced is refused with 400
+// invalid before the signature, nothing is read, and the connection is not
+// held for it (the server's Connection: close releases it at once). Bodyless
+// signed GET and DELETE keep working: TestGetEnvelopeAndETag,
+// TestDeleteRemovesRow and TestGetDeleteIgnoreContentType.
+func TestGetAndDeleteRefuseABody(t *testing.T) {
+	cases := map[string]string{
+		"stalled content-length": "Content-Length: 100\r\n\r\n0123456789",
+		"chunked":                "Transfer-Encoding: chunked\r\n\r\n5\r\nabcde\r\n",
+		"chunked and stalled":    "Transfer-Encoding: chunked\r\n\r\n64\r\n0123456789",
 	}
 	for _, method := range []string{"GET", "DELETE"} {
-		if got := chunked(method, 16<<10+1); got != 413 {
-			t.Errorf("%s 16 KiB + 1 chunked: %d", method, got)
+		for name, tail := range cases {
+			t.Run(method+" "+name, func(t *testing.T) {
+				d := newDirect(t)
+				d.seed(1, 1)
+				var reads atomic.Int64
+				d.st.readHook = func() { reads.Add(1) }
+				addr, read := rawServer(t, d)
+				head := method + " /api/v1/board HTTP/1.1\r\nHost: x\r\nAuthorization: " + d.sign(method, nil, false) + "\r\n" + tail
+				br, c := rawRequest(t, addr, head)
+				start := time.Now()
+				_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+				resp, err := http.ReadResponse(br, nil)
+				if err != nil {
+					t.Fatalf("no answer while the body is held back: %v", err)
+				}
+				var b httperr.Body
+				_ = json.NewDecoder(resp.Body).Decode(&b)
+				resp.Body.Close()
+				if resp.StatusCode != 400 || b.Code != httperr.CodeInvalid || b.Message != httperr.MsgInvalid {
+					t.Fatalf("answer = %d %+v", resp.StatusCode, b)
+				}
+				if el := time.Since(start); el > time.Second {
+					t.Fatalf("the answer took %v", el)
+				}
+				// The handler does not keep the connection: the server closes it.
+				_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+				if _, err := br.ReadByte(); err == nil {
+					t.Fatal("the connection stayed open")
+				} else if ne := net.Error(nil); errors.As(err, &ne) && ne.Timeout() {
+					t.Fatal("the connection is still held")
+				}
+				if n := read.Load(); n != 0 {
+					t.Fatalf("%d body bytes read", n)
+				}
+				if reads.Load() != 0 {
+					t.Fatal("the board was read")
+				}
+				if _, ok := d.st.Row(kit().ID); !ok {
+					t.Fatal("the board is gone")
+				}
+			})
 		}
-		// Exactly 16 KiB is read; its digest is of different bytes than the
-		// server hashes only if it were truncated, so the answer is a normal
-		// 200 or 204.
-		if got := chunked(method, 16<<10); got != 200 && got != 204 {
-			t.Errorf("%s 16 KiB chunked: %d", method, got)
-		}
-		d.seed(1, 1)
 	}
 }
 
@@ -584,6 +615,7 @@ func TestReadDeadlineUnsupportedIs503(t *testing.T) {
 	d := newDirect(t)
 	d.seed(1, 1)
 	r := httptest.NewRequest("GET", "/board", panicBody{t})
+	r.ContentLength = 0
 	r.RemoteAddr = "192.0.2.7:1"
 	r.Header.Set("Authorization", d.sign("GET", nil, false))
 	rec := httptest.NewRecorder() // no SetReadDeadline
@@ -879,5 +911,41 @@ func TestRetryMessagesMatchRetryAfter(t *testing.T) {
 	wantErr(t, rec, 429, httperr.CodeRateLimited)
 	if rec.Header().Get("Retry-After") != "3600" || strings.Contains(msg(rec), "moment") {
 		t.Fatalf("429: %q %q", rec.Header().Get("Retry-After"), msg(rec))
+	}
+}
+
+// The real handler set-up keeps the TCP peer as the client: X-Forwarded-For is
+// read by the resolver and nowhere else (chimux's RealIP would copy it into
+// RemoteAddr). 30 challenges a minute per address: an untrusted peer that
+// rotates the header stays in one bucket, a trusted proxy's forwarded
+// addresses each get their own.
+func TestForwardedForOnlyCountsFromATrustedPeer(t *testing.T) {
+	rotate := func(t *testing.T, proxies string) (limited int) {
+		t.Helper()
+		d := newDirect(t)
+		var trusted []netip.Prefix
+		if proxies != "" {
+			trusted = prefixes(t, proxies)
+		}
+		addr, _ := rawServer(t, d, func(dp *board.Deps) { dp.Proxies = trusted })
+		for i := range 35 {
+			req, _ := http.NewRequest("GET", "http://"+addr+"/api/v1/altcha/challenge", nil)
+			req.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d", i+1))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests {
+				limited++
+			}
+		}
+		return limited
+	}
+	if n := rotate(t, ""); n != 5 {
+		t.Fatalf("untrusted peer: %d of 35 limited, want 5 (the header chose the key)", n)
+	}
+	if n := rotate(t, "127.0.0.0/8"); n != 0 {
+		t.Fatalf("trusted proxy: %d of 35 limited, want 0 (forwarded addresses own their buckets)", n)
 	}
 }

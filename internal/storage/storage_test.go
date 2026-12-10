@@ -77,7 +77,7 @@ func TestOpenRefusesBadPath(t *testing.T) {
 			t.Errorf("%s: err = %q", name, err)
 		}
 		var oe *OpenError
-		if !errors.As(err, &oe) || oe.Step != "open" {
+		if !errors.As(err, &oe) || oe.Step != "open" || oe.Cause == nil {
 			t.Errorf("%s: err = %#v", name, err)
 		}
 		if s != nil {
