@@ -11,6 +11,9 @@ import { SITE } from "../../shared/site";
     <a class="open" href="/app/">
       Open the board
     </a>
+    <p class="agree">
+      By using prune you agree to the <a href="/terms/">terms</a>.
+    </p>
   </main>
 </BaseLayout>
 
@@ -25,6 +28,16 @@ import { SITE } from "../../shared/site";
   .tagline {
     font-size: var(--text-19);
     color: var(--color-text-muted);
+  }
+
+  .agree {
+    font-size: var(--text-15);
+    color: var(--color-text-muted);
+  }
+
+  .agree a {
+    color: var(--color-text);
+    text-decoration: underline;
   }
 
   .open {

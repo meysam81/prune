@@ -8,9 +8,10 @@ export default defineConfig({
   outputDir: "e2e/.results",
   use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:14323" },
   webServer: {
-    command: "bunx astro preview --port 14323 --host localhost",
+    // A clean environment: the preview inherits no secret or setting from the caller.
+    command:
+      'env -i PATH="$PATH" HOME="$HOME" ASTRO_PREVIEW_BACKGROUND=0 bunx astro preview --port 14323 --host localhost',
     url: "http://localhost:14323/",
-    env: { ASTRO_PREVIEW_BACKGROUND: "0" },
     reuseExistingServer: false,
   },
 });

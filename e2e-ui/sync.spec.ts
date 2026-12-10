@@ -1,4 +1,6 @@
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
+import { SCHEMA_VERSION } from "../src/board/lib/model";
+import notices from "../src/notices.json" with { type: "json" };
 import { MockApi } from "./mock";
 
 const test = base.extend<{ api: MockApi }>({
@@ -93,6 +95,188 @@ test.describe("the intro", () => {
     await expect(link).toHaveAttribute("target", "_blank");
     await expect(link).toHaveAccessibleName("privacy page (opens in a new tab)");
     await expect(dialog(page)).toContainText("How sync handles your data is on the privacy page");
+  });
+});
+
+test.describe("the intro and the privacy page", () => {
+  test("the dialog's link opens the privacy page of this build", async ({ page, context }) => {
+    await open(page);
+    await openDialog(page);
+    const [popup] = await Promise.all([
+      context.waitForEvent("page"),
+      dialog(page)
+        .getByRole("link", { name: /privacy page/ })
+        .click(),
+    ]);
+    await popup.waitForLoadState();
+    expect(new URL(popup.url()).pathname).toBe("/privacy/");
+    await expect(popup.getByRole("heading", { level: 1 })).toHaveText("Privacy");
+    await expect(popup.locator("main")).toContainText("If you turn on sync");
+  });
+});
+
+test.describe("the terms notice", () => {
+  const notice = (page: Page) => page.getByText("The terms or the privacy page changed on");
+
+  test("a syncing device that has not seen the date is told, can read both pages, and dismisses it", async ({
+    page,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
+    await page.reload();
+    await expect(notice(page)).toBeVisible();
+    await expect(notice(page)).toContainText(notices.termsChangedOn);
+    const banner = page.getByRole("region", { name: "Notice about the terms" });
+    await expect(banner.getByRole("link", { name: /terms/ })).toHaveAttribute("href", "/terms/");
+    await expect(banner.getByRole("link", { name: /privacy page/ })).toHaveAttribute(
+      "href",
+      "/privacy/",
+    );
+    await banner.getByRole("button", { name: "Dismiss" }).click();
+    await expect(notice(page)).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("prune:noticeSeen"))).toBe(
+      notices.termsChangedOn,
+    );
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Sync", exact: true })).toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+  });
+
+  test("turning sync on does not show the notice at once, and joining does not either", async ({
+    page,
+    browser,
+    api,
+  }) => {
+    await open(page);
+    await page.getByLabel("New task").fill("from the first device");
+    await page.getByLabel("New task").press("Enter");
+    const code = await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    await expect(notice(page)).toHaveCount(0);
+    const other = await browser.newContext();
+    await api.install(other);
+    const second = await other.newPage();
+    await open(second);
+    // A device with a task of its own: only then does joining read "merged with what was here".
+    await second.getByLabel("New task").fill("from the second device");
+    await second.getByLabel("New task").press("Enter");
+    await openDialog(second);
+    await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await second.locator("#sync-join").fill(code);
+    await second.getByRole("button", { name: "Sync this device" }).click();
+    await expect(second.getByTestId("sync-message")).toHaveText(MERGED);
+    await second.keyboard.press("Escape");
+    await second.waitForTimeout(300);
+    await expect(notice(second)).toHaveCount(0);
+    await other.close();
+  });
+
+  test("the notice never shows while sync is still being turned on", async ({ page, api }) => {
+    await open(page);
+    const code = await showKit(page);
+    api.delayPutMs = 2500;
+    await page.getByLabel(/Third group/).fill(third(code));
+    await page.getByRole("button", { name: "Continue" }).click();
+    // Sample the page for the whole create: sync is on from the first moment, the board is not.
+    const seenWhileSyncing = await page.evaluate(async () => {
+      let shown = false;
+      const end = Date.now() + 2200;
+      while (Date.now() < end) {
+        if (document.body.innerText.includes("changed on")) shown = true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return shown;
+    });
+    expect(seenWhileSyncing).toBe(false);
+    await expect(page.getByTestId("sync-message")).toHaveText("Sync is on.");
+  });
+
+  test("dismissing in one tab hides the notice in the other tab of the device", async ({
+    context,
+  }) => {
+    const a = await context.newPage();
+    await open(a);
+    await turnOn(a);
+    await a.keyboard.press("Escape");
+    await a.evaluate(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
+    await a.reload();
+    const b = await context.newPage();
+    await open(b);
+    await expect(notice(a)).toBeVisible();
+    await expect(notice(b)).toBeVisible();
+    await a
+      .getByRole("region", { name: "Notice about the terms" })
+      .getByRole("button", { name: "Dismiss" })
+      .click();
+    await expect(notice(a)).toHaveCount(0);
+    await expect(notice(b)).toHaveCount(0);
+  });
+
+  test("with the due-date reminder both notices show, apart, keep the focus, and dismiss separately", async ({
+    page,
+  }) => {
+    const stamp = "2026-12-01T09:00:00.000Z";
+    const doc = {
+      schemaVersion: SCHEMA_VERSION,
+      projects: [
+        { id: "inbox", name: "Inbox", createdAt: stamp, updatedAt: stamp, deletedAt: null },
+      ],
+      purged: [],
+      tasks: [
+        {
+          id: "6f1c1b7e-4d0a-4f43-9a51-2a4f0e8d7c11",
+          projectId: "inbox",
+          title: "late task",
+          body: "",
+          priority: null,
+          status: "todo",
+          createdAt: stamp,
+          updatedAt: stamp,
+          startedAt: null,
+          completedAt: null,
+          deletedAt: null,
+          due: "2000-01-01",
+        },
+      ],
+    };
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate((json) => {
+      localStorage.setItem("prune:board", json);
+      localStorage.setItem("prune:noticeSeen", "2000-01-01");
+      localStorage.removeItem("prune:prefs");
+    }, JSON.stringify(doc));
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.reload();
+      const terms = page.getByRole("region", { name: "Notice about the terms" });
+      const due = page.getByRole("status").filter({ hasText: "overdue" });
+      await expect(terms).toBeVisible();
+      await expect(due).toBeVisible();
+      const [a, b] = [await terms.boundingBox(), await due.boundingBox()];
+      expect(a && b && (a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1)).toBe(true);
+      expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+      await terms.getByRole("button", { name: "Dismiss" }).click();
+      await expect(terms).toHaveCount(0);
+      await expect(due).toBeVisible();
+      await due.getByRole("button", { name: "Dismiss" }).click();
+      await expect(due).toHaveCount(0);
+      await page.evaluate(() => {
+        localStorage.setItem("prune:noticeSeen", "2000-01-01");
+        localStorage.removeItem("prune:prefs");
+      });
+    }
+  });
+
+  test("a device that never turned sync on is not told", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("prune:noticeSeen", "2000-01-01"));
+    await open(page);
+    await page.waitForTimeout(300);
+    await expect(notice(page)).toHaveCount(0);
   });
 });
 
@@ -807,6 +991,47 @@ test.describe("the tab that started the turn-on, and the kit watch itself", () =
     await b.keyboard.press("Escape"); // the comparison is waiting on the slow derivation
     await b.waitForTimeout(4000); // longer than the whole derivation
     await expect(msg(b)).toHaveCount(0);
+  });
+});
+
+test.describe("the Data menu", () => {
+  test("a sync build whose sync is off asks nothing about another device", async ({ page }) => {
+    await open(page);
+    await page.getByLabel("New task").fill("doomed task");
+    await page.getByLabel("New task").press("Enter");
+    await page.getByRole("button", { name: "Task actions" }).first().click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByText("Task deleted.").waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    let message = "";
+    page.once("dialog", (d) => {
+      message = d.message();
+      void d.dismiss();
+    });
+    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
+    expect(message).toContain("This removes 1 deleted task");
+    expect(message).not.toContain("another device");
+  });
+
+  test("the purge confirmation tells a syncing device that an edit elsewhere comes back", async ({
+    page,
+  }) => {
+    await open(page);
+    await turnOn(page);
+    await page.keyboard.press("Escape");
+    await page.getByLabel("New task").fill("doomed task");
+    await page.getByLabel("New task").press("Enter");
+    await page.getByRole("button", { name: "Task actions" }).first().click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByText("Task deleted.").waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    let message = "";
+    page.once("dialog", (d) => {
+      message = d.message();
+      void d.dismiss();
+    });
+    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
+    expect(message).toContain("A task edited on another device after this comes back.");
   });
 });
 

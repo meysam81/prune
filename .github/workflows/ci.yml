@@ -187,6 +187,8 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL || 'http://localhost:4321' }}
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
+      # After test:e2e, never beside it: both use dist/ (this one rebuilds it as the sync build).
+      - run: bun run test:e2e:ui
 
   # The real browser client against the real Go API (two browsers, CORS across two origins). Its own
   # job: it builds the API binary and the sync site, and holds a read-only token and no secret.

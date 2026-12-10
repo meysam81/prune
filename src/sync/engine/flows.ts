@@ -245,7 +245,6 @@ export function createFlows(ctx: FlowCtx): Flows {
   async function settleOn(end: CreateEnd): Promise<CreateEnd> {
     if (end.kind === "on") {
       await store.savePending(null);
-      rememberNotice();
     } else if (end.kind === "problem") {
       await store.savePending(null);
       pauseFor(end.reason);
@@ -269,6 +268,8 @@ export function createFlows(ctx: FlowCtx): Flows {
         if ((await sealOrNull(snapshot, keys, 1)) === null) return { kind: "tooLarge" } as const;
         await store.saveKeys(keys);
         await store.savePending({ kind: "create", boardId: keys.boardId });
+        // The date goes in with the marker: the UI treats this device as syncing from here on.
+        rememberNotice();
         markerFor(keys.boardId);
         ctx.markReplaced(null);
         ctx.setStatus({ kind: "syncing" });
@@ -411,7 +412,10 @@ export function createFlows(ctx: FlowCtx): Flows {
       await store.savePending(null);
       return;
     }
-    if (readMarker(kv) === null) markerFor(keys.boardId);
+    if (readMarker(kv) === null) {
+      rememberNotice();
+      markerFor(keys.boardId);
+    }
     ctx.setStatus({ kind: "syncing" });
     let job: AltchaJob | null = null;
     try {
@@ -530,6 +534,7 @@ export function createFlows(ctx: FlowCtx): Flows {
           await store.deleteBoard(keys.boardId);
           return { kind: "problem", reason: "unreadable" };
         }
+        rememberNotice();
         markerFor(keys.boardId);
         if (marker && !sameBoard) await store.deleteBoard(marker.boardId);
         ctx.markReplaced(null);

@@ -65,3 +65,41 @@ export function connectSrc(api: ApiTarget): string {
 export function apiBase(api: ApiTarget): string | null {
   return api.mode === "off" ? null : api.mode === "same-origin" ? "" : api.origin;
 }
+
+export interface Operator {
+  name: string;
+  email: string;
+  details: string;
+}
+
+const OPERATOR_VARS = [
+  ["name", "PUBLIC_OPERATOR_NAME"],
+  ["email", "PUBLIC_CONTACT_EMAIL"],
+  ["details", "PUBLIC_OPERATOR_DETAILS"],
+] as const;
+
+/**
+ * Who runs this copy of prune, printed on the privacy and terms pages. All three variables or
+ * none: a partial set is an error, so a page never names half an operator.
+ */
+export function readOperatorEnv(env: Record<string, string | undefined>): {
+  operator: Operator | null;
+  errors: string[];
+} {
+  const values = OPERATOR_VARS.map(([, name]) => env[name]?.trim() ?? "");
+  if (values.every((v) => v === "")) return { operator: null, errors: [] };
+  const missing = OPERATOR_VARS.filter((_, i) => values[i] === "").map(([, name]) => name);
+  if (missing.length > 0) {
+    return {
+      operator: null,
+      errors: [
+        `Set all three of ${OPERATOR_VARS.map(([, n]) => n).join(", ")} or none: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing.`,
+      ],
+    };
+  }
+  const [name, email, details] = values as [string, string, string];
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { operator: null, errors: ["PUBLIC_CONTACT_EMAIL must be an email address."] };
+  }
+  return { operator: { name, email, details }, errors: [] };
+}

@@ -1,0 +1,87 @@
+---
+import LegalLayout from "../layouts/LegalLayout.astro";
+import { OPERATOR } from "../operator";
+
+const GITHUB_PRIVACY =
+  "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement";
+---
+
+<LegalLayout
+  title="Privacy"
+  description="What prune stores, what its server and its host can see, and how long."
+>
+  <h2>Your tasks</h2>
+  <p>
+    Without sync your tasks and projects live only in this browser and are never sent to us. We
+    cannot see, read or recover them. Export from the Data menu to keep a copy; clearing site data
+    deletes them.
+  </p>
+
+  <h2>If you turn on sync</h2>
+  <p>
+    For each synced board the server stores: a random-looking board id, a public key, the encrypted
+    board, a version number and two dates (created, last used). No email, no name, no address, no
+    device details.
+  </p>
+
+  <h2>{OPERATOR ? "What we and Cloudflare can see" : "What we can see"}</h2>
+  <p>
+    The IP address, the time and the padded size of each request, how often a board is written, and
+    that requests carrying the same board id belong together. Replacing the Recovery Kit creates a
+    new board id; the old and new can be linked by timing. The server also keeps recent request
+    counts per network address and per board in memory, only to limit abuse; a restart clears them.
+  </p>
+
+  {OPERATOR && (
+    <>
+      <h2>Logs and backups</h2>
+      <p>
+        The edge keeps access logs with IP addresses. The access log also keeps your browser's name
+        and version. The board id is not in them: it travels in a request header, not in the
+        address. Access logs are kept for up to 12 months. Backups are kept for about 5 weeks.
+      </p>
+    </>
+  )}
+
+  <h2>What we cannot do, and when boards go</h2>
+  <p>
+    We cannot read a board, cannot recover one and cannot contact its owner. A board is deleted when
+    it is never used again in the 30 days after it was created, or when it has not been used for 12
+    months; opening or syncing it on a later day counts as use. You can delete your synced board
+    yourself at any time from the sync dialog. A deleted board leaves the live database at once; its
+    encrypted bytes may remain in freed pages and in backups.
+  </p>
+
+  <h2>Who hosts what</h2>
+  {OPERATOR ? (
+    <p>
+      GitHub hosts this site and its source. GitHub's own logs record visitor IP addresses: see{" "}
+      <a href={GITHUB_PRIVACY}>GitHub's privacy statement</a>
+      {". "}Cloudflare hosts the DNS zone and proxies the API. Hetzner hosts the server that runs
+      the sync API, its database and the proxy in front of it, and the server that keeps the access
+      logs. Wasabi stores the backups, which are encrypted before they leave the server.
+    </p>
+  ) : (
+    <p>
+      Whoever runs this copy decides where it is hosted, what its server logs and how long backups
+      are kept. Ask them.
+    </p>
+  )}
+  <p>No cookies, no ads, no third-party scripts; fonts come from this site. No analytics.</p>
+
+  <h2>Code delivery</h2>
+  <p>
+    Code delivered over the web can be changed by whoever controls its delivery: the repository and
+    Pages, the DNS zone and the registrar. Someone who controls it could take your Recovery Kit.
+  </p>
+
+  <h2>Who runs it</h2>
+  {OPERATOR ? (
+    <p>
+      {OPERATOR.name} ({OPERATOR.details}). Write to{" "}
+      <a href={`mailto:${OPERATOR.email}`}>{OPERATOR.email}</a>.
+    </p>
+  ) : (
+    <p>This copy of prune has no operator configured.</p>
+  )}
+</LegalLayout>
