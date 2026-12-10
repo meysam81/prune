@@ -3,6 +3,7 @@ import {
   apiBase,
   connectSrc,
   readAnalyticsEnv,
+  readMcpEnv,
   readOperatorEnv,
   readPublicEnv,
   readSiteUrl,
@@ -194,4 +195,16 @@ test("connectSrc adds the analytics host after the API origin", () => {
     "connect-src 'self' https://api.example.com https://t.example.com",
   );
   expect(connectSrc(OFF, null)).toBe("connect-src 'self'");
+});
+
+test("PUBLIC_MCP_VERSION is a plain version, or absent", () => {
+  expect(readMcpEnv({})).toEqual({ version: null, errors: [] });
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: "  \n" })).toEqual({ version: null, errors: [] });
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: " 1.2.3\n" })).toEqual({ version: "1.2.3", errors: [] });
+  for (const bad of ["v1.2.3", "1.2", "1.2.3-rc.1", "latest", "1.2.3 4", "^1.2.3"]) {
+    expect(readMcpEnv({ PUBLIC_MCP_VERSION: bad })).toEqual({
+      version: null,
+      errors: ["PUBLIC_MCP_VERSION must be a plain version like 1.2.3."],
+    });
+  }
 });

@@ -135,3 +135,20 @@ export function readOperatorEnv(env: Record<string, string | undefined>): {
   }
   return { operator: { name, email, details }, errors: [] };
 }
+
+const ERR_MCP_VERSION = "PUBLIC_MCP_VERSION must be a plain version like 1.2.3.";
+
+/**
+ * The published version of the MCP server package the agents page names in its commands.
+ * null: the build has no agents page (a copy that publishes no package must not name one).
+ */
+export function readMcpEnv(env: Record<string, string | undefined>): {
+  version: string | null;
+  errors: string[];
+} {
+  const raw = env.PUBLIC_MCP_VERSION?.trim() ?? "";
+  if (!raw) return { version: null, errors: [] };
+  return /^\d+\.\d+\.\d+$/.test(raw)
+    ? { version: raw, errors: [] }
+    : { version: null, errors: [ERR_MCP_VERSION] };
+}
