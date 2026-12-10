@@ -59,11 +59,32 @@ run)
   # (CI) inside that window is the slowest thing the suite does.
   env -u FILESYSTEM_BASE_PATH go build -o /dev/null ./cmd/prune
   SITE_URL=http://localhost:4321 PUBLIC_API_URL=http://127.0.0.1:$api_port bun run build >/dev/null
-  setsid node_modules/.bin/playwright test -c playwright.sync.config.ts "${@:2}" &
+  report=$(mktemp)
+  trap 'rm -f "$report"; restore' EXIT
+  E2E_SYNC_REPORT=$report setsid node_modules/.bin/playwright test -c playwright.sync.config.ts "${@:2}" &
   child=$!
-  wait "$child"
-  rc=$?
+  rc=0
+  wait "$child" || rc=$?
   child=
+  # A retry keeps a flaky test green; say which ones, and fail when more than one needed it.
+  retried=$(node -e '
+    const names = [];
+    const walk = (s) => {
+      for (const sp of s.specs ?? []) for (const t of sp.tests)
+        if (t.results.length > 1 && t.status === "flaky") names.push(`${t.projectName}: ${sp.title}`);
+      for (const c of s.suites ?? []) walk(c);
+    };
+    try { for (const s of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).suites) walk(s); } catch {}
+    console.log(names.join("\n"));
+  ' "$report")
+  if [ -n "$retried" ]; then
+    echo "e2e-sync: tests that passed only on a retry:" >&2
+    echo "$retried" | sed "s/^/  /" >&2
+    if [ "$(echo "$retried" | wc -l)" -gt 1 ] && [ "$rc" -eq 0 ]; then
+      echo "e2e-sync: more than one test needed its retry in this run: failing" >&2
+      rc=1
+    fi
+  fi
   exit "$rc"
   ;;
 *)

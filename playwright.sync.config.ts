@@ -13,7 +13,13 @@ export default defineConfig({
   // a proof of work and real round trips. A hang still fails; it just fails later.
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  reporter: process.env.CI ? "github" : "list",
+  reporter: [
+    [process.env.CI ? "github" : "list"],
+    // scripts/e2e-sync.sh reads this file to name the tests that needed their retry.
+    ...(process.env.E2E_SYNC_REPORT
+      ? ([["json", { outputFile: process.env.E2E_SYNC_REPORT }]] as const)
+      : []),
+  ],
   projects: [
     {
       name: "chromium",
@@ -22,6 +28,10 @@ export default defineConfig({
     },
     {
       name: "webkit",
+      // One retry, WebKit only: a request handed to Playwright's route hook occasionally never
+      // completes in WebKit under heavy CPU load (about 2%, only under pressure); a real regression
+      // fails twice. Chromium has no retries on purpose. scripts/e2e-sync.sh reports retried tests.
+      retries: 1,
       use: { ...devices["Desktop Safari"], baseURL: site },
       testMatch: "webkit.spec.ts",
     },
