@@ -75,7 +75,11 @@ func runServer(ctx context.Context, version string, ln net.Listener) error {
 	case err != nil:
 		var oe *storage.OpenError
 		if errors.As(err, &oe) {
-			log.Error().Str("step", oe.Step).Msg("cannot open the database")
+			// The one record of the failure: the step that failed and the
+			// cause (it can name the path; this log is the operator's own).
+			// errReported keeps main from printing the fixed text again.
+			log.Error().Err(oe.Cause).Str("step", oe.Step).Msg("cannot open the database")
+			return errReported
 		}
 		return err
 	}

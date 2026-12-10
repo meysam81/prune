@@ -280,13 +280,24 @@ func TestServerRefusesUnusableDatabase(t *testing.T) {
 	if err == nil {
 		t.Fatal("started with an unusable database")
 	}
-	for _, leak := range []string{dir, "prune.db", filepath.Dir(path)} {
-		if strings.Contains(err.Error(), leak) || strings.Contains(out, leak) {
-			t.Fatalf("path fragment %q leaked: err %q, stderr:\n%s", leak, err, out)
+	// The returned error is what main prints when it is not errReported: it
+	// never carries the path or the cause.
+	if !errors.Is(err, errReported) {
+		t.Fatalf("err = %v, want errReported (the failure is logged once, with its cause)", err)
+	}
+	// One record, in the server's own log: the step and the cause (the path is
+	// fine there).
+	var records []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "cannot open the database") {
+			records = append(records, line)
 		}
 	}
-	if !strings.Contains(out, "open") {
-		t.Fatalf("the failing step is not logged:\n%s", out)
+	if len(records) != 1 {
+		t.Fatalf("%d records of the failure, want 1:\n%s", len(records), out)
+	}
+	if !strings.Contains(records[0], "open") || !strings.Contains(records[0], "no such file or directory") {
+		t.Fatalf("the record lacks the step or the cause: %s", records[0])
 	}
 }
 
