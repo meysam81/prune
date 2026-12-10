@@ -536,6 +536,29 @@ describe("join with a kit", () => {
     expect(b.seen).toEqual([]);
   });
 
+  test("merged is true only when this device held something and the pull changed it", async () => {
+    const server = createFakeServer();
+    const a = await rig({ server });
+    a.dev.port.add("from a");
+    await a.engine.syncNow();
+    // An empty device: the pull changes its board, but nothing was merged with anything.
+    const empty = bareRig({ server });
+    expect(await empty.engine.joinWithKit(await testSecret(0))).toEqual({
+      kind: "joined",
+      merged: false,
+    });
+    expect(titlesOf(empty.dev.port.doc())).toEqual(["from a"]);
+    // A device with a task, the server board unchanged for it: nothing came in.
+    const other = createFakeServer();
+    await rig({ server: other });
+    const held = bareRig({ server: other });
+    held.dev.port.add("mine");
+    expect(await held.engine.joinWithKit(await testSecret(0))).toEqual({
+      kind: "joined",
+      merged: false,
+    });
+  });
+
   test("a different kit asks first; declining changes nothing; the gone case skips the question", async () => {
     const server = createFakeServer();
     const a = await rig({ server });

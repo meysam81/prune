@@ -140,13 +140,21 @@ export const useSyncStore = defineStore("sync", () => {
       if (doc.visibilityState === "visible") e.onVisible();
     };
     const onOnline = () => e.onOnline();
+    // A page restored from the back-forward cache is an open; Safari does not reliably send
+    // `visibilitychange` for it. An ordinary first `pageshow` is not: the start pulls already.
+    const onPageShow = (ev: Event) => {
+      if ((ev as PageTransitionEvent).persisted) e.onVisible();
+    };
     win.addEventListener("storage", onStorage);
     win.addEventListener("online", onOnline);
+    win.addEventListener("pageshow", onPageShow);
+
     doc.addEventListener("visibilitychange", onVisibility);
     dispose = () => {
       off();
       win.removeEventListener("storage", onStorage);
       win.removeEventListener("online", onOnline);
+      win.removeEventListener("pageshow", onPageShow);
       doc.removeEventListener("visibilitychange", onVisibility);
       e.stop();
       ready.value = false;
