@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import BaseDialog from "../../components/BaseDialog.vue";
 import { MSG } from "../lib/messages";
 import { readDueInput } from "../lib/due";
 import { INBOX_ID, LIMITS, type Priority, type Status, type Task } from "../lib/model";
@@ -17,7 +18,7 @@ const DEBOUNCE_MS = 300;
 // A date field emits a complete date per keystroke while a year is typed (0002, 0020, 0202, 2027).
 const DUE_DEBOUNCE_MS = 800;
 
-const dialog = ref<HTMLDialogElement | null>(null);
+const dialog = ref<InstanceType<typeof BaseDialog> | null>(null);
 const titleInput = ref<HTMLInputElement | null>(null);
 const dueInput = ref<HTMLInputElement | null>(null);
 
@@ -155,7 +156,7 @@ watch(
     const el = dialog.value;
     if (!el) return;
     if (id === null) {
-      if (el.open) el.close();
+      if (el.isOpen()) el.close();
       return;
     }
     if (id !== draftsFor) {
@@ -169,7 +170,7 @@ watch(
       dueDraft.value = null;
       draftsFor = id;
     }
-    if (!el.open) el.showModal();
+    el.showModal();
     await nextTick();
     titleInput.value?.focus();
   },
@@ -271,27 +272,17 @@ function onProject(e: Event): void {
 </script>
 
 <template>
-  <dialog
+  <BaseDialog
     ref="dialog"
     class="panel"
-    aria-labelledby="panel-heading"
+    title="Task"
+    heading-id="panel-heading"
+    size="side"
+    @request-close="requestClose"
     @keydown.esc="onEscape"
     @close="onClose"
   >
     <template v-if="taskId !== null">
-      <div class="head">
-        <h2 id="panel-heading">Task</h2>
-        <button type="button" class="close" aria-label="Close" @click="requestClose">
-          <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" focusable="false">
-            <path
-              d="M4.5 4.5l9 9M13.5 4.5l-9 9"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-            />
-          </svg>
-        </button>
-      </div>
       <p v-if="store.storageFull" class="notice" role="alert">{{ MSG.storageFull }}</p>
       <p v-if="gone" class="notice" role="alert">{{ MSG.deletedElsewhere }}</p>
       <div class="field">
@@ -382,76 +373,10 @@ function onProject(e: Event): void {
         <button type="button" class="delete" :disabled="locked" @click="remove">Delete task</button>
       </div>
     </template>
-  </dialog>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.panel {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  /* Resets the UA's modal caps, so the panel can fill a phone screen. */
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 16px 20px 20px;
-  border: 0;
-  background: var(--card-bg);
-  color: var(--color-text);
-  overflow-y: auto;
-}
-
-.panel[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: fade-in var(--motion) ease-out;
-}
-
-.panel::backdrop {
-  background: var(--color-scrim);
-  animation: fade-in var(--motion) ease-out;
-}
-
-@media (min-width: 768px) {
-  .panel {
-    inset: 0 0 0 auto;
-    width: 420px;
-    border-radius: var(--radius-well) 0 0 var(--radius-well);
-  }
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-h2 {
-  font-size: var(--text-19);
-  font-weight: 700;
-}
-
-.close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--touch);
-  height: var(--touch);
-  margin-right: -10px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-.close:hover {
-  color: var(--color-text);
-}
-
 .notice {
   background: var(--color-notice-bg);
   color: var(--color-notice-text);
@@ -544,11 +469,5 @@ textarea:disabled,
 .clear:disabled {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
 }
 </style>

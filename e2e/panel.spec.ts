@@ -147,6 +147,36 @@ test.describe("in a British locale", () => {
   });
 });
 
+test("a click outside closes the panel and saves what was typed", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  await panel.getByLabel("Title").fill("renew passport today");
+  // 1280px wide: the panel is the right-hand sheet, so the top-left corner is the dimmed area.
+  await page.mouse.click(10, 10);
+  await expect(panel).toBeHidden();
+  expect((await stored(page)).title).toBe("renew passport today");
+});
+
+test("a drag that starts inside the panel does not close it", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const title = (await panel.getByLabel("Title").boundingBox())!;
+  await page.mouse.move(title.x + 20, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(10, 300, { steps: 4 });
+  await page.mouse.up();
+  await expect(panel).toBeVisible();
+});
+
+test("a click on the panel's own padding does not close it", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const box = (await panel.boundingBox())!;
+  // Mid-height, clear of the rounded corners.
+  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await expect(panel).toBeVisible();
+});
+
 test("reduced motion stops the panel and backdrop fades", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await seedBoard(page, doc());

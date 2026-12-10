@@ -14,6 +14,15 @@ async function create(page, name) {
   await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
 }
 
+test("a click outside closes Projects and focus returns to its button", async ({ page }) => {
+  await page.goto("/app/");
+  await openDialog(page);
+  // The dialog is a centred card at this width: the top-left corner is the dimmed area.
+  await page.mouse.click(10, 10);
+  await expect(dialog(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: "Projects", exact: true })).toBeFocused();
+});
+
 test("a new project is created and selected, and the dialog closes", async ({ page }) => {
   await page.goto("/app/");
   await create(page, "Work");
