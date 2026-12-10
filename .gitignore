@@ -16,3 +16,4 @@ docs/.claude/
 *.db
 *.db-*
 .env
+docs/superpowers/
