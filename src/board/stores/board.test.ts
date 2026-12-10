@@ -833,6 +833,16 @@ describe("sync hooks", () => {
     expect(s.storageFull).toBe(false);
   });
 
+  test("mergeRemote says unchanged when another tab already stored what it brings", () => {
+    const { kv } = storage({ [KEYS.board]: boardText([makeTask({ id: X, title: "x" })]) });
+    const first = tab(kv);
+    const second = tab(kv); // a second tab on the same storage, with no storage event yet
+    expect(second.mergeRemote(remoteWith("r"))).toEqual({ kind: "changed" });
+    // `first` still shows the old board, so it tries; storage already holds the remote.
+    expect(first.mergeRemote(remoteWith("r"))).toEqual({ kind: "unchanged" });
+    expect(titles(stored(kv).tasks)).toEqual(["r", "x"]);
+  });
+
   test("mergeRemote failures: readonly, full, blocked", () => {
     const ro = storage({
       [KEYS.board]: JSON.stringify({ ...toDoc(boardOf([])), schemaVersion: SCHEMA_VERSION + 97 }),

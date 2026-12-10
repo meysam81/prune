@@ -30,6 +30,8 @@ export interface RigOptions {
   /** Runs after the server answered a request (the response is then lost if it throws). */
   after?: (method: string) => Promise<void> | void;
   altcha?: () => AltchaJob;
+  /** Whether the page is visible; default true. */
+  visible?: () => boolean;
 }
 
 export async function rig(o: RigOptions = {}): Promise<Rig> {
@@ -74,7 +76,7 @@ export function attachBare(dev: Device, server: FakeServer, o: RigOptions = {}):
         throw new Error("no ALTCHA in these tests");
       }),
     notify: (n) => notices.push(n),
-    isVisible: () => true,
+    isVisible: o.visible ?? (() => true),
     timers,
   });
   engine.subscribe((s) => statuses.push(s));
