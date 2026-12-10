@@ -627,7 +627,7 @@ test.describe("what the dialog says out loud", () => {
     await expect(page.getByTestId("sync-message")).toHaveText("Recovery Kit replaced");
   });
 
-  test("a second, empty device that joins is told what happened", async ({
+  test("a second, empty device that joins is only told sync is on", async ({
     browser,
     context,
     api,
@@ -641,6 +641,30 @@ test.describe("what the dialog says out loud", () => {
     await api.install(other);
     const second = await other.newPage();
     await open(second);
+    await openDialog(second);
+    await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
+    await second.locator("#sync-join").fill(code);
+    await second.getByRole("button", { name: "Sync this device" }).click();
+    await expect(second.getByTestId("sync-message")).toHaveText("Sync is on.");
+    await other.close();
+  });
+
+  test("a second device that already held a task is told its boards merged", async ({
+    browser,
+    context,
+    api,
+  }) => {
+    const page = await context.newPage();
+    await open(page);
+    await page.getByLabel("New task").fill("from the first device");
+    await page.getByLabel("New task").press("Enter");
+    const code = await turnOn(page);
+    const other = await browser.newContext();
+    await api.install(other);
+    const second = await other.newPage();
+    await open(second);
+    await second.getByLabel("New task").fill("from the second device");
+    await second.getByLabel("New task").press("Enter");
     await openDialog(second);
     await second.getByRole("button", { name: "Already syncing? Enter your Recovery Kit." }).click();
     await second.locator("#sync-join").fill(code);
