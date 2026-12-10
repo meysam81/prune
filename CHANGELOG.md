@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0](https://github.com/meysam81/prune/compare/v0.1.0...v0.2.0) (2026-12-10)
+
+
+### Features
+
+* **board:** due dates, a daily reminder and an .ics export ([#14](https://github.com/meysam81/prune/issues/14)) ([6b0b12c](https://github.com/meysam81/prune/commit/6b0b12ca731656d6013b13d2bdeaa3502677f1b3))
+* **legal:** privacy and terms for sync ([#11](https://github.com/meysam81/prune/issues/11)) ([f9fc38c](https://github.com/meysam81/prune/commit/f9fc38c71be848ecd420de2ffcd9c31419f8801e))
+
+
+### Bug Fixes
+
+* **server:** a body on GET or DELETE is refused, the clean-up skips a pass on a clock jump, and tests from the final review ([#20](https://github.com/meysam81/prune/issues/20)) ([c0625af](https://github.com/meysam81/prune/commit/c0625af4dbbde06368858ca0ecf26548fd829d41))
+* **sync:** a capability probe that stalled is tried again instead of blaming the browser ([#15](https://github.com/meysam81/prune/issues/15)) ([6b9da9c](https://github.com/meysam81/prune/commit/6b9da9c309567ec83ce877d819cbe69c4a29662d))
+* **sync:** the board-gone choices follow the spec, a readable privacy link, and smaller fixes from the final review ([#19](https://github.com/meysam81/prune/issues/19)) ([6dfe0d7](https://github.com/meysam81/prune/commit/6dfe0d7832015a87bddabe6671f1f817d0b06367))
+
 ## 0.1.0 (2026-12-09)
 
 
