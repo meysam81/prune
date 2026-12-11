@@ -46,3 +46,12 @@ test(
   },
   SLOW,
 );
+
+test(
+  "the bans hold under mcp/ too",
+  async () => {
+    expect((await messages('fetch("/x")', "mcp/src/probe.ts")).length).toBeGreaterThan(0);
+    expect((await messages('import ky from "ky"', "mcp/src/probe.ts")).length).toBeGreaterThan(0);
+  },
+  SLOW,
+);

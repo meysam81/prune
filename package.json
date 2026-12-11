@@ -8,9 +8,10 @@
   "scripts": {
     "start": "astro dev",
     "build": "astro build",
+    "build:mcp": "bash scripts/build-mcp.sh",
     "preview": "astro preview",
     "typecheck": "astro check && vue-tsc --noEmit",
-    "lint": "oxlint && eslint src",
+    "lint": "oxlint && eslint src mcp",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "check:tokens": "bun scripts/check-tokens.ts",
