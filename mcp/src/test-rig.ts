@@ -5,7 +5,8 @@ import type { Bytes } from "../../src/sync/crypto/bytes";
 import { createFakeServer } from "../../src/sync/engine/fake-api";
 import { attach } from "../../src/sync/engine/rig";
 import { fakeTimers, newDevice, seedDevice, testSecret } from "../../src/sync/engine/test-support";
-import { createDevice } from "./device";
+import { createDevice, type Device } from "./device";
+import { answer, tools } from "./tools";
 
 export async function rig(o: { secret?: number; kit?: Bytes } = {}) {
   const server = createFakeServer();
@@ -41,4 +42,21 @@ export async function rig(o: { secret?: number; kit?: Bytes } = {}) {
     timers: fakeTimers(),
   });
   return { server, browser, tab, keys, device, lines, lose, before };
+}
+
+export type Called = { ok: true; data: Record<string, any> } | { ok: false; text: string };
+
+/** Calls a tool the way the SDK does: the input schema first, then the handler. */
+export async function call(device: Device, name: string, args: unknown = {}): Promise<Called> {
+  const t = tools(device).find((x) => x.name === name);
+  if (!t) throw new Error(`no tool ${name}`);
+  const parsed = t.config.inputSchema.safeParse(args);
+  if (!parsed.success) return { ok: false, text: "input" };
+  const r = await answer(t, parsed.data, () => undefined);
+  if ("isError" in r) return { ok: false, text: r.content[0]!.text };
+  // The SDK checks a result against the tool's output schema after the change is made: a
+  // mismatch there would be an error for a write that happened.
+  const checked = t.config.outputSchema.safeParse(r.structuredContent);
+  if (!checked.success) throw new Error(`${name} returned a result its output schema rejects`);
+  return { ok: true, data: r.structuredContent as Record<string, any> };
 }
