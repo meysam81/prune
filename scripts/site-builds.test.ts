@@ -174,6 +174,8 @@ describe("the agents page by build", () => {
     expect(text).toContain("PRUNE_READ_ONLY");
     expect(html).not.toContain("@latest");
     expect(html).not.toContain("PRUNE_API_URL");
+    // The official API: the bundle is offered.
+    expect(html).toContain("/releases/download/v1.2.3/prune-mcp_1.2.3.mcpb");
     // The page runs nothing and talks to nobody: no script of its own, and the privacy page's connect-src.
     expect(html).not.toContain("<script");
     const connect = directive(html, "connect-src");
@@ -191,6 +193,8 @@ describe("the agents page by build", () => {
       "It cannot read your tasks.",
       "That lowers the risk and does not remove it",
       "no tool gives it to the assistant",
+      "As the privacy page says of code delivered over the web",
+      "Claude Desktop asks for your Recovery Kit",
     ])
       expect(text, s).toContain(s);
     expect(read(b.out, "index.html")).toContain('href="/agents/"');

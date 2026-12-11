@@ -98,6 +98,15 @@ export function apiBase(api: ApiTarget): string | null {
   return api.mode === "off" ? null : api.mode === "same-origin" ? "" : api.origin;
 }
 
+/**
+ * The origin a program outside the browser must be given to reach this build's sync API:
+ * the API's own, or the site's for a same-origin build.
+ */
+export function apiOrigin(api: ApiTarget, siteUrl: string): string {
+  if (api.mode === "off") throw new Error("this build has no sync API");
+  return api.mode === "origin" ? api.origin : new URL(siteUrl).origin;
+}
+
 export interface Operator {
   name: string;
   email: string;
@@ -154,8 +163,10 @@ export function readMcpEnv(
 } {
   const raw = env.PUBLIC_MCP_VERSION?.trim() ?? "";
   if (!raw) return { version: null, errors: [] };
-  if (!/^\d+\.\d+\.\d+$/.test(raw)) return { version: null, errors: [ERR_MCP_VERSION] };
-  return api.mode === "off"
-    ? { version: null, errors: [ERR_MCP_SYNC] }
-    : { version: raw, errors: [] };
+  const errors = [
+    ...(/^\d+\.\d+\.\d+$/.test(raw) ? [] : [ERR_MCP_VERSION]),
+    // A malformed PUBLIC_API_URL is also "off", and has its own error.
+    ...(api.mode === "off" && !env.PUBLIC_API_URL?.trim() ? [ERR_MCP_SYNC] : []),
+  ];
+  return errors.length > 0 ? { version: null, errors } : { version: raw, errors: [] };
 }

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  apiOrigin,
   apiBase,
   connectSrc,
   readAnalyticsEnv,
@@ -219,6 +220,24 @@ test("a version without sync is an error", () => {
     version: null,
     errors: ["PUBLIC_MCP_VERSION needs PUBLIC_API_URL: the agents page is for a build with sync."],
   });
+});
+
+test("the version's errors come in one pass, and a malformed API URL keeps its own error", () => {
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: "v1" }, { mode: "off" }).errors).toEqual([
+    "PUBLIC_MCP_VERSION must be a plain version like 1.2.3.",
+    "PUBLIC_MCP_VERSION needs PUBLIC_API_URL: the agents page is for a build with sync.",
+  ]);
+  const env = { PUBLIC_MCP_VERSION: "1.2.3", PUBLIC_API_URL: "ftp://x" };
+  expect(readPublicEnv(env).errors).toHaveLength(1);
+  expect(readMcpEnv(env, readPublicEnv(env).api).errors).toEqual([]);
+});
+
+test("the API's origin for a program outside the browser", () => {
+  expect(apiOrigin({ mode: "origin", origin: "https://sync.example.org" }, "https://x.org")).toBe(
+    "https://sync.example.org",
+  );
+  expect(apiOrigin(SAME, "https://board.example.org/")).toBe("https://board.example.org");
+  expect(() => apiOrigin({ mode: "off" }, "https://x.org")).toThrow();
 });
 
 test("no version without sync is fine", () => {

@@ -1,14 +1,14 @@
 ---
 import LegalLayout from "../layouts/LegalLayout.astro";
 import { SITE } from "../../shared/site";
+import { apiOrigin } from "../build-env";
 import { clients } from "./clients";
 
 // DRAFT COPY: the owner reviews this wording.
 const version = __PRUNE_MCP__;
 if (version === null) throw new Error("the agents page was built without PUBLIC_MCP_VERSION");
 if (!Astro.site) throw new Error("the agents page needs the site URL");
-const api =
-  __PRUNE_API__.mode === "origin" ? __PRUNE_API__.origin : new URL("/", Astro.site).origin;
+const api = apiOrigin(__PRUNE_API__, Astro.site.href);
 const all = clients(version, api);
 const desktop = all.some((c) => c.id === "claude-desktop");
 const names = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(all.map((c) => c.name));
@@ -73,7 +73,7 @@ const names = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(all.m
       )}
       {c.readOnly && (
         <details>
-          <summary>Read-only setup</summary>
+          <summary>Read-only setup for {c.name}</summary>
           <pre tabindex="0"><code>{c.readOnly}</code></pre>
         </details>
       )}
@@ -83,7 +83,7 @@ const names = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(all.m
 
   <h2>Read only</h2>
   <p>
-    Under each setup above, "Read-only setup" is the same setup with one more line. With it the
+    Under each setup above, "Read-only setup" is the same setup with one more setting. With it the
     assistant can read your board but not change it: it has three tools, list_tasks, get_task and
     list_projects.
     {desktop && " Claude Desktop has a switch for it in the bundle's settings instead."}
@@ -129,13 +129,13 @@ const names = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(all.m
     {desktop ? (
       <li>
         The server's code comes from the npm registry, and the Claude Desktop bundle from this
-        project's releases, at the one version named on this page. As
+        project's releases, at the one version named on this page. As{" "}
         <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever
         controls that delivery could take your Recovery Kit.
       </li>
     ) : (
       <li>
-        The server's code comes from the npm registry, at the one version named on this page. As
+        The server's code comes from the npm registry, at the one version named on this page. As{" "}
         <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever
         controls that delivery could take your Recovery Kit.
       </li>
