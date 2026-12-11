@@ -1,0 +1,60 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.meysam81/prune",
+  "title": "prune",
+  "description": "A local server for prune, the end-to-end encrypted personal kanban board.",
+  "version": "0.0.0",
+  "websiteUrl": "https://prune.day/agents/",
+  "repository": {
+    "url": "https://github.com/meysam81/prune",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@prune-day/mcp",
+      "version": "0.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "PRUNE_KIT",
+          "description": "The Recovery Kit of your synced board. Set this or PRUNE_KIT_FILE.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "PRUNE_KIT_FILE",
+          "description": "Instead of PRUNE_KIT: the path of a file that holds the kit.",
+          "format": "filepath",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PRUNE_READ_ONLY",
+          "description": "Any value but 0 or false (or empty) hides every tool that changes the board.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "PRUNE_API_URL",
+          "description": "The sync API's origin, for a self-hosted prune. Defaults to the official one.",
+          "format": "string",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    },
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/meysam81/prune/releases/download/v0.0.0/prune-mcp_0.0.0.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
