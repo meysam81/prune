@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.0](https://github.com/meysam81/prune/compare/v0.3.0...v0.4.0) (2026-12-11)
+
+
+### Features
+
+* **board:** one header and footer, click-outside dialogs, a shorter Data menu, and the .ics export is removed ([#23](https://github.com/meysam81/prune/issues/23)) ([c525349](https://github.com/meysam81/prune/commit/c525349bd1df6f4517bc77afff9636b5db8d46e3))
+* **web:** a landing page that says what you get, with a sitemap and social tags ([#24](https://github.com/meysam81/prune/issues/24)) ([b2e4b3b](https://github.com/meysam81/prune/commit/b2e4b3b038d7e4a3602d9def2d187845f4269a97))
+* **web:** an agents page, in builds that name a published MCP version ([#25](https://github.com/meysam81/prune/issues/25)) ([1f1a3e6](https://github.com/meysam81/prune/commit/1f1a3e60bd0d76f105cc4a9c777bb5d2d3310a10))
+
 ## [0.3.0](https://github.com/meysam81/prune/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 
