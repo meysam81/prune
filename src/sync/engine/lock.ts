@@ -27,7 +27,7 @@ export function browserFlowLock(): FlowLock {
   };
 }
 
-/** A lock for tests and single-tab use; engines that share one object stand for tabs. */
+/** A lock for tests and for one process on its own (prune-mcp); engines that share one object stand for tabs. */
 export function memoryFlowLock(): FlowLock {
   let tail: Promise<unknown> = Promise.resolve();
   let busy = 0; // flows running or queued

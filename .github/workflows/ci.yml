@@ -217,6 +217,34 @@ jobs:
       - run: bunx playwright install --with-deps chromium webkit
       - run: scripts/e2e-sync.sh
 
+  # The built prune-mcp file over stdio against the real Go API, on the oldest Node it supports
+  # and on the newest. Holds a read-only token and no secret.
+  e2e-mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
+          bun-version-file: .bun-version
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ./go.mod
+      - run: bun install --frozen-lockfile
+      - run: scripts/e2e-mcp.sh
+
   pr-title:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -248,7 +276,18 @@ jobs:
   # Every job's result in one status; release-please runs only after it passes.
   ci-gate:
     if: always()
-    needs: [hygiene, go, goreleaser-check, web, e2e-sync, build-image, pr-title, dependency-review]
+    needs:
+      [
+        hygiene,
+        go,
+        goreleaser-check,
+        web,
+        e2e-sync,
+        e2e-mcp,
+        build-image,
+        pr-title,
+        dependency-review,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

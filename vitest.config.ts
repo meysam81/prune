@@ -10,6 +10,11 @@ export default defineConfig({
   },
   test: {
     css: true,
-    include: ["src/**/*.test.ts", "shared/**/*.test.ts", "scripts/**/*.test.ts"],
+    include: [
+      "src/**/*.test.ts",
+      "shared/**/*.test.ts",
+      "scripts/**/*.test.ts",
+      "mcp/**/*.test.ts",
+    ],
   },
 });

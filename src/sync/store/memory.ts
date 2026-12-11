@@ -2,7 +2,7 @@ import { nextState } from "./state";
 import type { BoardState, Pending, StoredKeys, SyncStore } from "./types";
 
 /**
- * In-memory store for tests. `beforeWrite(op)` runs before every write; a throw there
+ * In-memory store: for tests, and for prune-mcp, which keeps nothing on disk. `beforeWrite(op)` runs before every write; a throw there
  * leaves earlier writes in place and the failed one absent (the crash tests use it).
  */
 export function memoryStore(opts: { beforeWrite?: (op: string) => void } = {}): SyncStore {

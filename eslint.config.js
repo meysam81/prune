@@ -24,7 +24,7 @@ export default [
     },
   },
   {
-    files: ["src/**/*.{ts,vue}"],
+    files: ["src/**/*.{ts,vue}", "mcp/**/*.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
