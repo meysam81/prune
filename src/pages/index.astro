@@ -357,9 +357,10 @@ const graph = {
     margin-top: var(--space-6);
   }
 
-  /* Six cards: a wider minimum keeps them three to a row, never four and two. */
+  /* Six cards: a wider minimum keeps them three to a row, never four and two. `min()` lets a
+     column shrink below it in a window narrower than the minimum. */
   .trio--six {
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   }
 
   .card {
