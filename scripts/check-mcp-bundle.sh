@@ -19,6 +19,19 @@ bundled=$(grep -o '^// [^ ]*node_modules/[^ ]*' "$f" | sed -E 's#^// .*node_modu
 for p in $bundled; do
   grep -q -E "^${p}@[0-9]" "$n" || fail "$p is bundled but $n does not carry its licence: add it to scripts/mcp-notices.sh"
 done
+# A bundled file may carry other packages inside it: the MCP SDK ships its own dependencies
+# pre-bundled and marks each with a //#region .../node_modules/.pnpm/<name>@<version>/... line
+# (a scoped name is written @scope+name there). bun names only the SDK's file, so read it.
+carried=$(grep -o '^// [^ ]*node_modules/[^ ]*' "$f" | sort -u | while read -r _ m; do
+  m="node_modules/${m#*node_modules/}"
+  [ -f "$m" ] || fail "$m is bundled into $f but is not installed: run bun install"
+  grep -o '^//#region [^ ]*/node_modules/\.pnpm/[^/]*' "$m" || true
+done | sed -E 's#.*/\.pnpm/##; s#^(@?[^@]+)@.*#\1#; s#^(@[^+]+)\+#\1/#' | sort -u)
+for p in $carried; do
+  where="add it to the second list in scripts/mcp-notices.sh, with its licence in mcp/licenses/$p.txt"
+  [ -f "mcp/licenses/$p.txt" ] || fail "$p is carried inside a bundled file but mcp/licenses/$p.txt is missing: $where"
+  grep -q -E "^${p}@[0-9]" "$n" || fail "$p is carried inside a bundled file but $n does not carry its licence: $where"
+done
 version=$(bun -e 'console.log(require("./mcp/package.json").version)')
 # No kit, stdin closed: it must start, say so on stderr, write nothing to stdout and exit 0.
 out=$(mktemp)
@@ -28,4 +41,4 @@ env -i PATH="$PATH" "${NODE:-node}" "$f" </dev/null >"$out" 2>"$err" || fail "$f
 [ ! -s "$out" ] || fail "$f wrote to stdout without being asked anything"
 grep -q -x -F "prune-mcp: $version; api not configured; read and write" "$err" \
   || fail "the start line does not name version $version: $(head -n 1 "$err")"
-echo "check-mcp-bundle: ok (version $version, $(wc -c <"$f") bytes, $(wc -w <<<"$bundled") bundled packages)"
+echo "check-mcp-bundle: ok (version $version, $(wc -c <"$f") bytes, $(wc -w <<<"$bundled") bundled packages, $(wc -w <<<"$carried") carried inside them)"
