@@ -54,3 +54,25 @@ test("the title and description fit a search result", () => {
     "A free personal kanban board in your browser. No account, no ads, open source. Tasks stay on your device unless you turn on end-to-end encrypted sync.",
   );
 });
+
+test("the small things are the same six in both builds, and each is in the code", () => {
+  const titles = (sync: boolean) => landing(sync).more.cards.map((c) => c.title);
+  expect(titles(true)).toEqual([
+    "Projects",
+    "Notes",
+    "Keys",
+    "Undo",
+    "Reminders on your desktop",
+    "Light and dark",
+  ]);
+  expect(titles(false)).toEqual(titles(true));
+  const more = JSON.stringify(landing(true).more);
+  // BoardApp.vue: `n` focuses the task box. quickadd.ts: a `p0` to `p5` prefix sets the priority.
+  expect(more).toContain("Press n to start a task");
+  expect(more).toContain("Begin the line with p1");
+  // board.ts: the reminder is tagged by day, and it is shown from the open board.
+  expect(more).toContain("once-a-day");
+  expect(more).toContain("It needs the board open in a tab.");
+  // board.ts: Undo sits on the delete toast for UNDO_MS, so no number is promised.
+  expect(more).toContain("for the next few seconds");
+});

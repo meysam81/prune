@@ -24,6 +24,7 @@ export interface LandingCopy {
   hero: { chip: string; headline: string; sub: string; call: string; how: string; notes: string[] };
   get: { heading: string; cards: Card[] };
   steps: { heading: string; cards: Card[] };
+  more: { heading: string; cards: Card[] };
   privacy: {
     heading: string;
     facts: Fact[];
@@ -87,6 +88,35 @@ export function landing(sync: boolean): LandingCopy {
         {
           title: "3. Move it to Done",
           body: "Drag the card or use its menu. Todo, Doing, Done: that is the whole method.",
+        },
+      ],
+    },
+    more: {
+      heading: "The small things are there too.",
+      cards: [
+        {
+          title: "Projects",
+          body: "Keep work, home and errands apart. Every task sits in one project, and one view shows them all.",
+        },
+        {
+          title: "Notes",
+          body: "A task can hold notes for the details: the phone number, the link, the next step.",
+        },
+        {
+          title: "Keys",
+          body: "Press n to start a task from anywhere on the board. Begin the line with p1 and the priority is set as you type.",
+        },
+        {
+          title: "Undo",
+          body: "Delete the wrong task and Undo brings it back, for the next few seconds.",
+        },
+        {
+          title: "Reminders on your desktop",
+          body: "Turn on Remind me in the Data menu and the once-a-day reminder also shows as a desktop notification. It needs the board open in a tab.",
+        },
+        {
+          title: "Light and dark",
+          body: "prune follows the light or dark setting of your device.",
         },
       ],
     },

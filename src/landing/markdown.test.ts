@@ -14,12 +14,18 @@ test("the markdown copy carries every heading, card and question of the page", (
     for (const heading of [
       copy.get.heading,
       copy.steps.heading,
+      copy.more.heading,
       copy.privacy.heading,
       copy.open.heading,
       copy.faq.heading,
     ])
       expect(md, heading).toContain(`\n## ${heading}\n`);
-    for (const card of [...copy.get.cards, ...copy.steps.cards, ...copy.privacy.facts]) {
+    for (const card of [
+      ...copy.get.cards,
+      ...copy.steps.cards,
+      ...copy.more.cards,
+      ...copy.privacy.facts,
+    ]) {
       expect(md, card.title).toContain(card.title);
       expect(md, card.title).toContain(card.body);
     }
