@@ -22,6 +22,10 @@ e2e:
 e2e-sync:
     scripts/e2e-sync.sh
 
+# The built MCP server over stdio against the real API (builds both, starts and stops the API).
+e2e-mcp:
+    scripts/e2e-mcp.sh
+
 sec-secrets:
     gitleaks git --no-banner --redact
 
