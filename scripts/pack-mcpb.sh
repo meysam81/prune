@@ -5,6 +5,8 @@
 #   scripts/pack-mcpb.sh <outdir>
 # Run scripts/build-mcp.sh first. Needs zip (GitHub's runners have it).
 set -euo pipefail
+# touch and zip both read the time zone: one fixed zone keeps the dates fixed everywhere.
+export TZ=UTC
 cd "$(dirname "$0")/.."
 outdir="${1:?usage: scripts/pack-mcpb.sh <outdir>}"
 command -v zip >/dev/null || { echo "pack-mcpb: zip is not installed" >&2; exit 1; }
@@ -26,6 +28,6 @@ file="$(cd "$outdir" && pwd)/prune-mcp_$version.mcpb"
 rm -f "$file"
 # -X: no extra fields (owner, extended times). The names come sorted, one per line.
 (cd "$stage" && printf '%s\n' LICENSE THIRD_PARTY_LICENSES.txt manifest.json server/prune-mcp.js \
-  | TZ=UTC zip -X -9 -q "$file" -@)
+  | zip -X -9 -q "$file" -@)
 (cd "$outdir" && sha256sum "prune-mcp_$version.mcpb" >"prune-mcp_$version.mcpb.sha256")
 echo "pack-mcpb: $file ($(wc -c <"$file") bytes)"

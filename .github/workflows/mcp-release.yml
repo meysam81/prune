@@ -31,8 +31,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,10 +54,7 @@ jobs:
       - run: bun run build:mcp
       - run: scripts/check-mcp-bundle.sh
       - name: Pack the Claude Desktop bundle
-        id: pack
-        run: |
-          scripts/pack-mcpb.sh "$RUNNER_TEMP/mcpb"
-          echo "version=$(jq -er .version mcp/package.json)" >>"$GITHUB_OUTPUT"
+        run: scripts/pack-mcpb.sh "$RUNNER_TEMP/mcpb"
       # Exactly what npm publishes: the manifest, the README, the licence and the two built files.
       - name: Stage the npm package
         run: |
@@ -103,8 +98,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
+          VERSION="${TAG#v}"
           file="prune-mcp_$VERSION.mcpb"
           assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           held() { grep -qxF "$1" <<<"$assets"; }
@@ -150,29 +145,41 @@ jobs:
         with:
           name: npm-package
           path: package
+      # The version comes from the release tag, never from build: the package must say the same.
+      - name: The package is this release's
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [ "$(jq -er .name package/package.json)" = "@prune-day/mcp" ] \
+            || { echo "::error::package/package.json is not @prune-day/mcp"; exit 1; }
+          [ "v$(jq -er .version package/package.json)" = "$TAG" ] \
+            || { echo "::error::package/package.json is not version ${TAG#v}, the release's"; exit 1; }
       - name: npm is new enough to publish without a token
         run: |
           have=$(npm --version)
           [ "$(printf '%s\n' 11.5.1 "$have" | sort -V | head -n 1)" = 11.5.1 ] \
             || { echo "::error::npm $have is older than 11.5.1"; exit 1; }
       # The one npm command in this repository: bun cannot publish with provenance. No token:
-      # npm trades this job's OIDC identity for a short-lived one, and attaches provenance.
+      # npm trades this job's OIDC identity for a short-lived one, and attaches provenance;
+      # --provenance makes a publish without provenance fail instead of passing silently.
       # A version npm already has is left alone, so a re-run goes on to the registry entry.
       # --ignore-scripts: this job holds an id-token and no package script may run in it.
       - name: Publish
         working-directory: package
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ inputs.tag }}
         run: |
+          VERSION="${TAG#v}"
           if [ "$(npm view "@prune-day/mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
             echo "npm already has $VERSION: nothing to publish"
             exit 0
           fi
-          npm publish --access public --ignore-scripts
+          npm publish --access public --ignore-scripts --provenance
       - name: The registry has it
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ inputs.tag }}
         run: |
+          VERSION="${TAG#v}"
           for _ in 1 2 3 4 5 6; do
             if [ "$(npm view "@prune-day/mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then exit 0; fi
             sleep 10
@@ -189,6 +196,7 @@ jobs:
       contents: read
       id-token: write
     env:
+      # renovate: github-releases=modelcontextprotocol/registry
       MCP_PUBLISHER_VERSION: v1.8.23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,9 +221,10 @@ jobs:
       # package's mcpName is this entry's name: publish-npm has to have succeeded.
       - name: Publish the registry entry
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ inputs.tag }}
           SHA256: ${{ needs.attach.outputs.sha256 }}
         run: |
+          VERSION="${TAG#v}"
           # A version the registry has is left alone, as on npm: a re-run finishes.
           name=$(jq -er .name mcp/server.json)
           if curl -fsS -o /dev/null --max-time 10 "https://registry.modelcontextprotocol.io/v0/servers/${name//\//%2F}/versions/$VERSION"; then

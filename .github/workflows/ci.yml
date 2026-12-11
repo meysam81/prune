@@ -244,6 +244,8 @@ jobs:
           go-version-file: ./go.mod
       - run: bun install --frozen-lockfile
       - run: scripts/e2e-mcp.sh
+      # What a release does with the built file: a broken script fails here, not on the release.
+      - run: scripts/check-mcpb.sh "$RUNNER_TEMP/mcpb"
 
   pr-title:
     if: github.event_name == 'pull_request'

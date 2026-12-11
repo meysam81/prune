@@ -150,7 +150,8 @@ jobs:
             fi
           fi
       # The agents page names a version in its commands, so it is built only for a version the
-      # registry has. A tag from before the MCP server has neither the script nor the page.
+      # registry has. A tag from before the MCP server has neither the script nor the page, and a
+      # tag the script refuses builds without the page instead of stopping the deploy.
       - name: The MCP version, if it is published
         id: mcp
         env:
@@ -159,7 +160,7 @@ jobs:
         run: |
           version=
           if [ -n "$PUBLIC_API_URL" ] && [ -x scripts/mcp-published.sh ]; then
-            version=$(scripts/mcp-published.sh "${TAG#v}")
+            version=$(scripts/mcp-published.sh "${TAG#v}") || version=
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
       - run: bun run build
