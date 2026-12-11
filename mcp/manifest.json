@@ -19,7 +19,9 @@
     "entry_point": "server/prune-mcp.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/prune-mcp.js"],
+      "args": [
+        "${__dirname}/server/prune-mcp.js"
+      ],
       "env": {
         "PRUNE_KIT": "${user_config.recovery_kit}",
         "PRUNE_READ_ONLY": "${user_config.read_only}"
@@ -42,23 +44,61 @@
     }
   },
   "tools": [
-    { "name": "list_tasks", "description": "List and search tasks." },
-    { "name": "get_task", "description": "Read one task in full." },
-    { "name": "add_task", "description": "Add a task." },
-    { "name": "update_task", "description": "Change a task or move its card." },
-    { "name": "delete_task", "description": "Move a task to the trash." },
-    { "name": "restore_task", "description": "Restore a task from the trash." },
-    { "name": "list_projects", "description": "List projects." },
-    { "name": "add_project", "description": "Add a project." },
-    { "name": "rename_project", "description": "Rename a project." },
-    { "name": "delete_project", "description": "Move a project to the trash." },
-    { "name": "restore_project", "description": "Restore a project from the trash." }
+    {
+      "name": "list_tasks",
+      "description": "List and search tasks."
+    },
+    {
+      "name": "get_task",
+      "description": "Read one task in full."
+    },
+    {
+      "name": "add_task",
+      "description": "Add a task."
+    },
+    {
+      "name": "update_task",
+      "description": "Change a task or move its card."
+    },
+    {
+      "name": "delete_task",
+      "description": "Move a task to the trash."
+    },
+    {
+      "name": "restore_task",
+      "description": "Restore a task from the trash."
+    },
+    {
+      "name": "list_projects",
+      "description": "List projects."
+    },
+    {
+      "name": "add_project",
+      "description": "Add a project."
+    },
+    {
+      "name": "rename_project",
+      "description": "Rename a project."
+    },
+    {
+      "name": "delete_project",
+      "description": "Move a project to the trash."
+    },
+    {
+      "name": "restore_project",
+      "description": "Restore a project from the trash."
+    }
   ],
   "compatibility": {
-    "platforms": ["darwin", "win32"],
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
     "runtimes": {
       "node": ">=22.0.0"
     }
   },
-  "privacy_policies": ["https://prune.day/privacy/"]
+  "privacy_policies": [
+    "https://prune.day/privacy/"
+  ]
 }

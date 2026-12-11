@@ -124,7 +124,9 @@ steps in order:
      -f name=main -f type=branch
    ```
 
-   No secret goes in it; it exists so that npm can tell that one job from every other.
+   No secret goes in it; it exists so that npm can tell that one job from every other. Do this
+   before the first release with the switch on: GitHub creates a missing environment on first
+   use, without the branch rule.
 
 2. npm sets up tokenless publishing only for a package that exists. Publish a placeholder once,
    from any empty directory, signed in to npm as a member of the `prune-day` organisation:
@@ -136,7 +138,9 @@ steps in order:
    ```
 
 3. On npmjs.com, in the package's Settings, add a Trusted Publisher: GitHub Actions, repository
-   `meysam81/prune`, workflow filename `ci.yml`, environment `npm-publish`, publishing allowed.
+   `meysam81/prune`, workflow filename `ci.yml`, environment `npm-publish`, and under "Allowed
+   actions" tick `npm publish`: the workflow publishes directly, which npm does not allow unless
+   it is ticked. A publisher cannot be changed once it is made, only deleted and made again.
    npm checks the calling workflow's name, which is why it is `ci.yml` and not
    `mcp-release.yml`; the environment is what narrows it to the one publishing job. Do this
    shortly before the release: npm's documentation says a publisher that has not published
@@ -147,7 +151,9 @@ steps in order:
 The site shows its `/agents/` page only when the npm registry has the release's version and sync
 is on, and the bundle is attached before the package is published, so the page never links to a
 missing file. A release whose publish failed, or one made with the switch off, deploys a site
-without that page. After the first release, install the bundle in Claude Desktop once: nothing in
+without that page. Re-run a failed publish before the next release: npm refuses a version lower
+than the newest one, the build's files are kept for seven days, and a re-run also redeploys that
+release's site. After the first release, install the bundle in Claude Desktop once: nothing in
 CI can.
 
 ## Self-host

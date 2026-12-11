@@ -60,9 +60,9 @@ your Recovery Kit.
 
 ## Where it comes from
 
-Every version is built and published by this repository's CI, with npm provenance: the package
+Every release is built and published by this repository's CI, with npm provenance: the package
 page on npmjs.com names the commit and the workflow. The package is one readable file with no
-dependencies to install. The Claude Desktop bundle on each GitHub release carries the same file:
+dependencies to install. The Claude Desktop bundle on the same GitHub release carries the same file:
 
 ```sh
 gh attestation verify prune-mcp_<version>.mcpb --repo meysam81/prune
