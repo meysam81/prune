@@ -238,3 +238,36 @@ test.each([
   next = failure;
   expect(await codeOf(device.read(titles))).toBe(code);
 });
+
+// Addition (review round 1): the same three stagings as the brief's test above, but on a device
+// that has joined, so the error comes from a pull and goes through the status mapping.
+test("a newer schema, a broken envelope and a board that is not one are errors on a pull after a join", async () => {
+  const newer = await rig();
+  await newer.device.read(titles);
+  const doc = { schemaVersion: 4, projects: [], tasks: [], purged: [] } as never;
+  newer.server.rollback(
+    newer.keys.boardId,
+    await sealBoard({ doc, dek: newer.keys.dek, boardId: newer.keys.boardId, ver: 9 }),
+  );
+  expect(await codeOf(newer.device.read(titles))).toBe("update");
+
+  const broken = await rig();
+  await broken.device.read(titles);
+  const env = broken.server.board(broken.keys.boardId)!;
+  broken.server.rollback(broken.keys.boardId, { ...env, ver: env.ver + 1 });
+  expect(await codeOf(broken.device.read(titles))).toBe("integrity");
+
+  const unreadable = await rig();
+  await unreadable.device.read(titles);
+  const notABoard = { schemaVersion: 3, projects: "none" } as never;
+  unreadable.server.rollback(
+    unreadable.keys.boardId,
+    await sealBoard({
+      doc: notABoard,
+      dek: unreadable.keys.dek,
+      boardId: unreadable.keys.boardId,
+      ver: 9,
+    }),
+  );
+  expect(await codeOf(unreadable.device.read(titles))).toBe("unreadable");
+});
