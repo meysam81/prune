@@ -23,6 +23,8 @@ export function landingMarkdown(copy: LandingCopy, site: URL, links: Links): str
     bullets(copy.get.cards),
     `## ${copy.steps.heading}`,
     bullets(copy.steps.cards),
+    `## ${copy.more.heading}`,
+    bullets(copy.more.cards),
     `## ${copy.privacy.heading}`,
     bullets(copy.privacy.facts),
     `## ${copy.open.heading}`,
