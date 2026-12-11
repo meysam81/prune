@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "prune-mcp",
   "display_name": "prune",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Your AI assistant reads and changes your prune board. Runs on this computer; your board stays end-to-end encrypted.",
   "author": {
     "name": "prune",

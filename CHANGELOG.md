@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/meysam81/prune/compare/v0.5.0...v0.5.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **ci:** make the MCP release survive a slow registry and a re-run ([#33](https://github.com/meysam81/prune/issues/33)) ([0526976](https://github.com/meysam81/prune/commit/05269762691530fd4cb0bbdff9ea6284d8e59e89))
+
 ## [0.5.0](https://github.com/meysam81/prune/compare/v0.4.0...v0.5.0) (2026-12-11)
 
 
