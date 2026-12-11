@@ -40,6 +40,9 @@ export type HeldReason = keyof typeof HELD_REASON;
 export const heldNote = (r: HeldReason): string =>
   `Applied here but not yet on the sync server (${HELD_REASON[r]}). prune-mcp retries while it runs and loses the change if it stops first. Do not repeat this change.`;
 
+export const RACED_NOTE =
+  "Another device changed the board at the same moment, and its change may have replaced this one. Read it again.";
+
 /** A refusal a tool reports with one fixed sentence. Thrown only before a change is applied. */
 export class ToolError extends Error {
   constructor(

@@ -40,7 +40,7 @@ test("joining reads the board and pushes nothing", async () => {
 test("a write is saved: the server holds it and a fresh device opens it", async () => {
   const r = await rig();
   const w = await r.device.write(add("from the agent"));
-  expect(w.sync).toEqual({ sync: "saved" });
+  expect(w.sync).toEqual({ sync: "saved", raced: false });
   const opened = await openRemote(r.server.board(r.keys.boardId), r.keys);
   expect(opened.ok && parseBoardDoc(opened.doc)?.tasks.map((t) => t.title)).toEqual([
     "from the agent",
@@ -108,11 +108,26 @@ test("a write that loses the race gets a 409, merges and is saved beside the oth
   };
   const before = puts(r);
   const w = await r.device.write(add("agent"));
-  expect(w.sync).toEqual({ sync: "saved" });
+  // The merge brought the other edit in, so the board is not what this call wrote: raced.
+  expect(w.sync).toEqual({ sync: "saved", raced: true });
   expect(puts(r) - before).toBe(3); // the browser's, this device's refused one, its retry
   await r.tab.engine.syncNow();
   expect(titles(toBoard(r.browser.port.doc()))).toEqual(["agent", "browser"]);
   expect(await r.device.read(titles)).toEqual(["agent", "browser"]);
+});
+
+test("a write another device overtakes on the same task is saved, says it raced, and the other value stands", async () => {
+  const r = await rig();
+  const id = (await r.device.write(add("first"))).value;
+  const other = r.other();
+  // The other device edits the same task after this one pulled and before its PUT arrives:
+  // this PUT gets a 409, and the merge keeps the other device's later edit.
+  r.before.nextPut = async () => {
+    await other.write((d, now) => editTask(d, id, { title: "the other device's" }, now));
+  };
+  const w = await r.device.write((d, now) => editTask(d, id, { title: "the agent's" }, now));
+  expect(w.sync).toEqual({ sync: "saved", raced: true });
+  expect(await r.device.read((b) => b.tasks.get(id)!.title)).toBe("the other device's");
 });
 
 test("two calls at once are both saved", async () => {

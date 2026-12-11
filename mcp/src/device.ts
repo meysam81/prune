@@ -13,7 +13,11 @@ import { readMarker } from "../../src/sync/marker";
 import { memoryStore } from "../../src/sync/store/memory";
 import { ToolError, type Code, type HeldReason } from "./messages";
 
-export type Sync = { sync: "saved" } | { sync: "held"; reason: HeldReason };
+/**
+ * `raced`: the sync merged in another device's change made at the same moment, so the board
+ * is not what this call wrote; the other change may have replaced this one.
+ */
+export type Sync = { sync: "saved"; raced: boolean } | { sync: "held"; reason: HeldReason };
 
 export interface Device {
   /** Joins if needed, pulls, then reads. Rejects with `ToolError`. */
@@ -193,15 +197,21 @@ export function createDevice(deps: DeviceDeps): Device {
         board = draft;
         // Committed. Nothing below may reject: an error would claim nothing changed.
         let saved = false;
+        let raced = false;
         try {
+          // Taken before the sync: its merge changes `board` in place.
+          const wrote = canonicalDoc(toDoc(board));
           await engine.syncNow();
           saved = await upToDate();
+          raced = saved && canonicalDoc(toDoc(board)) !== wrote;
         } catch {
           deps.log("sync after a write threw");
         }
         return {
           value,
-          sync: saved ? { sync: "saved" } : { sync: "held", reason: heldReasonOf(engine.status()) },
+          sync: saved
+            ? { sync: "saved", raced }
+            : { sync: "held", reason: heldReasonOf(engine.status()) },
         };
       }),
 

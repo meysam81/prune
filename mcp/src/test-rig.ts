@@ -41,7 +41,19 @@ export async function rig(o: { secret?: number; kit?: Bytes } = {}) {
     now: () => ++tick,
     timers: fakeTimers(),
   });
-  return { server, browser, tab, keys, device, lines, lose, before };
+  /**
+   * A second MCP device on the same kit and server. Its clock runs 10 s ahead of the rig's
+   * (under the 30 s the clock would correct), so its edit of a record is the later one.
+   */
+  const other = () =>
+    createDevice({
+      secret: new Uint8Array(secret),
+      request: server.request,
+      log: () => undefined,
+      now: () => Date.now() + 10_000,
+      timers: fakeTimers(),
+    });
+  return { server, browser, tab, keys, device, lines, lose, before, other };
 }
 
 export type Called = { ok: true; data: Record<string, any> } | { ok: false; text: string };

@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
 import { MSG } from "../../src/board/lib/messages";
 import { INBOX_ID } from "../../src/board/lib/model";
+import { editTask } from "../../src/board/lib/ops";
 import { parseBoardDoc } from "../../src/board/lib/schema";
 import { localDate } from "../../src/board/lib/time";
 import { openRemote } from "../../src/sync/engine/open";
 import { brokenDevice } from "./device";
-import { SAY } from "./messages";
+import { RACED_NOTE, SAY } from "./messages";
 import { call, rig } from "./test-rig";
 import { answer, INSTRUCTIONS, registerTools, tools } from "./tools";
 
@@ -238,6 +239,21 @@ test("a held write says so and says not to repeat it", async () => {
   expect(held.sync_note).toContain("(offline)");
   expect(held.sync_note).toContain("Do not repeat this change.");
   expect((await ok(r.device, "list_tasks")).total).toBe(1);
+});
+
+test("a write another device overtook says so in sync_note; an ordinary write has none", async () => {
+  const r = await rig();
+  const id = (await ok(r.device, "add_task", { title: "first" })).task.id;
+  const other = r.other();
+  r.before.nextPut = async () => {
+    await other.write((d, now) => editTask(d, id, { title: "the other device's" }, now));
+  };
+  const raced = await ok(r.device, "update_task", { id, title: "the agent's" });
+  expect(raced.sync).toBe("saved");
+  expect(raced.sync_note).toBe(RACED_NOTE);
+  const plain = await ok(r.device, "update_task", { id, priority: 1 });
+  expect(plain.sync).toBe("saved");
+  expect("sync_note" in plain).toBe(false);
 });
 
 test("an unusable configuration and an unexpected throw each answer one fixed sentence", async () => {
