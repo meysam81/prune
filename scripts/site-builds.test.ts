@@ -162,7 +162,7 @@ describe("the agents page by build", () => {
       "Why it runs on your computer",
       "Assistants that only run on the web or on a phone cannot use it.",
       "Your assistant's provider sees the tasks the assistant reads.",
-      "It cannot empty the Trash, delete your board or change your Recovery Kit.",
+      "It cannot empty the trash, delete your board or change your Recovery Kit.",
       "It cannot read your tasks.",
       "That lowers the risk and does not remove it",
       "no tool gives it to the assistant",
