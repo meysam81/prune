@@ -287,7 +287,7 @@ try {
   );
   one.engine.stop();
 
-  const ro = startMcp({ PRUNE_KIT: kit, PRUNE_READ_ONLY: "1" });
+  const ro = startMcp({ PRUNE_KIT: kit, PRUNE_READ_ONLY: "yes" });
   live.push(ro);
   await ro.open();
   check(
@@ -297,9 +297,13 @@ try {
   check((await ro.call("list_tasks")).total === 3, "and reads the board");
   await ro.close();
 
-  const none = startMcp({});
+  const none = startMcp({ PRUNE_READ_ONLY: "yes" });
   live.push(none);
   await none.open();
+  check(
+    (await none.tools()).join() === "list_tasks,get_task,list_projects",
+    "read-only holds without a kit: the three read tools",
+  );
   check(
     /has no Recovery Kit/.test((await none.call("list_projects")).refused),
     "without a kit every tool says what to set",

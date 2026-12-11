@@ -28,13 +28,14 @@ async function hasEd25519(): Promise<boolean> {
 
 /**
  * Reads the four variables. Never throws: a fault is a code every tool then answers with.
- * `PRUNE_KIT` is deleted from `env` once read.
+ * `PRUNE_KIT` is deleted from `env` once read. `PRUNE_READ_ONLY` fails safe: any value but
+ * empty, `0` or `false` (trimmed, any case) means read-only.
  */
 export async function loadConfig(
   env: Record<string, string | undefined>,
   deps: ConfigDeps,
 ): Promise<Config> {
-  const readOnly = ["1", "true"].includes((env.PRUNE_READ_ONLY ?? "").trim().toLowerCase());
+  const readOnly = !["", "0", "false"].includes((env.PRUNE_READ_ONLY ?? "").trim().toLowerCase());
   const kitText = env.PRUNE_KIT;
   delete env.PRUNE_KIT;
   const kitFile = env.PRUNE_KIT_FILE?.trim();

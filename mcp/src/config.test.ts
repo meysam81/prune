@@ -56,14 +56,21 @@ test("the API origin defaults to the official one and follows the site's origin 
   }
 });
 
-test("read-only is 1 or true, and is known even when the configuration is unusable", async () => {
+test("read-only is any value but empty, 0 or false, and is known even when the configuration is unusable", async () => {
   const k = await kit();
   for (const [value, want] of [
     ["1", true],
     ["true", true],
-    [" TRUE ", true],
+    ["yes", true],
+    ["on", true],
+    ["TRUE", true],
+    [" 1 ", true],
+    ["enabled", true],
+    [undefined, false],
+    ["", false],
     ["0", false],
-    ["yes", false],
+    ["false", false],
+    ["False", false],
   ] as const) {
     expect(await loadConfig({ PRUNE_KIT: k, PRUNE_READ_ONLY: value }, deps())).toMatchObject({
       readOnly: want,
