@@ -21,16 +21,16 @@ for p in $bundled; do
 done
 # A bundled file may carry other packages inside it: the MCP SDK ships its own dependencies
 # pre-bundled and marks each with a //#region .../node_modules/.pnpm/<name>@<version>/... line
-# (a scoped name is written @scope+name there). bun names only the SDK's file, so read it.
+# (a scoped name is written @scope+name there). bun names only the SDK's file, so read it. Each
+# needs a notice at the version its marker names.
 carried=$(grep -o '^// [^ ]*node_modules/[^ ]*' "$f" | sort -u | while read -r _ m; do
   m="node_modules/${m#*node_modules/}"
   [ -f "$m" ] || fail "$m is bundled into $f but is not installed: run bun install"
   grep -o '^//#region [^ ]*/node_modules/\.pnpm/[^/]*' "$m" || true
-done | sed -E 's#.*/\.pnpm/##; s#^(@?[^@]+)@.*#\1#; s#^(@[^+]+)\+#\1/#' | sort -u)
-for p in $carried; do
-  where="add it to the second list in scripts/mcp-notices.sh, with its licence in mcp/licenses/$p.txt"
-  [ -f "mcp/licenses/$p.txt" ] || fail "$p is carried inside a bundled file but mcp/licenses/$p.txt is missing: $where"
-  grep -q -E "^${p}@[0-9]" "$n" || fail "$p is carried inside a bundled file but $n does not carry its licence: $where"
+done | sed -E 's#.*/\.pnpm/##; s#^(@?[^@]+)@([^_]+).*#\1@\2#; s#^(@[^+]+)\+#\1/#' | sort -u)
+for nv in $carried; do
+  grep -q -x -F "$nv" "$n" \
+    || fail "$nv is carried inside a bundled file but $n has no notice for it at that version: add ${nv%@*} to the second list in scripts/mcp-notices.sh and pin it to ${nv##*@} in package.json"
 done
 version=$(bun -e 'console.log(require("./mcp/package.json").version)')
 # No kit, stdin closed: it must start, say so on stderr, write nothing to stdout and exit 0.

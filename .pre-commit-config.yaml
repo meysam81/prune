@@ -15,7 +15,7 @@ repos:
       - id: check-merge-conflict
       - id: detect-private-key
       - id: end-of-file-fixer
-        exclude: &verbatim "^(LICENSE|src/assets/fonts/OFL-.*\\.txt|mcp/licenses/.*)$"
+        exclude: &verbatim "^(LICENSE|src/assets/fonts/OFL-.*\\.txt)$"
       - id: mixed-line-ending
         exclude: *verbatim
       - id: trailing-whitespace
