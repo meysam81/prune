@@ -38,6 +38,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
     steps:
       # A manual run from another branch could build that branch's workflow
       # code against a release tag: run it from main.
@@ -173,8 +175,16 @@ jobs:
           PUBLIC_POSTHOG_KEY: ${{ vars.PUBLIC_POSTHOG_KEY }}
           PUBLIC_POSTHOG_HOST: ${{ vars.PUBLIC_POSTHOG_HOST }}
           PUBLIC_MCP_VERSION: ${{ steps.mcp.outputs.version }}
+      # Named after the attempt: a re-run builds again in the same run, and deploy-pages refuses
+      # two artifacts of one name. The deploy job reads the name from this job's output, so a
+      # re-run of the deploy alone still finds the build it belongs to.
+      - id: artifact
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: echo "name=github-pages-$ATTEMPT" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          name: ${{ steps.artifact.outputs.name }}
           path: dist/
 
   # Publishes the build: no secret, no checkout, no install.
@@ -195,3 +205,5 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.build-web-prod.outputs.artifact }}
