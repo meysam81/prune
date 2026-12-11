@@ -1,11 +1,17 @@
 ---
 import LegalLayout from "../layouts/LegalLayout.astro";
+import { SITE } from "../../shared/site";
 import { clients } from "./clients";
 
 // DRAFT COPY: the owner reviews this wording.
 const version = __PRUNE_MCP__;
 if (version === null) throw new Error("the agents page was built without PUBLIC_MCP_VERSION");
-const all = clients(version);
+if (!Astro.site) throw new Error("the agents page needs the site URL");
+const api =
+  __PRUNE_API__.mode === "origin" ? __PRUNE_API__.origin : new URL("/", Astro.site).origin;
+const all = clients(version, api);
+const desktop = all.some((c) => c.id === "claude-desktop");
+const names = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(all.map((c) => c.name));
 ---
 
 <LegalLayout
@@ -15,7 +21,7 @@ const all = clients(version);
   <p>
     prune has a small server you run on your own computer. It lets an AI assistant read your board
     and change it: add tasks, move cards, tidy projects. It works with assistants that can start a
-    local program, such as Claude Code, Claude Desktop, Cursor, VS Code, Codex CLI and Gemini CLI.
+    local program, such as {names}.
   </p>
 
   <h2>Why it runs on your computer</h2>
@@ -33,12 +39,22 @@ const all = clients(version);
   </ul>
 
   <h2>Set it up</h2>
-  <p>
-    Each setup below starts version {version} of the server. Claude Desktop asks for your Recovery
-    Kit and keeps it in your system keychain. The others read it from a variable named PRUNE_KIT, so
-    the kit is not written into the assistant's configuration file. It is still on that computer,
-    wherever you set the variable; keep another copy somewhere else, as before.
-  </p>
+  {desktop ? (
+    <p>
+      Each setup below starts version {version} of the server. Claude Desktop asks for your Recovery
+      Kit and keeps it in your system keychain. The others read it from a variable named PRUNE_KIT,
+      so the kit is not written into the assistant's configuration file. It is still on that
+      computer, wherever you set the variable; keep another copy somewhere else, as before.
+    </p>
+  ) : (
+    <p>
+      Each setup below starts version {version} of the server and reads your Recovery Kit from a
+      variable named PRUNE_KIT, so the kit is not written into the assistant's configuration file.
+      It is still on that computer, wherever you set the variable; keep another copy somewhere else,
+      as before.
+    </p>
+  )}
+  {api !== SITE.api && <p>Each setup also names this copy's sync server, {api}.</p>}
   <p>
     The server reads the kit once when it starts and keeps it in memory. It does not write it
     anywhere, and no tool gives it to the assistant.
@@ -69,7 +85,8 @@ const all = clients(version);
   <p>
     Under each setup above, "Read-only setup" is the same setup with one more line. With it the
     assistant can read your board but not change it: it has three tools, list_tasks, get_task and
-    list_projects. Claude Desktop has a switch for it in the bundle's settings instead.
+    list_projects.
+    {desktop && " Claude Desktop has a switch for it in the bundle's settings instead."}
   </p>
 
   <h2>What an assistant can do</h2>
@@ -109,12 +126,20 @@ const all = clients(version);
       The sync server sees the same encrypted requests as from your browser. It can tell that the
       program is not a browser, and when your assistant is at work. It cannot read your tasks.
     </li>
-    <li>
-      The server's code comes from the npm registry, and the Claude Desktop bundle from this
-      project's releases, at the one version named on this page. As
-      <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever controls
-      that delivery could take your Recovery Kit.
-    </li>
+    {desktop ? (
+      <li>
+        The server's code comes from the npm registry, and the Claude Desktop bundle from this
+        project's releases, at the one version named on this page. As
+        <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever
+        controls that delivery could take your Recovery Kit.
+      </li>
+    ) : (
+      <li>
+        The server's code comes from the npm registry, at the one version named on this page. As
+        <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever
+        controls that delivery could take your Recovery Kit.
+      </li>
+    )}
   </ul>
 </LegalLayout>
 

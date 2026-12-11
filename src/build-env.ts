@@ -137,18 +137,25 @@ export function readOperatorEnv(env: Record<string, string | undefined>): {
 }
 
 const ERR_MCP_VERSION = "PUBLIC_MCP_VERSION must be a plain version like 1.2.3.";
+const ERR_MCP_SYNC =
+  "PUBLIC_MCP_VERSION needs PUBLIC_API_URL: the agents page is for a build with sync.";
 
 /**
  * The published version of the MCP server package the agents page names in its commands.
  * null: the build has no agents page (a copy that publishes no package must not name one).
+ * A version in a build with sync off is an error: the page is for a build with sync.
  */
-export function readMcpEnv(env: Record<string, string | undefined>): {
+export function readMcpEnv(
+  env: Record<string, string | undefined>,
+  api: ApiTarget,
+): {
   version: string | null;
   errors: string[];
 } {
   const raw = env.PUBLIC_MCP_VERSION?.trim() ?? "";
   if (!raw) return { version: null, errors: [] };
-  return /^\d+\.\d+\.\d+$/.test(raw)
-    ? { version: raw, errors: [] }
-    : { version: null, errors: [ERR_MCP_VERSION] };
+  if (!/^\d+\.\d+\.\d+$/.test(raw)) return { version: null, errors: [ERR_MCP_VERSION] };
+  return api.mode === "off"
+    ? { version: null, errors: [ERR_MCP_SYNC] }
+    : { version: raw, errors: [] };
 }

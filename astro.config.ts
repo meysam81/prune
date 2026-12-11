@@ -15,7 +15,7 @@ import {
 const publicEnv = readPublicEnv(process.env);
 const operatorEnv = readOperatorEnv(process.env);
 const analyticsEnv = readAnalyticsEnv(process.env);
-const mcpEnv = readMcpEnv(process.env);
+const mcpEnv = readMcpEnv(process.env, publicEnv.api);
 
 function buildEnv(): AstroIntegration {
   return {

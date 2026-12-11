@@ -163,13 +163,17 @@ describe("the agents page by build", () => {
     cspOf(html).find((d) => d.startsWith(`${name} `)) ?? "";
 
   test("a build that names a version has the page, the link and the llms.txt line", () => {
-    const b = buildSite({ PUBLIC_MCP_VERSION: "1.2.3" });
+    const b = buildSite({
+      PUBLIC_MCP_VERSION: "1.2.3",
+      PUBLIC_API_URL: "https://api.prune.day",
+    });
     expect(b.status, b.output).toBe(0);
     const html = read(b.out, "agents", "index.html");
     const text = textOf(html);
     expect(html.match(/@prune-day\/mcp@1\.2\.3/g)).toHaveLength(10);
     expect(text).toContain("PRUNE_READ_ONLY");
     expect(html).not.toContain("@latest");
+    expect(html).not.toContain("PRUNE_API_URL");
     // The page runs nothing and talks to nobody: no script of its own, and the privacy page's connect-src.
     expect(html).not.toContain("<script");
     const connect = directive(html, "connect-src");

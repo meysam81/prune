@@ -23,9 +23,15 @@ export function bundleUrl(version: string): string {
 
 const json = (value: unknown): string => JSON.stringify(value, null, 2);
 
-/** The `env` of a JSON setup: the kit by reference, plus the read-only switch when asked. */
-const envOf = (kit: string, readOnly: boolean): Record<string, string> =>
-  readOnly ? { PRUNE_KIT: kit, PRUNE_READ_ONLY: "1" } : { PRUNE_KIT: kit };
+/**
+ * The `env` of a JSON setup: the kit by reference, this build's own API when it has one (null:
+ * the package's default applies), plus the read-only switch when asked.
+ */
+const envOf = (kit: string, own: string | null, readOnly: boolean): Record<string, string> => ({
+  PRUNE_KIT: kit,
+  ...(own === null ? {} : { PRUNE_API_URL: own }),
+  ...(readOnly ? { PRUNE_READ_ONLY: "1" } : {}),
+});
 
 /** One builder per format, called with the flag off and on, so the two forms cannot drift. */
 const both = (build: (readOnly: boolean) => string): { code: string; readOnly: string } => ({
@@ -35,13 +41,16 @@ const both = (build: (readOnly: boolean) => string): { code: string; readOnly: s
 
 /**
  * How each client starts prune-mcp. Every form reads the kit from the environment or asks
- * for it, so no configuration file holds it; the exact version is always named.
+ * for it, so no configuration file holds it; the exact version is always named. `api` is the
+ * origin this build's board syncs with: when it is not the official one every setup names it,
+ * and the Claude Desktop bundle, which has no setting for another server, is left out.
  */
-export function clients(version: string): Client[] {
+export function clients(version: string, api: string): Client[] {
+  const own = api === SITE.api ? null : api;
   const args = ["-y", `${PACKAGE}@${version}`];
   const fromShell =
     "Put PRUNE_KIT in the environment the client starts from, for example in your shell profile.";
-  return [
+  const list: Client[] = [
     {
       id: "claude-code",
       name: "Claude Code",
@@ -49,7 +58,7 @@ export function clients(version: string): Client[] {
       file: ".mcp.json",
       ...both((ro) =>
         json({
-          mcpServers: { prune: { command: "npx", args, env: envOf("${PRUNE_KIT}", ro) } },
+          mcpServers: { prune: { command: "npx", args, env: envOf("${PRUNE_KIT}", own, ro) } },
         }),
       ),
       note: fromShell,
@@ -71,7 +80,7 @@ export function clients(version: string): Client[] {
       file: "~/.cursor/mcp.json",
       ...both((ro) =>
         json({
-          mcpServers: { prune: { command: "npx", args, env: envOf("${env:PRUNE_KIT}", ro) } },
+          mcpServers: { prune: { command: "npx", args, env: envOf("${env:PRUNE_KIT}", own, ro) } },
         }),
       ),
       note: fromShell,
@@ -89,7 +98,7 @@ export function clients(version: string): Client[] {
               command: "npx",
               args,
               tools: ["*"],
-              env: envOf("${PRUNE_KIT}", ro),
+              env: envOf("${PRUNE_KIT}", own, ro),
             },
           },
         }),
@@ -107,7 +116,9 @@ export function clients(version: string): Client[] {
           'command = "npx"',
           `args = ["-y", "${PACKAGE}@${version}"]`,
           'env_vars = ["PRUNE_KIT"]',
-          ...(ro ? ["", "[mcp_servers.prune.env]", 'PRUNE_READ_ONLY = "1"'] : []),
+          ...(own === null && !ro ? [] : ["", "[mcp_servers.prune.env]"]),
+          ...(own === null ? [] : [`PRUNE_API_URL = "${own}"`]),
+          ...(ro ? ['PRUNE_READ_ONLY = "1"'] : []),
         ].join("\n"),
       ),
       note: fromShell,
@@ -119,10 +130,11 @@ export function clients(version: string): Client[] {
       file: "~/.gemini/settings.json",
       ...both((ro) =>
         json({
-          mcpServers: { prune: { command: "npx", args, env: envOf("$PRUNE_KIT", ro) } },
+          mcpServers: { prune: { command: "npx", args, env: envOf("$PRUNE_KIT", own, ro) } },
         }),
       ),
       note: fromShell,
     },
   ];
+  return own === null ? list : list.filter((c) => c.id !== "claude-desktop");
 }
