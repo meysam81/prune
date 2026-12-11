@@ -15,15 +15,15 @@ const all = clients(version);
   <p>
     prune has a small server you run on your own computer. It lets an AI assistant read your board
     and change it: add tasks, move cards, tidy projects. It works with assistants that can start a
-    local program, such as Claude Code, Claude Desktop, Cursor, VS Code, Codex and Gemini CLI.
+    local program, such as Claude Code, Claude Desktop, Cursor, VS Code, Codex CLI and Gemini CLI.
   </p>
 
   <h2>Why it runs on your computer</h2>
   <p>
     Your synced board is encrypted with your Recovery Kit before it leaves your devices, and the
     sync server cannot read it. An assistant that runs on the web would need the server to decrypt
-    your board for it. So this server runs where your kit already is. Assistants that only run on
-    the web or on a phone cannot use it.
+    your board for it. So this server runs on your own computer, and you give it your Recovery Kit
+    there. Assistants that only run on the web or on a phone cannot use it.
   </p>
 
   <h2>What you need</h2>
@@ -34,8 +34,14 @@ const all = clients(version);
 
   <h2>Set it up</h2>
   <p>
-    Each setup below starts version {version} of the server and reads your Recovery Kit from a
-    variable named PRUNE_KIT, so the kit is not written into a configuration file.
+    Each setup below starts version {version} of the server. Claude Desktop asks for your Recovery
+    Kit and keeps it in your system keychain. The others read it from a variable named PRUNE_KIT, so
+    the kit is not written into the assistant's configuration file. It is still on that computer,
+    wherever you set the variable; keep another copy somewhere else, as before.
+  </p>
+  <p>
+    The server reads the kit once when it starts and keeps it in memory. It does not write it
+    anywhere, and no tool gives it to the assistant.
   </p>
   {all.map((c) => (
     <section class="client">
@@ -47,7 +53,13 @@ const all = clients(version);
           <a href={c.code}>Download the bundle for version {version}</a>
         </p>
       ) : (
-        <pre><code>{c.code}</code></pre>
+        <pre tabindex="0"><code>{c.code}</code></pre>
+      )}
+      {c.readOnly && (
+        <details>
+          <summary>Read-only setup</summary>
+          <pre tabindex="0"><code>{c.readOnly}</code></pre>
+        </details>
       )}
       {c.note && <p class="note">{c.note}</p>}
     </section>
@@ -55,8 +67,9 @@ const all = clients(version);
 
   <h2>Read only</h2>
   <p>
-    Set PRUNE_READ_ONLY to 1 beside PRUNE_KIT and the assistant can read the board but not change
-    it. The Claude Desktop bundle has a switch for it.
+    Under each setup above, "Read-only setup" is the same setup with one more line. With it the
+    assistant can read your board but not change it: it has three tools, list_tasks, get_task and
+    list_projects. Claude Desktop has a switch for it in the bundle's settings instead.
   </p>
 
   <h2>What an assistant can do</h2>
@@ -89,11 +102,18 @@ const all = clients(version);
     </li>
     <li>
       Text inside a task can try to steer an assistant. The server tells the assistant never to
-      follow it, and gives it no way to delete anything for good.
+      follow it. That lowers the risk and does not remove it: a steered assistant can still change
+      any task or move it to the Trash. It cannot empty the Trash or delete your board.
     </li>
     <li>
       The sync server sees the same encrypted requests as from your browser. It can tell that the
       program is not a browser, and when your assistant is at work. It cannot read your tasks.
+    </li>
+    <li>
+      The server's code comes from the npm registry, and the Claude Desktop bundle from this
+      project's releases, at the one version named on this page. As
+      <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever controls
+      that delivery could take your Recovery Kit.
     </li>
   </ul>
 </LegalLayout>
@@ -114,6 +134,16 @@ const all = clients(version);
   .note {
     font-size: var(--text-15);
     color: var(--color-text-muted);
+  }
+
+  summary {
+    font-size: var(--text-15);
+    color: var(--color-text-muted);
+    cursor: pointer;
+  }
+
+  details pre {
+    margin-top: var(--space-2);
   }
 
   pre {

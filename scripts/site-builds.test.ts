@@ -167,13 +167,17 @@ describe("the agents page by build", () => {
     expect(b.status, b.output).toBe(0);
     const html = read(b.out, "agents", "index.html");
     const text = textOf(html);
-    expect(html.match(/@prune-day\/mcp@1\.2\.3/g)).toHaveLength(5);
+    expect(html.match(/@prune-day\/mcp@1\.2\.3/g)).toHaveLength(10);
+    expect(text).toContain("PRUNE_READ_ONLY");
     expect(html).not.toContain("@latest");
-    // The page runs nothing and talks to nobody: no script, and the privacy page's connect-src.
+    // The page runs nothing and talks to nobody: no script of its own, and the privacy page's connect-src.
     expect(html).not.toContain("<script");
-    expect(directive(html, "connect-src")).toBe(
-      directive(read(b.out, "privacy", "index.html"), "connect-src"),
-    );
+    const connect = directive(html, "connect-src");
+    const privacyConnect = directive(read(b.out, "privacy", "index.html"), "connect-src");
+    expect(connect).not.toBe("");
+    expect(privacyConnect).not.toBe("");
+    expect(connect).toBe(privacyConnect);
+    expect(directive(html, "script-src")).not.toBe("");
     expect(directive(html, "script-src")).not.toContain("unsafe");
     for (const s of [
       "Why it runs on your computer",
@@ -181,6 +185,8 @@ describe("the agents page by build", () => {
       "Your assistant's provider sees the tasks the assistant reads.",
       "It cannot empty the Trash, delete your board or change your Recovery Kit.",
       "It cannot read your tasks.",
+      "That lowers the risk and does not remove it",
+      "no tool gives it to the assistant",
     ])
       expect(text, s).toContain(s);
     expect(read(b.out, "index.html")).toContain('href="/agents/"');
