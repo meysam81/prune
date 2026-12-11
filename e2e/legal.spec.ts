@@ -84,6 +84,16 @@ for (const path of ["/", "/app/", "/404.html"]) {
     );
     await expect(footer.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms/");
     await expect(footer.getByRole("link", { name: "Source" })).toHaveAttribute("href", SOURCE);
+    await expect(footer.getByRole("link", { name: "Sponsor" })).toHaveAttribute(
+      "href",
+      "https://github.com/sponsors/meysam81",
+    );
+    if (path === "/") {
+      await page.setViewportSize({ width: 360, height: 740 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    }
   });
 }
 

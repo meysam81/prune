@@ -205,3 +205,8 @@ cosign verify ghcr.io/meysam81/prune:v<version> \
 ```
 
 The API-only image is signed the same way, under its own tag: `cosign verify ghcr.io/meysam81/prune:v<version>-api` with the same issuer and identity.
+
+---
+
+If prune keeps your week calm, a [star](https://github.com/meysam81/prune) helps other people find
+it. If you want to back the work, you can [sponsor it](https://github.com/sponsors/meysam81).

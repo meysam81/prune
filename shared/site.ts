@@ -1,6 +1,7 @@
 export const SITE = {
   name: "prune",
   source: "https://github.com/meysam81/prune",
+  sponsor: "https://github.com/sponsors/meysam81",
   /** The official sync API: what the `@prune-day/mcp` package talks to unless told otherwise. */
   api: "https://api.prune.day",
   /** The board page's description: true in every build (with sync, a board leaves the browser). */
