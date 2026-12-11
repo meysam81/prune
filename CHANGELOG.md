@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.0](https://github.com/meysam81/prune/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **mcp:** a local MCP server for AI agents ([#27](https://github.com/meysam81/prune/issues/27)) ([9097dbd](https://github.com/meysam81/prune/commit/9097dbdefcdbe655527e2db3718a1d8b10cc17e0))
+* **mcp:** publish the local MCP server on each release ([#29](https://github.com/meysam81/prune/issues/29)) ([684e1ec](https://github.com/meysam81/prune/commit/684e1ec2c652fa1cc211cec646d1cb0d04e9c45e))
+* **web:** a sponsor link in the footer ([#30](https://github.com/meysam81/prune/issues/30)) ([2e5dc65](https://github.com/meysam81/prune/commit/2e5dc65f4ad27846250bca2f62c644c816e9f2a8))
+* **web:** the landing page names projects, notes, keys, undo, desktop reminders and dark mode ([#31](https://github.com/meysam81/prune/issues/31)) ([99b6832](https://github.com/meysam81/prune/commit/99b68320dc69d363f711f54a15d8065f03779d74))
+
 ## [0.4.0](https://github.com/meysam81/prune/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 
