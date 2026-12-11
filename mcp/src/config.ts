@@ -1,9 +1,10 @@
+import { SITE } from "../../shared/site";
 import { readPublicEnv } from "../../src/build-env";
 import type { Bytes } from "../../src/sync/crypto/bytes";
 import { parseKit } from "../../src/sync/crypto/kit";
 import type { Code } from "./messages";
 
-export const DEFAULT_API = "https://api.prune.day";
+export const DEFAULT_API = SITE.api;
 const MIN_NODE = 22;
 
 export type Config =

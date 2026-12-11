@@ -21,24 +21,24 @@ just release-check  # snapshot-build the release binaries and check the host's o
 
 ## Environment
 
-| Variable                  | Used by        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SITE_URL`                | build          | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`.                                                                                                                                                                                                                                                                                           |
-| `PUBLIC_API_URL`          | build          | The sync API's origin, read at build time by the site: an `https` origin (the API on another origin), the literal `same-origin` (the site and the API share an origin, which the default Docker image builds with), or unset (sync stays hidden). A value in a `.env` file is ignored; only the build environment counts.                                                                                                                                                           |
-| `PUBLIC_OPERATOR_NAME`    | build          | Who runs this copy of prune, printed on the privacy and terms pages. Set all three operator variables or none; with none the pages say "This copy of prune has no operator configured." A partial set stops the build. Only a build that names its operator asks to be found: without one every page carries `noindex`, `robots.txt` closes the markdown and `llms.txt` copies, and no sitemap is written, so a self-hosted copy does not compete with the official site in search. |
-| `PUBLIC_CONTACT_EMAIL`    | build          | The address the pages tell people to write to.                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `PUBLIC_OPERATOR_DETAILS` | build          | The operator's registry code and address, as one line.                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `PUBLIC_POSTHOG_KEY`      | build          | Turns on visit statistics: the PostHog project key (`phc_...`). Set it with `PUBLIC_POSTHOG_HOST` or not at all; one without the other stops the build. Unset, the build contains no analytics code and the privacy page says "No analytics."                                                                                                                                                                                                                                       |
-| `PUBLIC_POSTHOG_HOST`     | build          | The origin that receives the visit statistics, `https://<host>`: a PostHog reverse proxy or PostHog itself. The only origin added to the page's `connect-src`; no code is loaded from it.                                                                                                                                                                                                                                                                                           |
-| `PUBLIC_MCP_VERSION`      | build          | The published version of the `@prune-day/mcp` package, `X.Y.Z`. Set: the build has the `/agents/` page, whose setup commands name exactly this version, and the footer links to it. Unset: the build has no agents page. Needs `PUBLIC_API_URL`: without it the build stops. When that API is not the official one, the setups name it and the Claude Desktop bundle is not offered. Anything but a plain version stops the build.                                                  |
-| `PRUNE_LISTEN`            | `prune server` | Address to listen on, `host:port` with an explicit host. Default `127.0.0.1:8080`.                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `PRUNE_DB_PATH`           | `prune server` | Path of the SQLite database file, created (mode 0600) when missing. Required. A plain file path: not `:memory:`, not a `file:` URI.                                                                                                                                                                                                                                                                                                                                                 |
-| `PRUNE_WEB_ORIGIN`        | `prune server` | Optional. The site's origin when it is served elsewhere than the API (`https://prune.day`, or `http://localhost[:port]` for development): turns CORS on for exactly that origin. Unset means same origin and no CORS headers.                                                                                                                                                                                                                                                       |
-| `PRUNE_TRUSTED_PROXIES`   | `prune server` | Optional. Comma-separated CIDRs (`127.0.0.0/8,::1/128`; a bare address is refused) of the reverse proxies in front of the server. Behind a proxy, list the proxy's range or every user shares one rate limit.                                                                                                                                                                                                                                                                       |
-| `PRUNE_MAX_BOARDS`        | `prune server` | Most boards the instance stores; beyond it new boards get `507`. Default `2000`.                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `PRUNE_ALTCHA_COST`       | `prune server` | Work a client does to create a board (PBKDF2 iterations). `0` means the built-in default, otherwise `1000` to `50000`; anything else stops start-up.                                                                                                                                                                                                                                                                                                                                |
-| `PRUNE_LOG_LEVEL`         | `prune server` | Log level: `debug`, `info`, `warn`, `error` or `critical`. Default `info`. Any other value stops start-up.                                                                                                                                                                                                                                                                                                                                                                          |
-| `NO_COLOR`                | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                                                                                                                                                                                                                                                                                                                       |
+| Variable                  | Used by        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SITE_URL`                | build          | Public origin, `https://<host>`. Required for `bun run build`. `http://localhost` or `http://127.0.0.1` is accepted for local builds. Dev and preview default to `http://localhost:4321`.                                                                                                                                                                                                                                                                                                                                      |
+| `PUBLIC_API_URL`          | build          | The sync API's origin, read at build time by the site: an `https` origin (the API on another origin), the literal `same-origin` (the site and the API share an origin, which the default Docker image builds with), or unset (sync stays hidden). A value in a `.env` file is ignored; only the build environment counts.                                                                                                                                                                                                      |
+| `PUBLIC_OPERATOR_NAME`    | build          | Who runs this copy of prune, printed on the privacy and terms pages. Set all three operator variables or none; with none the pages say "This copy of prune has no operator configured." A partial set stops the build. Only a build that names its operator asks to be found: without one every page carries `noindex`, `robots.txt` closes the markdown and `llms.txt` copies, and no sitemap is written, so a self-hosted copy does not compete with the official site in search.                                            |
+| `PUBLIC_CONTACT_EMAIL`    | build          | The address the pages tell people to write to.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `PUBLIC_OPERATOR_DETAILS` | build          | The operator's registry code and address, as one line.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `PUBLIC_POSTHOG_KEY`      | build          | Turns on visit statistics: the PostHog project key (`phc_...`). Set it with `PUBLIC_POSTHOG_HOST` or not at all; one without the other stops the build. Unset, the build contains no analytics code and the privacy page says "No analytics."                                                                                                                                                                                                                                                                                  |
+| `PUBLIC_POSTHOG_HOST`     | build          | The origin that receives the visit statistics, `https://<host>`: a PostHog reverse proxy or PostHog itself. The only origin added to the page's `connect-src`; no code is loaded from it.                                                                                                                                                                                                                                                                                                                                      |
+| `PUBLIC_MCP_VERSION`      | build          | The published version of the `@prune-day/mcp` package, `X.Y.Z`. Set: the build has the `/agents/` page, whose setup commands name exactly this version, and the footer links to it. Unset: the build has no agents page. Needs `PUBLIC_API_URL`: without it the build stops. When that API is not the official one, the setups name it and the Claude Desktop bundle is not offered. Anything but a plain version stops the build. The official deploy sets it itself, only when the registry has that version and sync is on. |
+| `PRUNE_LISTEN`            | `prune server` | Address to listen on, `host:port` with an explicit host. Default `127.0.0.1:8080`.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `PRUNE_DB_PATH`           | `prune server` | Path of the SQLite database file, created (mode 0600) when missing. Required. A plain file path: not `:memory:`, not a `file:` URI.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `PRUNE_WEB_ORIGIN`        | `prune server` | Optional. The site's origin when it is served elsewhere than the API (`https://prune.day`, or `http://localhost[:port]` for development): turns CORS on for exactly that origin. Unset means same origin and no CORS headers.                                                                                                                                                                                                                                                                                                  |
+| `PRUNE_TRUSTED_PROXIES`   | `prune server` | Optional. Comma-separated CIDRs (`127.0.0.0/8,::1/128`; a bare address is refused) of the reverse proxies in front of the server. Behind a proxy, list the proxy's range or every user shares one rate limit.                                                                                                                                                                                                                                                                                                                  |
+| `PRUNE_MAX_BOARDS`        | `prune server` | Most boards the instance stores; beyond it new boards get `507`. Default `2000`.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `PRUNE_ALTCHA_COST`       | `prune server` | Work a client does to create a board (PBKDF2 iterations). `0` means the built-in default, otherwise `1000` to `50000`; anything else stops start-up.                                                                                                                                                                                                                                                                                                                                                                           |
+| `PRUNE_LOG_LEVEL`         | `prune server` | Log level: `debug`, `info`, `warn`, `error` or `critical`. Default `info`. Any other value stops start-up.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `NO_COLOR`                | `prune server` | Set to any non-empty value to turn colour off in logs ([no-color.org](https://no-color.org)).                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ### Sync API
 
@@ -58,6 +58,31 @@ Board requests carry `Authorization: Prune-Sig id=…, t=…, d=…, sig=…[, k
 ### Probes
 
 `/healthz` and `/metrics` answer only a direct loopback connection that carries none of the proxy headers (`Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-*`, `X-Client-*`, `CF-*`, `True-Client-*`). Behind a reverse proxy on the same host they stay closed. Containers and orchestrators use `prune healthcheck`, which probes the public `/readyz`. Every `/api/v1` request body is capped at 16 KiB unless a route sets its own cap.
+
+## Agents
+
+`mcp/` is a local [MCP](https://modelcontextprotocol.io) server: an AI assistant on your own
+computer reads and changes a synced board through it, with your Recovery Kit. It is one more
+device, so the server still stores only ciphertext. Setup for each assistant is on the site's
+`/agents/` page; the package is [`@prune-day/mcp`](https://www.npmjs.com/package/@prune-day/mcp).
+
+<!-- x-release-please-start-version -->
+
+```sh
+PRUNE_KIT="your Recovery Kit" npx -y @prune-day/mcp@0.4.0
+```
+
+<!-- x-release-please-end -->
+
+| Variable          | Meaning                                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PRUNE_KIT`       | The Recovery Kit. Read once, then removed from the process's environment. Never an argument: arguments show in `ps`.                                            |
+| `PRUNE_KIT_FILE`  | Instead of `PRUNE_KIT`: the path of a file holding the kit. Set exactly one of the two.                                                                         |
+| `PRUNE_API_URL`   | The sync API's origin: an https origin, or `http://localhost` or `http://127.0.0.1` with any port. Default `https://api.prune.day`; set it for a copy you host. |
+| `PRUNE_READ_ONLY` | Any value but `0` or `false` (or empty): the tools that change the board are not offered.                                                                       |
+
+It needs Node.js 22 or newer. It keeps nothing on disk, logs only to stderr, and talks to no
+host but the sync API. It cannot create or delete a board, empty the trash or change the kit.
 
 ## Launch
 
@@ -80,6 +105,56 @@ The deploy refuses to run unless `SITE_URL` and, when set, `PUBLIC_API_URL` are 
 Visit statistics are optional and off by default. Set the repository variables `PUBLIC_POSTHOG_KEY` and `PUBLIC_POSTHOG_HOST` to turn them on: the site then sends a pageview, a page-leave and load timings for each page to that host, with PostHog's cookieless mode (no cookie, nothing in browser storage; "Cookieless server hash mode" must be enabled in the PostHog project, or PostHog drops the events). Clicks, typed text, session recordings and feature flags are never sent. The PostHog code is bundled with the site, and the privacy page describes the statistics only in such a build.
 
 Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 minutes for the API to report that release's version at `/api/v1/version`. If it never does, that release's site is not deployed.
+
+### The MCP server
+
+A release publishes `mcp/` three ways (a Claude Desktop bundle on the GitHub release, the npm
+package `@prune-day/mcp`, an entry in the MCP Registry), and only once the owner has done these
+steps in order:
+
+1. Create the GitHub environment the publishing job runs in, usable from `main` only. In the
+   repository's Settings, Environments: New environment `npm-publish`; under "Deployment branches
+   and tags" choose "Selected branches and tags" and add the branch `main`. Or:
+
+   ```sh
+   gh api -X PUT repos/meysam81/prune/environments/npm-publish \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/meysam81/prune/environments/npm-publish/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+
+   No secret goes in it; it exists so that npm can tell that one job from every other. Do this
+   before the first release with the switch on: GitHub creates a missing environment on first
+   use, without the branch rule.
+
+2. npm sets up tokenless publishing only for a package that exists. Publish a placeholder once,
+   from any empty directory, signed in to npm as a member of the `prune-day` organisation:
+
+   ```sh
+   printf '%s\n' '{"name":"@prune-day/mcp","version":"0.0.0","description":"Placeholder. The first release follows.","license":"AGPL-3.0-only"}' >package.json
+   npm publish --access public
+   npm deprecate @prune-day/mcp@0.0.0 "Placeholder. Use the latest release."
+   ```
+
+3. On npmjs.com, in the package's Settings, add a Trusted Publisher: GitHub Actions, repository
+   `meysam81/prune`, workflow filename `ci.yml`, environment `npm-publish`, and under "Allowed
+   actions" tick `npm publish`: the workflow publishes directly, which npm does not allow unless
+   it is ticked. A publisher cannot be changed once it is made, only deleted and made again.
+   npm checks the calling workflow's name, which is why it is `ci.yml` and not
+   `mcp-release.yml`; the environment is what narrows it to the one publishing job. Do this
+   shortly before the release: npm's documentation says a publisher that has not published
+   within two days expires.
+4. `gh variable set MCP_PUBLISH --body true`. It is the kill switch: unset or anything but
+   `true` and a release publishes none of the three.
+
+The site shows its `/agents/` page only when the npm registry has the release's version and sync
+is on, and the bundle is attached before the package is published, so the page never links to a
+missing file. A release whose publish failed, or one made with the switch off, deploys a site
+without that page. Re-run a failed publish before the next release: npm refuses a version lower
+than the newest one, the build's files are kept for seven days, and a re-run also redeploys that
+release's site. After the first release, install the bundle in Claude Desktop once: nothing in
+CI can.
 
 ## Self-host
 

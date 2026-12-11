@@ -1,6 +1,27 @@
 {
   "name": "@prune-day/mcp",
   "version": "0.4.0",
-  "private": true,
-  "type": "module"
+  "description": "A local MCP server for prune, the personal kanban board: your AI agent reads and changes your end-to-end encrypted board, on your own machine.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "bin": {
+    "prune-mcp": "dist/prune-mcp.js"
+  },
+  "files": [
+    "dist/prune-mcp.js",
+    "dist/THIRD_PARTY_LICENSES.txt"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/meysam81/prune.git",
+    "directory": "mcp"
+  },
+  "homepage": "https://prune.day/agents/",
+  "mcpName": "io.github.meysam81/prune",
+  "publishConfig": {
+    "access": "public"
+  }
 }

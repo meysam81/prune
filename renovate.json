@@ -51,6 +51,18 @@
       "description": "go-auth is bumped by hand, together with the code that uses it",
       "matchDepNames": ["github.com/meysam81/go-auth/v2"],
       "enabled": false
+    },
+    {
+      "description": "The packages the MCP SDK carries inside its own files are pinned to the versions it carries, and are moved by hand when the SDK moves",
+      "matchDepNames": [
+        "ajv",
+        "ajv-formats",
+        "fast-deep-equal",
+        "fast-uri",
+        "json-schema-traverse",
+        "content-type"
+      ],
+      "enabled": false
     }
   ],
   "rebaseWhen": "conflicted",

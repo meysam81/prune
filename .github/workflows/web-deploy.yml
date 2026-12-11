@@ -149,6 +149,20 @@ jobs:
               exit 1
             fi
           fi
+      # The agents page names a version in its commands, so it is built only for a version the
+      # registry has. A tag from before the MCP server has neither the script nor the page, and a
+      # tag the script refuses builds without the page instead of stopping the deploy.
+      - name: The MCP version, if it is published
+        id: mcp
+        env:
+          TAG: ${{ inputs.tag }}
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+        run: |
+          version=
+          if [ -n "$PUBLIC_API_URL" ] && [ -x scripts/mcp-published.sh ]; then
+            version=$(scripts/mcp-published.sh "${TAG#v}") || version=
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
       - run: bun run build
         env:
           SITE_URL: ${{ vars.SITE_URL }}
@@ -158,6 +172,7 @@ jobs:
           PUBLIC_OPERATOR_DETAILS: ${{ vars.PUBLIC_OPERATOR_DETAILS }}
           PUBLIC_POSTHOG_KEY: ${{ vars.PUBLIC_POSTHOG_KEY }}
           PUBLIC_POSTHOG_HOST: ${{ vars.PUBLIC_POSTHOG_HOST }}
+          PUBLIC_MCP_VERSION: ${{ steps.mcp.outputs.version }}
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist/

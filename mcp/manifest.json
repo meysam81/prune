@@ -1,0 +1,104 @@
+{
+  "manifest_version": "0.3",
+  "name": "prune-mcp",
+  "display_name": "prune",
+  "version": "0.4.0",
+  "description": "Your AI assistant reads and changes your prune board. Runs on this computer; your board stays end-to-end encrypted.",
+  "author": {
+    "name": "prune",
+    "url": "https://prune.day"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/meysam81/prune"
+  },
+  "homepage": "https://prune.day/agents/",
+  "license": "AGPL-3.0-only",
+  "server": {
+    "type": "node",
+    "entry_point": "server/prune-mcp.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/prune-mcp.js"
+      ],
+      "env": {
+        "PRUNE_KIT": "${user_config.recovery_kit}",
+        "PRUNE_READ_ONLY": "${user_config.read_only}"
+      }
+    }
+  },
+  "user_config": {
+    "recovery_kit": {
+      "type": "string",
+      "title": "Recovery Kit",
+      "description": "The Recovery Kit of your synced board. It is kept in your system keychain and given only to this program.",
+      "sensitive": true,
+      "required": true
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read only",
+      "description": "Let the assistant read the board but not change it.",
+      "default": false
+    }
+  },
+  "tools": [
+    {
+      "name": "list_tasks",
+      "description": "List and search tasks."
+    },
+    {
+      "name": "get_task",
+      "description": "Read one task in full."
+    },
+    {
+      "name": "add_task",
+      "description": "Add a task."
+    },
+    {
+      "name": "update_task",
+      "description": "Change a task or move its card."
+    },
+    {
+      "name": "delete_task",
+      "description": "Move a task to the trash."
+    },
+    {
+      "name": "restore_task",
+      "description": "Restore a task from the trash."
+    },
+    {
+      "name": "list_projects",
+      "description": "List projects."
+    },
+    {
+      "name": "add_project",
+      "description": "Add a project."
+    },
+    {
+      "name": "rename_project",
+      "description": "Rename a project."
+    },
+    {
+      "name": "delete_project",
+      "description": "Move a project to the trash."
+    },
+    {
+      "name": "restore_project",
+      "description": "Restore a project from the trash."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32"
+    ],
+    "runtimes": {
+      "node": ">=22.0.0"
+    }
+  },
+  "privacy_policies": [
+    "https://prune.day/privacy/"
+  ]
+}

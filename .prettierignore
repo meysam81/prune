@@ -3,3 +3,4 @@ dist/
 .astro/
 LICENSE
 .goreleaser-dist/
+mcp/manifest.json

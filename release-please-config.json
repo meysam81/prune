@@ -60,7 +60,13 @@
     ".": {
       "include-component-in-tag": false,
       "initial-version": "0.1.0",
-      "release-type": "go"
+      "release-type": "go",
+      "extra-files": [
+        { "type": "json", "path": "mcp/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "mcp/manifest.json", "jsonpath": "$.version" },
+        { "type": "generic", "path": "README.md" },
+        { "type": "generic", "path": "mcp/README.md" }
+      ]
     }
   }
 }
