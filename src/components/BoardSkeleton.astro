@@ -1,0 +1,137 @@
+---
+// The board's outline, shown until its island has loaded: the task box, the summary line and
+// the three columns. Heights are the real board's, measured on an empty board: 66 + 20 + 44px
+// from 600px up; on a phone the task box wraps to 118px, its hint to two lines and the toolbar
+// to two rows (e2e/shell.spec.ts holds the columns to where the outline drew them).
+const CARDS = [3, 2, 2];
+---
+
+<div class="skeleton" aria-busy="true">
+  <p class="sr-only" role="status">
+    Loading your board…
+  </p>
+  <div class="quick">
+    <div class="sk bar"></div>
+    <div class="sk line line--hint"></div>
+  </div>
+  <div class="toolbar">
+    <div class="sk line line--summary"></div>
+    <div class="sk line line--tools"></div>
+  </div>
+  <div class="columns">
+    {CARDS.map((cards) => (
+      <div class="sk-column">
+        <div class="sk title" />
+        {Array.from({ length: cards }, () => (
+          <div class="sk card" />
+        ))}
+      </div>
+    ))}
+  </div>
+</div>
+
+<style>
+  .skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+
+  .quick {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .bar {
+    height: 66px;
+    border-radius: var(--radius-group);
+  }
+
+  .line {
+    height: 20px;
+    border-radius: var(--radius-chip);
+  }
+
+  .line--hint {
+    width: min(360px, 80%);
+    margin-left: 10px;
+  }
+
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--touch);
+  }
+
+  .line--summary {
+    width: min(240px, 50%);
+  }
+
+  .line--tools {
+    width: min(150px, 30%);
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+  }
+
+  .sk-column {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: var(--radius-well);
+    background: var(--column-bg);
+  }
+
+  .sk-column .sk {
+    background: var(--color-bg);
+  }
+
+  .title {
+    width: 80px;
+    height: 24px;
+    margin: 6px 8px 8px;
+    border-radius: var(--radius-chip);
+  }
+
+  .card {
+    height: 96px;
+  }
+
+  @media (max-width: 599px) {
+    .bar {
+      height: 118px;
+    }
+
+    .toolbar {
+      flex-direction: column;
+      align-items: stretch;
+      min-height: 77px;
+    }
+
+    .line--tools {
+      align-self: flex-end;
+      margin-block: var(--space-3);
+    }
+  }
+
+  @media (max-width: 559px) {
+    .line--hint {
+      height: 39px;
+      border-radius: var(--radius-control);
+    }
+  }
+
+  @media (min-width: 768px) {
+    .columns {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+</style>

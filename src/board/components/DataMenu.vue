@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { confirm } from "../lib/confirm";
 import { saveFile } from "../lib/download";
 import { LIMITS } from "../lib/model";
 import { MSG } from "../lib/messages";
@@ -10,11 +11,7 @@ import ActionMenu, { type MenuItem } from "./ActionMenu.vue";
 const store = useBoardStore();
 const sync = __PRUNE_SYNC__ ? useSyncStore() : null;
 const fileInput = ref<HTMLInputElement | null>(null);
-
-function exportDue(): void {
-  const file = store.exportDue();
-  if (file) saveFile(file.filename, file.text, "text/calendar");
-}
+const menu = ref<InstanceType<typeof ActionMenu> | null>(null);
 
 function exportJson(): void {
   const { filename, json } = store.exportData();
@@ -39,9 +36,12 @@ async function onPick(e: Event): Promise<void> {
   if (error && error !== MSG.saveFailed) store.notify(error);
 }
 
-function purge(): void {
+async function purge(): Promise<void> {
   const { tasks, projects } = store.pendingPurge;
-  if (window.confirm(MSG.confirmPurge(tasks, projects, sync?.isOn ?? false))) store.purgeDeleted();
+  const yes = await confirm(MSG.confirmPurge(tasks, projects, sync?.isOn ?? false));
+  if (yes) store.purgeDeleted();
+  // The item that asked is gone with the menu: focus goes back to the menu's button.
+  menu.value?.focus();
 }
 
 /** `setDesktopReminder` is the first thing this runs: the permission prompt belongs to the click. */
@@ -55,18 +55,20 @@ const items = computed<MenuItem[]>(() => {
   const { tasks, projects } = store.pendingPurge;
   return [
     { label: "Export", onSelect: exportJson },
-    { label: MSG.due.exportDue, onSelect: exportDue, disabled: store.dueExportCount === 0 },
     { label: "Import", onSelect: () => fileInput.value?.click(), disabled: !store.canEdit },
     {
-      label: "Remove deleted tasks permanently…",
-      onSelect: purge,
+      label: MSG.emptyTrash,
+      onSelect: () => void purge(),
       disabled: !store.canEdit || (tasks === 0 && projects === 0),
+      hint: tasks + projects > 0 ? String(tasks + projects) : undefined,
+      divider: true,
     },
     ...(store.desktopSupported
       ? [
           {
             label: store.desktopOn ? MSG.due.stopRemind : MSG.due.remindMe,
             onSelect: () => void toggleReminders(),
+            divider: true,
           },
         ]
       : []),
@@ -77,11 +79,7 @@ const items = computed<MenuItem[]>(() => {
 <template>
   <div class="data">
     <p v-if="store.exportReminder" class="pill">{{ store.exportReminder }}</p>
-    <ActionMenu label="Data" visible-label :items="items">
-      <template #footer>
-        <p class="help">{{ MSG.safariHelp }}</p>
-      </template>
-    </ActionMenu>
+    <ActionMenu ref="menu" label="Data" visible-label :items="items" />
     <input
       ref="fileInput"
       type="file"
@@ -106,15 +104,5 @@ const items = computed<MenuItem[]>(() => {
   background: var(--color-notice-bg);
   color: var(--color-notice-text);
   font-size: var(--text-13);
-}
-
-.help {
-  max-width: 260px;
-  margin: 0;
-  padding: 8px 14px 10px;
-  font-size: var(--text-13);
-  line-height: 1.5;
-  opacity: 0.75;
-  white-space: normal;
 }
 </style>

@@ -533,11 +533,11 @@ describe("tasks", () => {
 
   test("the purge confirmation says an edit from another device brings a record back only with sync on", () => {
     expect(
-      MSG.confirmPurge(2, 1, true).endsWith(
+      MSG.confirmPurge(2, 1, true).body.endsWith(
         "A task edited on another device after this comes back.",
       ),
     ).toBe(true);
-    expect(MSG.confirmPurge(2, 1, false)).not.toContain("another device");
+    expect(MSG.confirmPurge(2, 1, false).body).not.toContain("another device");
   });
 });
 
@@ -1260,48 +1260,5 @@ describe("the daily reminder", () => {
       expect(await s.setDesktopReminder(false)).toBe("off");
       expect(storedPrefs(kv).remind).toBe(false);
     });
-  });
-});
-
-describe("exportDue", () => {
-  const dt = (due: string | null, over: Partial<Task> = {}) => makeTask({ due, ...over });
-
-  test("null with no qualifying task; ignores done, deleted and undated", () => {
-    const { kv } = storage({
-      [KEYS.board]: boardText([
-        dt(null),
-        dt("2026-12-15", { status: "done", completedAt: iso(T0), startedAt: iso(T0) }),
-        dt("2026-12-15", { deletedAt: iso(T0 + 1), updatedAt: iso(T0 + 1) }),
-      ]),
-    });
-    const s = tab(kv);
-    expect(s.dueExportCount).toBe(0);
-    expect(s.exportDue()).toBeNull();
-  });
-
-  test("includes tasks of every project whatever the view; named by today's date", () => {
-    const work = makeProject({ name: "Work" });
-    const a = dt("2026-12-20", { title: "in inbox" });
-    const b = dt("2026-12-18", { title: "in work", projectId: work.id });
-    const { kv } = storage({ [KEYS.board]: boardText([a, b], [work]) });
-    // The device clock names the file, not the injected board clock (a day behind here).
-    vi.setSystemTime(T0 + DAY);
-    const s = tab(kv);
-    s.setView(work.id);
-    const out = s.exportDue()!;
-    expect(out.filename).toBe("prune-due-2026-12-02.ics");
-    expect(out.text.match(/BEGIN:VEVENT/g)).toHaveLength(2);
-    expect(s.dueExportCount).toBe(2);
-  });
-
-  test("leaves lastExportAt and the export reminder alone", () => {
-    const { kv } = storage({ [KEYS.board]: boardText([dt("2026-12-20")]) });
-    const s = tab(kv);
-    const reminder = s.exportReminder;
-    const set = vi.spyOn(kv, "set");
-    s.exportDue();
-    expect(set).not.toHaveBeenCalled();
-    expect(s.prefs.lastExportAt).toBeNull();
-    expect(s.exportReminder).toBe(reminder);
   });
 });

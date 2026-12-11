@@ -10,7 +10,7 @@ test("every verbatim string is exactly as the spec has it", () => {
     stopped: "Sync stopped on this device; enter your Recovery Kit",
   });
   expect(M.pause["too-large"]).toBe(
-    "Your board is too large to sync. Remove deleted tasks permanently or shorten long notes.",
+    "Your board is too large to sync. Empty the trash from the Data menu or shorten long notes.",
   );
   expect(M.pause.update).toBe("Update prune to keep syncing");
   expect(M.pause.integrity).toBe("The synced data failed its integrity check");

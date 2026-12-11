@@ -1,0 +1,167 @@
+---
+import Logo from "./Logo.vue";
+import { SITE } from "../../shared/site";
+
+interface Props {
+  /** The board page: its island puts the project and sync controls into `#header-tools`. */
+  app?: boolean;
+}
+
+const { app = false } = Astro.props;
+---
+
+<header class:list={["site-header page-container", { "site-header--app": app }]}>
+  <a class="brand" href="/" aria-label={`${SITE.name}, home`}>
+    <Logo />
+  </a>
+  {app ? (
+    <div id="header-tools">
+      {/* The controls' outline, until the board puts the real ones here. */}
+      <span class="sk sk--select" />
+      <span class="sk" />
+    </div>
+  ) : (
+    <nav class="site-nav" aria-label="Site">
+      <a class="source" href={SITE.source}>
+        Source
+      </a>
+      <a class="cta" href="/app/">
+        Open your board
+      </a>
+    </nav>
+  )}
+</header>
+
+{/* Global: these rules must reach the controls the board teleports in. */}
+<style is:global>
+  .site-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-4);
+    padding-block: 40px 28px;
+  }
+
+  .site-header .brand {
+    display: inline-flex;
+    border-radius: var(--radius-control);
+    color: inherit;
+    text-decoration: none;
+  }
+
+  #header-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--touch);
+    margin-left: auto;
+  }
+
+  #header-tools > .sk {
+    width: 96px;
+    height: var(--touch);
+    border-radius: var(--radius-control);
+  }
+
+  #header-tools > .sk--select {
+    width: 138px;
+  }
+
+  /* The board's controls have arrived (teleported in after the blocks). */
+  #header-tools:has(> :not(.sk)) > .sk {
+    display: none;
+  }
+
+  .site-nav {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .site-nav .source {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 0 14px;
+    color: var(--color-text-muted);
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .site-nav .source:hover {
+    color: var(--color-text);
+  }
+
+  .site-nav .cta {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 10px 20px;
+    border-radius: var(--radius-control);
+    background: var(--button-primary-bg);
+    color: var(--button-primary-text);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background var(--motion) ease-out;
+  }
+
+  .site-nav .cta:hover {
+    background: var(--button-primary-bg-hover);
+  }
+
+  @media (max-width: 479px) {
+    .site-nav .source {
+      display: none;
+    }
+  }
+
+  /*
+   * A phone: the logo and the sync status on one row, the controls on the next, the project
+   * select taking the free width. The wrappers dissolve so `order` can place their children;
+   * the zero-height `::after` is the line break. A long status wraps onto a row of its own.
+   */
+  @media (max-width: 599px) {
+    .site-header--app {
+      gap: 6px var(--space-2);
+    }
+
+    .site-header--app::after {
+      content: "";
+      order: 2;
+      flex-basis: 100%;
+    }
+
+    #header-tools,
+    #header-tools .picker,
+    #header-tools .sync {
+      display: contents;
+    }
+
+    .site-header--app .brand {
+      order: 0;
+      margin-right: auto;
+    }
+
+    #header-tools .pill {
+      order: 1;
+      min-width: 0;
+    }
+
+    #header-tools select,
+    #header-tools .projects,
+    #header-tools .open,
+    #header-tools > .sk {
+      order: 3;
+    }
+
+    #header-tools select,
+    #header-tools > .sk--select {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: none;
+    }
+  }
+</style>

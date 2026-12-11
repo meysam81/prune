@@ -4,15 +4,18 @@ import tokensCss from "../../shared/design-tokens.css?raw";
 import { parseTokens } from "../../shared/tokens";
 import Analytics from "../components/Analytics.astro";
 import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
 import "../styles/global.css";
 
 interface Props {
   title: string;
   description: string;
   noindex?: boolean;
+  /** The board page: the header holds the board's controls, not the site nav. */
+  app?: boolean;
 }
 
-const { title, description, noindex = false } = Astro.props;
+const { title, description, noindex = false, app = false } = Astro.props;
 const { light, dark } = parseTokens(tokensCss);
 const ANALYTICS = __PRUNE_ANALYTICS__ !== null;
 const canonical = new URL(Astro.url.pathname, Astro.site);
@@ -43,7 +46,10 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
     {ANALYTICS && <Analytics />}
   </head>
   <body>
-    <slot />
+    <SiteHeader app={app} />
+    <main class="page-container">
+      <slot />
+    </main>
     <SiteFooter />
   </body>
 </html>

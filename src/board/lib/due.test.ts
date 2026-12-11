@@ -1,7 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
   DUE_TEXT,
-  datedOpenTasks,
   dueChip,
   dueCounts,
   formatShortDate,
@@ -118,7 +117,7 @@ describe("dueChip", () => {
   });
 });
 
-describe("dueCounts and datedOpenTasks", () => {
+describe("dueCounts", () => {
   const T = "2026-12-15";
   test("counts open tasks of every project, split at today", () => {
     const tasks = [
@@ -132,20 +131,6 @@ describe("dueCounts and datedOpenTasks", () => {
       dated(null),
     ];
     expect(dueCounts(tasks, T)).toEqual({ today: 2, overdue: 2 });
-  });
-  test("datedOpenTasks drops done, deleted, undated and sorts by date then id", () => {
-    const a = dated("2026-12-20", { id: "b" });
-    const b = dated("2026-12-20", { id: "a" });
-    const c = dated("2026-01-02", { id: "z" });
-    const out = datedOpenTasks([
-      a,
-      b,
-      c,
-      dated("2026-12-01", { status: "done" }),
-      dated("2026-12-01", { deletedAt: "2026-12-01T09:00:00.000Z" }),
-      dated(null),
-    ]);
-    expect(out.map((t) => t.id)).toEqual(["z", "a", "b"]);
   });
 });
 

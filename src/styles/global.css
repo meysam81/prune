@@ -16,6 +16,9 @@ html {
 }
 
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
@@ -31,18 +34,48 @@ textarea {
   color: inherit;
 }
 
+/* Header, main and footer share this box, so every page has one left edge. */
 .page-container {
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  padding: 40px 24px 64px;
+  padding-inline: var(--space-5);
 }
 
-.page-container--md {
-  max-width: 1024px;
+/* Takes the free height: the footer sits at the bottom of a short page. */
+main {
+  flex: 1 0 auto;
+  padding-bottom: 64px;
 }
 
-.page-container--sm {
-  max-width: 768px;
+/* A readable line length for text pages. */
+.measure {
+  max-width: 68ch;
+}
+
+/* A loading block: the shape of what is coming, with a sweep of light across it. */
+.sk {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--color-well);
+}
+
+.sk::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(100deg, transparent 20%, var(--color-card) 50%, transparent 80%);
+  opacity: 0.55;
+  animation: sk-sweep 1.6s ease-in-out infinite;
+}
+
+@keyframes sk-sweep {
+  to {
+    transform: translateX(100%);
+  }
 }
 
 .sr-only {

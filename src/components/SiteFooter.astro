@@ -1,8 +1,13 @@
 ---
+import Logo from "./Logo.vue";
 import { SITE } from "../../shared/site";
 ---
 
 <footer class="site-footer page-container">
+  <p class="about">
+    <Logo mark />
+    {SITE.name} · free and open source
+  </p>
   <nav aria-label="About prune">
     <ul>
       <li>
@@ -22,9 +27,21 @@ import { SITE } from "../../shared/site";
 
 <style>
   .site-footer {
-    padding-top: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-5);
     padding-bottom: 32px;
     font-size: var(--text-15);
+    color: var(--color-text-muted);
+  }
+
+  .about {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
   }
 
   ul {

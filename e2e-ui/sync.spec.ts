@@ -14,6 +14,7 @@ const test = base.extend<{ api: MockApi }>({
   ],
 });
 
+const JOIN_BUTTON = "Already syncing? Enter your Recovery Kit.";
 const MERGED = "Sync is on. Your synced board is now on this device, merged with what was here.";
 const ELSEWHERE =
   "Sync was turned on from another tab, with that tab's Recovery Kit. The kit shown here was not used and will not work: keep the other one, or replace the Recovery Kit below.";
@@ -83,6 +84,81 @@ test.describe("a visitor who never turned sync on", () => {
     await expect(page.getByText("Paused")).toHaveCount(0);
     await openDialog(page);
     await expect(page.getByRole("button", { name: "Turn on sync" })).toBeVisible();
+  });
+});
+
+/** Sets the sync status directly: the header shows whatever the store holds. */
+async function setStatus(page: Page, status: object): Promise<void> {
+  await page.evaluate((st) => {
+    const pinia = (
+      document.querySelector("astro-island") as unknown as {
+        __vue_app__: {
+          config: { globalProperties: { $pinia: { _s: Map<string, { status: object }> } } };
+        };
+      }
+    ).__vue_app__.config.globalProperties.$pinia;
+    pinia._s.get("sync")!.status = st;
+  }, status);
+}
+
+test.describe("the header", () => {
+  const box = async (page: Page, name: string) =>
+    (await page.getByRole("banner").getByRole("button", { name, exact: true }).boundingBox())!;
+
+  test("Projects, Sync and the status sit one 8px gap apart", async ({ page }) => {
+    await open(page);
+    await setStatus(page, { kind: "synced" });
+    const projects = await box(page, "Projects");
+    const sync = await box(page, "Sync");
+    const pill = (await page.getByTestId("sync-status").boundingBox())!;
+    expect(Math.abs(sync.x - (projects.x + projects.width) - 8)).toBeLessThan(1);
+    expect(Math.abs(pill.x - (sync.x + sync.width) - 8)).toBeLessThan(1);
+  });
+
+  test("on a 320px phone a paused status sits above the controls and nothing scrolls sideways", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await open(page);
+    await setStatus(page, { kind: "paused", reason: "too-large" });
+    const pill = (await page.getByTestId("sync-status").boundingBox())!;
+    const select = (await page.getByLabel("Project", { exact: true }).boundingBox())!;
+    const sync = await box(page, "Sync");
+    expect(pill.y + pill.height).toBeLessThanOrEqual(select.y);
+    expect(Math.abs(sync.y - select.y)).toBeLessThan(1);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(over).toBeLessThanOrEqual(0);
+  });
+});
+
+test.describe("a click outside the dialog", () => {
+  // 1280px wide: the dialog is a centred card, so the top-left corner is the dimmed area.
+  const outside = (page: Page) => page.mouse.click(10, 10);
+
+  test("closes it before anything is started, and focus returns to Sync", async ({ page }) => {
+    await open(page);
+    await openDialog(page);
+    await outside(page);
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByRole("button", { name: "Sync", exact: true })).toBeFocused();
+  });
+
+  test("keeps a Recovery Kit that is on screen", async ({ page }) => {
+    await open(page);
+    const code = await showKit(page);
+    await outside(page);
+    await expect(dialog(page)).toBeVisible();
+    expect((await page.getByTestId("kit-code").textContent())!.trim()).toBe(code);
+  });
+
+  test("keeps what was typed while joining", async ({ page }) => {
+    await open(page);
+    await openDialog(page);
+    await page.getByRole("button", { name: JOIN_BUTTON }).click();
+    await page.locator("#sync-join").fill("ABCD-EFGH");
+    await outside(page);
+    await expect(dialog(page)).toBeVisible();
+    await expect(page.locator("#sync-join")).toHaveValue("ABCD-EFGH");
   });
 });
 
@@ -1003,14 +1079,11 @@ test.describe("the Data menu", () => {
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByText("Task deleted.").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Data", exact: true }).click();
-    let message = "";
-    page.once("dialog", (d) => {
-      message = d.message();
-      void d.dismiss();
-    });
-    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
-    expect(message).toContain("This removes 1 deleted task");
-    expect(message).not.toContain("another device");
+    await page.getByRole("button", { name: "Empty trash…" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Empty the trash?" });
+    await expect(ask).toContainText("permanently removes 1 deleted task.");
+    await expect(ask).not.toContainText("another device");
+    await ask.getByRole("button", { name: "Cancel" }).click();
   });
 
   test("the purge confirmation tells a syncing device that an edit elsewhere comes back", async ({
@@ -1025,13 +1098,10 @@ test.describe("the Data menu", () => {
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await page.getByText("Task deleted.").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Data", exact: true }).click();
-    let message = "";
-    page.once("dialog", (d) => {
-      message = d.message();
-      void d.dismiss();
-    });
-    await page.getByRole("button", { name: "Remove deleted tasks permanently…" }).click();
-    expect(message).toContain("A task edited on another device after this comes back.");
+    await page.getByRole("button", { name: "Empty trash…" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Empty the trash?" });
+    await expect(ask).toContainText("A task edited on another device after this comes back.");
+    await ask.getByRole("button", { name: "Cancel" }).click();
   });
 });
 

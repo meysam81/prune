@@ -42,7 +42,7 @@ const stored = (page, id = ID) =>
   );
 
 const FULL =
-  "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.";
+  "Storage is full, so your last change wasn't saved. Export your board, then empty the trash from the Data menu.";
 
 /**
  * Reads the stored title as the dialog's close event starts, before the panel's own handler
@@ -145,6 +145,46 @@ test.describe("in a British locale", () => {
     const panel = await openPanel(page);
     await expect(panel.getByText("Added 4 Dec 2025 · Started 1 Dec · Done 2 Dec")).toBeVisible();
   });
+});
+
+test("a double click on a task opens the panel and leaves it open", async ({ page }) => {
+  await seedBoard(page, doc());
+  // The second click of the pair lands on the dimmed area: it is not a click outside.
+  await page.getByRole("button", { name: "renew passport" }).dblclick();
+  const panel = page.getByRole("dialog", { name: "Task" });
+  await expect(panel).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(panel).toBeVisible();
+});
+
+test("a click outside closes the panel and saves what was typed", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  await panel.getByLabel("Title").fill("renew passport today");
+  // 1280px wide: the panel is the right-hand sheet, so the top-left corner is the dimmed area.
+  await page.mouse.click(10, 10);
+  await expect(panel).toBeHidden();
+  expect((await stored(page)).title).toBe("renew passport today");
+});
+
+test("a drag that starts inside the panel does not close it", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const title = (await panel.getByLabel("Title").boundingBox())!;
+  await page.mouse.move(title.x + 20, title.y + title.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(10, 300, { steps: 4 });
+  await page.mouse.up();
+  await expect(panel).toBeVisible();
+});
+
+test("a click on the panel's own padding does not close it", async ({ page }) => {
+  await seedBoard(page, doc());
+  const panel = await openPanel(page);
+  const box = (await panel.boundingBox())!;
+  // Mid-height, clear of the rounded corners.
+  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await expect(panel).toBeVisible();
 });
 
 test("reduced motion stops the panel and backdrop fades", async ({ page }) => {

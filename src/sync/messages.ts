@@ -17,7 +17,7 @@ export const SYNC_MSG = {
   },
   pause: {
     "too-large":
-      "Your board is too large to sync. Remove deleted tasks permanently or shorten long notes.", // V
+      "Your board is too large to sync. Empty the trash from the Data menu or shorten long notes.", // V
     update: "Update prune to keep syncing", // V
     integrity: "The synced data failed its integrity check", // V
     replaced: "Another device replaced the Recovery Kit: enter its kit.", // V

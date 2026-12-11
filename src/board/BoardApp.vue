@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
-import Logo from "../components/Logo.vue";
 import Banners from "./components/Banners.vue";
 import BoardColumn from "./components/BoardColumn.vue";
+import ConfirmDialog from "./components/ConfirmDialog.vue";
 import DataMenu from "./components/DataMenu.vue";
 import DueNotice from "./components/DueNotice.vue";
 import ProjectPicker from "./components/ProjectPicker.vue";
@@ -69,13 +69,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="page-container board">
+  <div class="board">
     <h1 class="sr-only">Board</h1>
-    <header class="head">
-      <Logo />
+    <!-- The page header is static HTML: the logo is there before this island is. -->
+    <Teleport to="#header-tools">
       <ProjectPicker />
       <SyncButton v-if="syncReady" />
-    </header>
+    </Teleport>
     <Banners />
     <DueNotice />
     <QuickAdd ref="quickAdd" />
@@ -104,7 +104,8 @@ onBeforeUnmount(() => {
     </div>
     <TaskPanel :task-id="openTaskId" @close="openTaskId = null" />
     <Toasts @release="quickAdd?.focus({ preventScroll: true })" />
-  </main>
+    <ConfirmDialog />
+  </div>
 </template>
 
 <style scoped>
@@ -112,13 +113,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 28px;
-}
-
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 28px;
 }
 
 .toolbar {
@@ -130,15 +124,21 @@ onBeforeUnmount(() => {
 }
 
 .summary {
+  /* A long project name wraps instead of pushing the page sideways. */
+  min-width: 0;
   font-size: 14px;
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
+/* Always at the right edge, wrapped or not: the Data menu opens leftwards from there. */
 .tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  margin-left: auto;
 }
 
 .hide {
@@ -162,6 +162,17 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
+}
+
+/* A phone: the tools take their own row, "Hide done" at its left. */
+@media (max-width: 599px) {
+  .tools {
+    flex: 1 1 100%;
+  }
+
+  .hide {
+    margin-right: auto;
+  }
 }
 
 @media (min-width: 768px) {

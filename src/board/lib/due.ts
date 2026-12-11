@@ -101,13 +101,6 @@ export function dueCounts(
   return n;
 }
 
-/** Dated, not done, not deleted; by date then id, so the export is stable. */
-export function datedOpenTasks(tasks: Iterable<Task>): (Task & { due: string })[] {
-  const out: (Task & { due: string })[] = [];
-  for (const t of tasks) if (t.due !== null && open(t)) out.push(t as Task & { due: string });
-  return out.sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : 1));
-}
-
 export type DueInput = { kind: "set"; due: string } | { kind: "ignore" };
 
 /**

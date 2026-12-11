@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import BaseDialog from "../../components/BaseDialog.vue";
 import { newKitSecret, formatKit } from "../crypto/kit";
 import type { AltchaJob } from "../altcha/client";
 import type { Bytes } from "../crypto/bytes";
@@ -17,7 +18,7 @@ import KitPanel from "./KitPanel.vue";
 const emit = defineEmits<{ close: [] }>();
 
 const sync = useSyncStore();
-const dialog = ref<HTMLDialogElement | null>(null);
+const dialog = ref<InstanceType<typeof BaseDialog> | null>(null);
 const heading = ref<HTMLElement | null>(null);
 const goneFirst = ref<HTMLElement | null>(null);
 const kitPanel = ref<InstanceType<typeof KitPanel> | null>(null);
@@ -56,7 +57,7 @@ const FOLLOWS_STATUS: readonly DialogView[] = ["intro", "manage", "gone"];
 watch(
   () => [sync.status, sync.marker] as const,
   () => {
-    if (!dialog.value?.open || !FOLLOWS_STATUS.includes(view.value)) return;
+    if (!dialog.value?.isOpen() || !FOLLOWS_STATUS.includes(view.value)) return;
     const next = viewForStatus(sync.status);
     if (next !== view.value) setView(next);
   },
@@ -150,7 +151,7 @@ function reset(): void {
 
 function open(): void {
   const el = dialog.value;
-  if (!el || el.open) return;
+  if (!el || el.isOpen()) return;
   reset();
   view.value = viewForStatus(sync.status);
   el.showModal();
@@ -257,21 +258,18 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" class="dlg" aria-labelledby="sync-heading" @close="onClose">
-    <div class="head">
-      <h2 id="sync-heading">{{ M.title }}</h2>
-      <button type="button" class="close" :aria-label="M.close" @click="requestClose">
-        <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" focusable="false">
-          <path
-            d="M4.5 4.5l9 9M13.5 4.5l-9 9"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
-    </div>
-
+  <!-- A click outside closes only the views that show state: a kit on screen, a join being
+       typed and the switch question would be lost to a stray click. -->
+  <BaseDialog
+    ref="dialog"
+    :title="M.title"
+    heading-id="sync-heading"
+    size="wide"
+    :close-label="M.close"
+    :light-dismiss="FOLLOWS_STATUS.includes(view)"
+    @request-close="requestClose"
+    @close="onClose"
+  >
     <p v-if="blocked" class="notice" role="alert">{{ M.unsupported }}</p>
 
     <!-- intro -->
@@ -441,61 +439,10 @@ defineExpose({ open });
         {{ message.text }}
       </p>
     </div>
-  </dialog>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.dlg {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  /* Resets the UA's modal caps, so the dialog can fill a phone screen. */
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 16px 20px 20px;
-  border: 0;
-  background: var(--card-bg);
-  color: var(--color-text);
-  overflow-y: auto;
-}
-
-.dlg[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: fade-in var(--motion) ease-out;
-}
-
-.dlg::backdrop {
-  background: var(--color-scrim);
-  animation: fade-in var(--motion) ease-out;
-}
-
-@media (min-width: 768px) {
-  .dlg {
-    inset: 0;
-    width: 520px;
-    height: fit-content;
-    max-height: 85vh;
-    margin: auto;
-    border-radius: var(--radius-well);
-  }
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-h2 {
-  font-size: var(--text-19);
-  font-weight: 700;
-}
-
 h3 {
   font-size: var(--text-17);
   font-weight: 700;
@@ -515,24 +462,6 @@ h3:focus {
 a {
   color: inherit;
   text-decoration: underline;
-}
-
-.close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--touch);
-  height: var(--touch);
-  margin-right: -10px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-.close:hover {
-  color: var(--color-text);
 }
 
 .notice {
@@ -616,18 +545,5 @@ input:disabled {
   border-left: 4px solid currentcolor;
   background: var(--color-notice-bg);
   color: var(--color-notice-text);
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dlg[open],
-  .dlg::backdrop {
-    animation: none;
-  }
 }
 </style>

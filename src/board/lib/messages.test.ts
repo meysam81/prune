@@ -1,19 +1,41 @@
 import { expect, test } from "vitest";
 import { MSG } from "./messages";
 
-test("the purge confirm says task and project in the singular and the plural", () => {
-  expect(MSG.confirmPurge(1, 1, false)).toBe(
-    "This removes 1 deleted task and 1 deleted project for good. Export first if you might want them.",
-  );
-  expect(MSG.confirmPurge(2, 0, false)).toBe(
-    "This removes 2 deleted tasks and 0 deleted projects for good. Export first if you might want them.",
+test("the trash confirmation counts what it removes and leaves out a zero", () => {
+  expect(MSG.confirmPurge(3, 1, false)).toEqual({
+    title: "Empty the trash?",
+    body: "This permanently removes 3 deleted tasks and 1 deleted project. Export first if you might want them back.",
+    action: "Delete permanently",
+  });
+  expect(MSG.confirmPurge(1, 0, false).body).toBe(
+    "This permanently removes 1 deleted task. Export first if you might want them back.",
   );
 });
 
-test("with sync on, the purge confirm adds the other-device sentence", () => {
-  const sentence = " A task edited on another device after this comes back.";
-  expect(MSG.confirmPurge(1, 1, true)).toBe(MSG.confirmPurge(1, 1, false) + sentence);
-  expect(MSG.confirmPurge(2, 0, true)).toBe(MSG.confirmPurge(2, 0, false) + sentence);
+test("with sync on, the trash confirmation adds the other-device sentence", () => {
+  expect(MSG.confirmPurge(0, 2, true).body).toBe(
+    "This permanently removes 2 deleted projects. Export first if you might want them back. A task edited on another device after this comes back.",
+  );
+  expect(MSG.confirmPurge(0, 2, false).body).not.toContain("another device");
+});
+
+test("the project confirmation says where the tasks go and that it can be undone", () => {
+  expect(MSG.confirmDeleteProject(2, "Job")).toEqual({
+    title: 'Delete "Job"?',
+    body: "Its 2 tasks move to Inbox. You can undo this right after.",
+    action: "Delete project",
+  });
+  expect(MSG.confirmDeleteProject(1, "Job").body).toBe(
+    "Its 1 task moves to Inbox. You can undo this right after.",
+  );
+  expect(MSG.confirmDeleteProject(0, "Job").body).toBe("You can undo this right after.");
+});
+
+test("the menu item and the full-storage message name the trash", () => {
+  expect(MSG.emptyTrash).toBe("Empty trash…");
+  expect(MSG.storageFull).toBe(
+    "Storage is full, so your last change wasn't saved. Export your board, then empty the trash from the Data menu.",
+  );
 });
 
 test("the due strings", () => {
@@ -27,9 +49,8 @@ test("the due strings", () => {
     clearLabel: "Clear due date",
     srPrefix: "Due ",
     dismiss: "Dismiss",
-    exportDue: "Export due dates (.ics)",
     remindMe: "Remind me",
-    stopRemind: "Stop desktop reminders",
+    stopRemind: "Stop reminders",
     remindOn: "Desktop reminders are on.",
     remindBlocked:
       "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.",

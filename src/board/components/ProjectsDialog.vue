@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from "vue";
+import BaseDialog from "../../components/BaseDialog.vue";
+import { confirm } from "../lib/confirm";
 import { MSG } from "../lib/messages";
 import { tasksInView } from "../lib/view";
 import { useBoardStore } from "../stores/board";
@@ -7,7 +9,7 @@ import { useBoardStore } from "../stores/board";
 const emit = defineEmits<{ close: [] }>();
 
 const store = useBoardStore();
-const dialog = ref<HTMLDialogElement | null>(null);
+const dialog = ref<InstanceType<typeof BaseDialog> | null>(null);
 const newInput = ref<HTMLInputElement | null>(null);
 
 const newName = ref("");
@@ -23,7 +25,7 @@ function inline(error: string | null): string | null {
 
 function open(): void {
   const el = dialog.value;
-  if (!el || el.open) return;
+  if (!el || el.isOpen()) return;
   el.showModal();
   newInput.value?.focus();
 }
@@ -52,7 +54,7 @@ function onRenameInput(id: string, e: Event): void {
 
 function commitRename(id: string, saved: string): void {
   // A blur during close must not save what Esc is dropping.
-  if (!dialog.value?.open) return;
+  if (!dialog.value?.isOpen()) return;
   const draft = drafts.get(id);
   if (draft === undefined) return;
   if (draft.trim() === saved) {
@@ -80,9 +82,9 @@ function add(): void {
   newError.value = inline(error);
 }
 
-function remove(id: string, name: string): void {
+async function remove(id: string, name: string): Promise<void> {
   const n = tasksInView(store.board, id).length;
-  if (!window.confirm(MSG.confirmDeleteProject(n, name))) return;
+  if (!(await confirm(MSG.confirmDeleteProject(n, name)))) return;
   store.deleteProject(id);
   // The Undo toast sits behind a modal: close so it can be reached. A failed save keeps it open.
   if (!store.liveProjects.some((p) => p.id === id)) requestClose();
@@ -92,20 +94,14 @@ defineExpose({ open });
 </script>
 
 <template>
-  <dialog ref="dialog" class="dlg" aria-labelledby="projects-heading" @close="onClose">
-    <div class="head">
-      <h2 id="projects-heading">Projects</h2>
-      <button type="button" class="close" aria-label="Close" @click="requestClose">
-        <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" focusable="false">
-          <path
-            d="M4.5 4.5l9 9M13.5 4.5l-9 9"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
-    </div>
+  <BaseDialog
+    ref="dialog"
+    title="Projects"
+    heading-id="projects-heading"
+    size="center"
+    @request-close="requestClose"
+    @close="onClose"
+  >
     <p v-if="store.storageFull" class="notice" role="alert">{{ MSG.storageFull }}</p>
     <form class="field" @submit.prevent="add">
       <label for="projects-new">New project</label>
@@ -157,79 +153,10 @@ defineExpose({ open });
         </div>
       </li>
     </ul>
-  </dialog>
+  </BaseDialog>
 </template>
 
 <style scoped>
-.dlg {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  /* Resets the UA's modal caps, so the dialog can fill a phone screen. */
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  padding: 16px 20px 20px;
-  border: 0;
-  background: var(--card-bg);
-  color: var(--color-text);
-  overflow-y: auto;
-}
-
-.dlg[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  animation: fade-in var(--motion) ease-out;
-}
-
-.dlg::backdrop {
-  background: var(--color-scrim);
-  animation: fade-in var(--motion) ease-out;
-}
-
-@media (min-width: 768px) {
-  .dlg {
-    inset: 0;
-    width: 480px;
-    height: auto;
-    max-height: 80vh;
-    margin: auto;
-    border-radius: var(--radius-well);
-  }
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-h2 {
-  font-size: var(--text-19);
-  font-weight: 700;
-}
-
-.close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--touch);
-  height: var(--touch);
-  margin-right: -10px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-.close:hover {
-  color: var(--color-text);
-}
-
 .notice {
   background: var(--color-notice-bg);
   color: var(--color-notice-text);
@@ -311,11 +238,5 @@ input:disabled,
 .action:disabled {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
 }
 </style>

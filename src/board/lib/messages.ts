@@ -1,4 +1,8 @@
+import type { ConfirmRequest } from "./confirm";
 import { DUE_TEXT } from "./due";
+
+/** "1 task", "3 tasks". */
+const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export const MSG = {
   allProjects: "All projects",
@@ -12,7 +16,7 @@ export const MSG = {
   conflict:
     "Your change collided with an edit from another tab, so it wasn't saved. Please try again.",
   storageFull:
-    "Storage is full, so your last change wasn't saved. Export your board, then remove deleted tasks permanently from the Data menu.",
+    "Storage is full, so your last change wasn't saved. Export your board, then empty the trash from the Data menu.",
   blocked: "This browser isn't letting prune save. Allow site data for this site, then reload.",
   newer: "This board was saved by a newer version of prune. Reload the page to update.",
   copyFailed:
@@ -25,12 +29,24 @@ export const MSG = {
   taskDeleted: "Task deleted.",
   projectDeleted: "Project deleted. Its tasks moved to Inbox.",
   deletedElsewhere: "This task was deleted in another tab.",
-  confirmDeleteProject: (n: number, name: string) =>
-    `Move ${n} ${n === 1 ? "task" : "tasks"} to Inbox and delete ${name}?`,
-  confirmPurge: (tasks: number, projects: number, syncOn: boolean) =>
-    `This removes ${tasks} deleted ${tasks === 1 ? "task" : "tasks"} and ${projects} deleted ${projects === 1 ? "project" : "projects"} for good. Export first if you might want them.${syncOn ? " A task edited on another device after this comes back." : ""}`,
-  safariHelp:
-    "Safari can clear this board if you don't visit for 7 days, so export regularly. On iPhone and iPad, a Home Screen app has its own storage: export here, then import in the Home Screen app.",
+  emptyTrash: "Empty trash…",
+  confirmDeleteProject: (n: number, name: string): ConfirmRequest => ({
+    title: `Delete "${name}"?`,
+    body: `${n === 0 ? "" : `Its ${count(n, "task")} ${n === 1 ? "moves" : "move"} to Inbox. `}You can undo this right after.`,
+    action: "Delete project",
+  }),
+  /** Zero counts are left out; the menu item is disabled when both are zero. */
+  confirmPurge: (tasks: number, projects: number, syncOn: boolean): ConfirmRequest => {
+    const what = [
+      ...(tasks > 0 || projects === 0 ? [count(tasks, "deleted task")] : []),
+      ...(projects > 0 ? [count(projects, "deleted project")] : []),
+    ].join(" and ");
+    return {
+      title: "Empty the trash?",
+      body: `This permanently removes ${what}. Export first if you might want them back.${syncOn ? " A task edited on another device after this comes back." : ""}`,
+      action: "Delete permanently",
+    };
+  },
   exportReminder: (days: number | null) =>
     days === null ? "Not exported yet" : `Last export ${days} ${days === 1 ? "day" : "days"} ago`,
   due: {
@@ -47,9 +63,8 @@ export const MSG = {
       return today > 0 ? due : late;
     },
     dismiss: "Dismiss",
-    exportDue: "Export due dates (.ics)",
     remindMe: "Remind me",
-    stopRemind: "Stop desktop reminders",
+    stopRemind: "Stop reminders",
     remindOn: "Desktop reminders are on.",
     remindBlocked:
       "Notifications are blocked for this site. Allow them in your browser's site settings, then try again.",

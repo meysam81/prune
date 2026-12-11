@@ -11,10 +11,10 @@ const { title, description } = Astro.props;
 ---
 
 <BaseLayout title={`${title} · ${SITE.name}`} description={description}>
-  <main class="page-container page-container--sm legal">
+  <div class="legal measure">
     <h1>{title}</h1>
     <slot />
-  </main>
+  </div>
 </BaseLayout>
 
 <style is:global>
