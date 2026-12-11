@@ -52,9 +52,18 @@ test("a PUT that fails is held, not an error, and the next call completes it onc
   r.server.failNext(1, "network", null, "PUT");
   const w = await r.device.write(add("held"));
   expect(w.sync).toEqual({ sync: "held", reason: "offline" });
+  const before = puts(r); // the refused PUT never reached the server's log
   expect(await r.device.read(titles)).toEqual(["held"]);
+  expect(puts(r) - before).toBe(1);
   const opened = await openRemote(r.server.board(r.keys.boardId), r.keys);
   expect(opened.ok && opened.doc.tasks.map((t) => t.title)).toEqual(["held"]);
+});
+
+test("a held write gives the status's reason: a PUT refused as rate-limited is busy", async () => {
+  const r = await rig();
+  await r.device.read(titles);
+  r.server.failNext(1, "rate", 1, "PUT");
+  expect((await r.device.write(add("later"))).sync).toEqual({ sync: "held", reason: "busy" });
 });
 
 test("a PUT whose answer is lost is seen as saved on the next call, with no duplicate", async () => {
@@ -223,6 +232,32 @@ test("a clock a day off is refused", async () => {
   await r.device.read(titles);
   r.server.setSkew(2 * 24 * 60 * 60 * 1000);
   expect(await codeOf(r.device.write(add("never")))).toBe("clock");
+});
+
+// The test above is refused by the pull. Here the pull succeeds, but its answer's Date puts
+// this machine two days away from the server: the write's own check refuses it.
+test("a write after a pull that worked but showed a clock a day off is refused", async () => {
+  const server = createFakeServer();
+  const secret = await testSecret(3);
+  await seedDevice(newDevice(), server, secret, { create: true });
+  let skewNextGet = false;
+  const device = createDevice({
+    secret: new Uint8Array(secret),
+    request: async (method, path, init) => {
+      const r = await server.request(method, path, init);
+      if (method !== "GET" || !skewNextGet) return r as never;
+      skewNextGet = false;
+      return { ...r, date: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toUTCString() } as never;
+    },
+    log: () => undefined,
+    timers: fakeTimers(),
+  });
+  await device.read(titles); // joined
+  const before = server.log.filter((l) => l.method === "PUT").length;
+  skewNextGet = true;
+  expect(await codeOf(device.write(add("never")))).toBe("clock");
+  expect(server.log.filter((l) => l.method === "PUT").length).toBe(before);
+  expect(await device.read(titles)).toEqual([]);
 });
 
 test("closing pushes a held write", async () => {

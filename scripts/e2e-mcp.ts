@@ -57,7 +57,7 @@ async function apiUp(): Promise<void> {
   throw new Error("the API did not start");
 }
 async function stop(p: ChildProcess): Promise<void> {
-  if (p.exitCode !== null) return;
+  if (p.exitCode !== null || p.signalCode !== null) return;
   const gone = new Promise((r) => p.once("exit", r));
   p.kill("SIGTERM");
   await gone;
@@ -96,6 +96,11 @@ function startMcp(extra: Record<string, string>) {
       });
       send({ jsonrpc: "2.0", id, method, params });
     });
+  /** A tool's result as the wire carries it. */
+  const result = async (name: string, args: object = {}): Promise<any> =>
+    (await rpc("tools/call", { name, arguments: args })).result;
+  /** The exit code, once the process has ended and its last output has been read. */
+  const ended = () => new Promise<number | null>((r) => child.once("close", r));
   return {
     stderr: () => err,
     async open() {
@@ -110,21 +115,21 @@ function startMcp(extra: Record<string, string>) {
     async tools(): Promise<string[]> {
       return (await rpc("tools/list")).result.tools.map((t: { name: string }) => t.name);
     },
+    result,
     /** The structured result, or `{ refused: sentence }`. */
     async call(name: string, args: object = {}): Promise<any> {
-      const r = (await rpc("tools/call", { name, arguments: args })).result;
+      const r = await result(name, args);
       return r.isError ? { refused: r.content[0].text } : r.structuredContent;
     },
     async close(): Promise<number | null> {
-      const exit = new Promise<number | null>((r) => child.once("exit", r));
+      const code = ended();
       child.stdin!.end();
-      return exit;
+      return code;
     },
-    /** The exit code, once the process has ended and its last output has been read. */
     async signal(name: "SIGTERM"): Promise<number | null> {
-      const closed = new Promise<number | null>((r) => child.once("close", r));
+      const code = ended();
       child.kill(name);
-      return closed;
+      return code;
     },
     kill: () => child.kill("SIGKILL"),
   };
@@ -230,6 +235,12 @@ try {
     (await mcp.call("list_projects")).projects.length === 2,
     "list_projects lists the Inbox and the project",
   );
+  const wire = await mcp.result("list_projects");
+  check(
+    wire.content?.[0]?.type === "text" &&
+      JSON.stringify(JSON.parse(wire.content[0].text)) === JSON.stringify(wire.structuredContent),
+    "a result carries its JSON as text content as well as structuredContent",
+  );
   check(
     (await mcp.call("add_task", { title: "x", project: crypto.randomUUID() })).refused ===
       "No project has that id.",
@@ -285,12 +296,17 @@ try {
     /^prune-mcp: \S+; api http:\/\/127\.0\.0\.1:\d+; read and write$/m.test(log),
     "the start line names the version, the API and the mode",
   );
-  check(
-    ![kit, kit.replaceAll("-", ""), boardId, "from the agent", "after the restart", "notes"].some(
-      (s) => log.includes(s),
-    ),
-    "stderr carries no kit, no board id and no board content",
-  );
+  const secrets = [
+    kit,
+    kit.replaceAll("-", ""),
+    boardId,
+    "from the first device",
+    "from the agent",
+    "after the restart",
+    "notes",
+  ];
+  const clean = (text: string) => !secrets.some((s) => text.includes(s));
+  check(clean(log), "stderr carries no kit, no board id and no board content");
 
   const ro = startMcp({ PRUNE_KIT: kit, PRUNE_READ_ONLY: "yes" });
   live.push(ro);
@@ -301,6 +317,7 @@ try {
   );
   check((await ro.call("list_tasks")).total === 3, "and reads the board");
   await ro.close();
+  check(clean(ro.stderr()), "the read-only server's stderr carries none of it either");
 
   const none = startMcp({ PRUNE_READ_ONLY: "yes" });
   live.push(none);
@@ -314,6 +331,7 @@ try {
     "without a kit every tool says what to set",
   );
   await none.close();
+  check(clean(none.stderr()), "nor does the stderr of the server without a kit");
 
   // Stopped with a call in flight: the API is frozen so add_task is still waiting on it when
   // the server gets SIGTERM, then the API resumes. The answer must come before the exit.
@@ -327,7 +345,7 @@ try {
     (a) => (answered = a),
     () => undefined,
   );
-  await sleep(300); // the server has the call
+  await sd.tools(); // answered in order: the server has the call
   const stopAt = Date.now();
   const exited = sd.signal("SIGTERM");
   await sleep(300);

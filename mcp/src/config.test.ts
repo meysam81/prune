@@ -83,8 +83,11 @@ test("read-only is any value but empty, 0 or false, and is known even when the c
 });
 
 test("a Node older than 22 is refused before anything else", async () => {
-  expect(await loadConfig({ PRUNE_KIT: await kit() }, deps({}, "20.19.0"))).toMatchObject({
-    ok: false,
-    code: "runtime",
-  });
+  // Without a kit, or with a malformed API origin, the old Node is still what is reported.
+  for (const env of [{ PRUNE_KIT: await kit() }, {}, { PRUNE_API_URL: "nope" }]) {
+    expect(await loadConfig(env, deps({}, "20.19.0"))).toMatchObject({
+      ok: false,
+      code: "runtime",
+    });
+  }
 });

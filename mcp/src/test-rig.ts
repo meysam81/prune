@@ -1,5 +1,6 @@
 // Test-only: a fake sync server holding one board, a "browser" device that made it, and the
-// MCP device on the same kit. Never import from the server's own code.
+// MCP device on the same kit. It imports the device and the tools it tests; it never loads
+// the entry (main.ts), which starts the server on stdio.
 import { ApiError, type RequestFn } from "../../src/lib/api";
 import type { Bytes } from "../../src/sync/crypto/bytes";
 import { createFakeServer } from "../../src/sync/engine/fake-api";

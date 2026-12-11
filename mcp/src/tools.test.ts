@@ -139,6 +139,27 @@ test("an unknown project is an error and files nothing in the Inbox", async () =
   expect((await ok(device, "list_tasks")).total).toBe(0);
 });
 
+test("update_task to an unknown project is an error and leaves the task where it was", async () => {
+  const { device } = await rig();
+  const work = (await ok(device, "add_project", { name: "Work" })).project.id;
+  const id = (await ok(device, "add_task", { title: "a", project: work })).task.id;
+  expect(await refused(device, "update_task", { id, project: crypto.randomUUID() })).toBe(
+    SAY.noProject,
+  );
+  expect((await ok(device, "get_task", { id })).task.project.id).toBe(work);
+});
+
+test("a project in the trash is refused by add_task and by update_task", async () => {
+  const { device } = await rig();
+  const work = (await ok(device, "add_project", { name: "Work" })).project.id;
+  const id = (await ok(device, "add_task", { title: "a" })).task.id;
+  await ok(device, "delete_project", { id: work });
+  expect(await refused(device, "add_task", { title: "x", project: work })).toBe(SAY.noProject);
+  expect(await refused(device, "update_task", { id, project: work })).toBe(SAY.noProject);
+  expect((await ok(device, "list_tasks")).total).toBe(1);
+  expect((await ok(device, "get_task", { id })).task.project.id).toBe(INBOX_ID);
+});
+
 test("input is checked with the app's own rules", async () => {
   const { device } = await rig();
   for (const args of [
@@ -257,6 +278,25 @@ test("projects: list, add, rename, delete with its tasks to the Inbox, restore w
     id: work.id,
     name: "Job",
   });
+});
+
+test("delete_project and restore_project repeated: the second call is a harmless repeat", async () => {
+  const { device } = await rig();
+  const work = (await ok(device, "add_project", { name: "Work" })).project.id;
+  const t = (await ok(device, "add_task", { title: "a", project: work })).task.id;
+  const gone = await ok(device, "delete_project", { id: work });
+  expect(gone.moved_task_ids).toEqual([t]);
+  expect(await ok(device, "delete_project", { id: work })).toEqual({
+    project: { id: work, name: "Work", open_tasks: 0, deleted: true },
+    moved_task_ids: [],
+    sync: "saved",
+  });
+  await ok(device, "restore_project", { id: work, task_ids: gone.moved_task_ids });
+  expect(await ok(device, "restore_project", { id: work, task_ids: gone.moved_task_ids })).toEqual({
+    project: { id: work, name: "Work", open_tasks: 1, deleted: false },
+    sync: "saved",
+  });
+  expect((await ok(device, "get_task", { id: t })).task.project.id).toBe(work);
 });
 
 test("a held write says so and says not to repeat it", async () => {
