@@ -89,9 +89,9 @@ for (const path of ["/", "/app/", "/404.html"]) {
 
 test("the landing page points at the terms where a visitor starts", async ({ page }) => {
   await page.goto("/");
-  const line = page.getByText("By using prune you agree to the terms.");
-  await expect(line).toBeVisible();
-  await expect(line.getByRole("link", { name: "terms" })).toHaveAttribute("href", "/terms/");
+  const terms = page.locator("main").getByRole("link", { name: "Terms", exact: true });
+  await expect(terms).toBeVisible();
+  await expect(terms).toHaveAttribute("href", "/terms/");
 });
 
 test("the default build carries no terms notice code", () => {

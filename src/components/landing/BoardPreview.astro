@@ -1,0 +1,195 @@
+---
+// The hero's board: static markup in the board's own shapes and tokens, so it follows light
+// and dark and weighs nothing. Decoration: hidden from assistive technology.
+import PriorityChip from "../../board/components/PriorityChip.vue";
+import type { Priority } from "../../board/lib/model";
+
+interface Sample {
+  title: string;
+  priority: Priority;
+  when: string;
+}
+
+const COLUMNS: { name: string; done?: boolean; tasks: Sample[] }[] = [
+  {
+    name: "Todo",
+    tasks: [
+      { title: "Call the bank about the card", priority: 1, when: "Today" },
+      { title: "Book the dentist", priority: 3, when: "added yesterday" },
+      { title: "Plan the Lisbon trip", priority: 4, when: "added 3 days ago" },
+    ],
+  },
+  {
+    name: "Doing",
+    tasks: [
+      { title: "Draft the client proposal", priority: 0, when: "started today" },
+      { title: "File the tax return", priority: 2, when: "started yesterday" },
+    ],
+  },
+  {
+    name: "Done",
+    done: true,
+    tasks: [
+      { title: "Renew the passport", priority: 1, when: "done yesterday" },
+      { title: "Send invoice 42", priority: 0, when: "done 2 days ago" },
+    ],
+  },
+];
+---
+
+<div class="preview" aria-hidden="true">
+  <div class="quick">
+    <span class="input">What needs doing?</span>
+    <span class="select">No priority</span>
+    <span class="add">Add task</span>
+  </div>
+  <div class="columns">
+    {COLUMNS.map((column) => (
+      <div class="column">
+        <p class="name">
+          {column.name}
+          <span class="count">{column.tasks.length}</span>
+        </p>
+        {column.tasks.map((task) => (
+          <div class:list={["card", { "card--done": column.done }]}>
+            <p class="title">
+              <span>{task.title}</span>
+            </p>
+            <p class="meta">
+              <PriorityChip priority={task.priority} />
+              <span>{task.when}</span>
+            </p>
+          </div>
+        ))}
+      </div>
+    ))}
+  </div>
+</div>
+
+<style>
+  .preview {
+    padding: var(--space-4);
+    border-radius: 28px;
+    background: var(--color-well);
+  }
+
+  .quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-radius: var(--radius-group);
+    background: var(--input-bg);
+  }
+
+  .input {
+    flex: 1 1 200px;
+    display: flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 0 var(--space-4);
+    font-size: var(--text-17);
+    color: var(--color-text-muted);
+  }
+
+  .select,
+  .add {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    border-radius: var(--radius-control);
+  }
+
+  .select {
+    padding: 0 var(--space-3);
+    background: var(--button-on-card-bg);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  .add {
+    padding: 0 22px;
+    background: var(--button-primary-bg);
+    color: var(--button-primary-text);
+    font-weight: 600;
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+    margin-top: var(--space-4);
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: var(--radius-well);
+    background: var(--color-bg);
+  }
+
+  .name {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px 6px;
+    font-size: var(--text-19);
+    font-weight: 700;
+  }
+
+  .count {
+    padding: 3px 10px;
+    border-radius: var(--radius-chip);
+    background: var(--color-well);
+    font-family: var(--font-mono);
+    font-size: var(--text-13);
+    font-weight: 500;
+    color: var(--color-text-muted);
+  }
+
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-card);
+    background: var(--card-bg);
+    line-height: 1.4;
+  }
+
+  .card--done {
+    background: var(--color-card-done);
+  }
+
+  .title {
+    font-weight: 500;
+  }
+
+  .card--done .title {
+    color: var(--color-text-muted);
+  }
+
+  .card--done .title span {
+    text-decoration: line-through;
+    text-decoration-color: var(--color-secondary);
+  }
+
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    font-size: var(--text-12);
+    color: var(--color-text-muted);
+  }
+
+  @media (min-width: 768px) {
+    .columns {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+</style>

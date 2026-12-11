@@ -1,17 +1,11 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
+import { buildSite, OPERATOR, removeBuilds } from "./test-build";
 
 // The privacy page describes the official hosting only in a build that names an operator.
 // Each case builds the site into its own directory, with a clean environment. The directory is
 // inside the repository: the build moves files and cannot cross devices.
-const OPERATOR = {
-  PUBLIC_OPERATOR_NAME: "Developer Friendly OÜ",
-  PUBLIC_CONTACT_EMAIL: "privacy@dmarcguard.io",
-  PUBLIC_OPERATOR_DETAILS:
-    "registry code 16511866, Jõe tn 3-304, Kesklinna linnaosa, 10151 Tallinn, Harju maakond, Estonia",
-};
 const NO_OPERATOR_SENTENCE =
   "Whoever runs this copy decides where it is hosted, what its server logs and how long backups are kept. Ask them.";
 const HOSTING_NAMES = ["Cloudflare", "GitHub", "Hetzner", "Wasabi"];
@@ -44,7 +38,6 @@ const ANALYTICS_SENTENCES = [
   "No cookie is set and nothing is stored in your browser for this. To tell one visitor from another, PostHog's server combines your IP address and browser name with a secret that changes every day, and keeps only the result. The IP address itself is not stored, and visits on different days cannot be linked. We only look at totals.",
 ];
 
-const dirs: string[] = [];
 interface Built {
   text: string;
   /** The page's Content-Security-Policy, as its directives. */
@@ -56,18 +49,7 @@ function privacyText(extra: Record<string, string>): string {
   return build(extra).text;
 }
 function build(extra: Record<string, string>): Built {
-  const out = mkdtempSync(join(process.cwd(), "node_modules", ".prune-privacy-"));
-  dirs.push(out);
-  const r = spawnSync("bunx", ["astro", "build", "--outDir", out], {
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: process.env.HOME ?? "",
-      SITE_URL: "http://localhost:4321",
-      ...extra,
-    },
-    encoding: "utf8",
-  });
-  expect(r.status, r.stderr + r.stdout).toBe(0);
+  const out = buildSite(extra);
   const html = readFileSync(join(out, "privacy", "index.html"), "utf8");
   const csp = /http-equiv="content-security-policy" content="([^"]*)"/.exec(html)?.[1] ?? "";
   const astro = join(out, "_astro");
@@ -84,7 +66,7 @@ function build(extra: Record<string, string>): Built {
       .join("\n"),
   };
 }
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterAll(removeBuilds);
 
 describe("the privacy page by build", () => {
   test("the official build (an operator) has every hosting sentence", () => {

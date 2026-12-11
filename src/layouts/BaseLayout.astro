@@ -5,6 +5,8 @@ import { parseTokens } from "../../shared/tokens";
 import Analytics from "../components/Analytics.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import SiteHeader from "../components/SiteHeader.astro";
+import { OPERATOR } from "../operator";
+import { SITE } from "../../shared/site";
 import "../styles/global.css";
 
 interface Props {
@@ -18,7 +20,12 @@ interface Props {
 const { title, description, noindex = false, app = false } = Astro.props;
 const { light, dark } = parseTokens(tokensCss);
 const ANALYTICS = __PRUNE_ANALYTICS__ !== null;
+// Only a build that names its operator asks to be found: a self-hosted copy would otherwise
+// put the same pages on every host that runs it.
+const INDEXABLE = OPERATOR !== null;
 const canonical = new URL(Astro.url.pathname, Astro.site);
+// One card for the whole site: the logo, the headline and the board (public/og.png).
+const image = new URL("/og.png", Astro.site);
 ---
 
 <!doctype html>
@@ -29,7 +36,21 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content={`${SITE.name}, a free personal kanban board: Know what to do next.`}
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta
       name="theme-color"
       content={light.get("--color-bg")}
@@ -40,9 +61,11 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
       content={dark.get("--color-bg")}
       media="(prefers-color-scheme: dark)"
     />
-    {noindex && <meta name="robots" content="noindex" />}
+    {(noindex || !INDEXABLE) && <meta name="robots" content="noindex" />}
+    {INDEXABLE && <link rel="sitemap" href="/sitemap.xml" />}
     <Font cssVariable="--font-figtree" preload />
     <Font cssVariable="--font-dm-mono" />
+    <slot name="head" />
     {ANALYTICS && <Analytics />}
   </head>
   <body>
