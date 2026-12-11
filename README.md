@@ -59,6 +59,31 @@ Board requests carry `Authorization: Prune-Sig id=…, t=…, d=…, sig=…[, k
 
 `/healthz` and `/metrics` answer only a direct loopback connection that carries none of the proxy headers (`Via`, `Forwarded`, `X-Forwarded-*`, `X-Real-*`, `X-Client-*`, `CF-*`, `True-Client-*`). Behind a reverse proxy on the same host they stay closed. Containers and orchestrators use `prune healthcheck`, which probes the public `/readyz`. Every `/api/v1` request body is capped at 16 KiB unless a route sets its own cap.
 
+## Agents
+
+`mcp/` is a local [MCP](https://modelcontextprotocol.io) server: an AI assistant on your own
+computer reads and changes a synced board through it, with your Recovery Kit. It is one more
+device, so the server still stores only ciphertext. Setup for each assistant is on the site's
+`/agents/` page; the package is [`@prune-day/mcp`](https://www.npmjs.com/package/@prune-day/mcp).
+
+<!-- x-release-please-start-version -->
+
+```sh
+PRUNE_KIT="your Recovery Kit" npx -y @prune-day/mcp@0.4.0
+```
+
+<!-- x-release-please-end -->
+
+| Variable          | Meaning                                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PRUNE_KIT`       | The Recovery Kit. Read once, then removed from the process's environment. Never an argument: arguments show in `ps`.                                            |
+| `PRUNE_KIT_FILE`  | Instead of `PRUNE_KIT`: the path of a file holding the kit. Set exactly one of the two.                                                                         |
+| `PRUNE_API_URL`   | The sync API's origin: an https origin, or `http://localhost` or `http://127.0.0.1` with any port. Default `https://api.prune.day`; set it for a copy you host. |
+| `PRUNE_READ_ONLY` | Any value but `0` or `false` (or empty): the tools that change the board are not offered.                                                                       |
+
+It needs Node.js 22 or newer. It keeps nothing on disk, logs only to stderr, and talks to no
+host but the sync API. It cannot create or delete a board, empty the trash or change the kit.
+
 ## Launch
 
 The site deploys to GitHub Pages from a release tag, and only once the owner has done these steps in order:
