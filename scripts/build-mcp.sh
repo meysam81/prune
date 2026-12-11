@@ -12,3 +12,4 @@ bun build mcp/src/main.ts --target=node --format=esm --outfile=mcp/dist/prune-mc
   --define "__PRUNE_MCP_VERSION__=\"$version\"" \
   --banner '#!/usr/bin/env node'
 chmod +x mcp/dist/prune-mcp.js
+bash scripts/mcp-notices.sh
