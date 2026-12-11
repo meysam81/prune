@@ -1,0 +1,213 @@
+# The local MCP server's release: the Claude Desktop bundle, the npm package and the MCP
+# Registry entry. ci.yml calls it once release-please has created a release, and only where the
+# repository variable MCP_PUBLISH is "true".
+#
+# npm checks the name of the CALLING workflow, not this file's: the package's trusted publisher
+# on npmjs.com names ci.yml, and the GitHub environment npm-publish. Only publish-npm runs in
+# that environment, so no other job of ci.yml can publish the package. There is no npm token
+# anywhere.
+#
+# build installs and runs the dependency tree with a read-only token and no id-token. The jobs
+# that hold an id-token run nothing but a publish step, on what build uploaded.
+#
+# Order: the bundle is attached before the package is published. The site shows the agents page
+# when npm has the version, and that page links to the bundle.
+name: mcp-release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag, e.g. v1.2.3
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    if: ${{ !cancelled() && github.repository == 'meysam81/prune' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Fully qualified: checkout resolves a bare name to a branch first.
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: true
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - name: The tag is this package's version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(jq -er .version mcp/package.json)
+          [ "v$version" = "$TAG" ] || { echo "::error::mcp/package.json is $version, the release is $TAG"; exit 1; }
+      - run: bun run build:mcp
+      - run: scripts/check-mcp-bundle.sh
+      - name: Pack the Claude Desktop bundle
+        id: pack
+        run: |
+          scripts/pack-mcpb.sh "$RUNNER_TEMP/mcpb"
+          echo "version=$(jq -er .version mcp/package.json)" >>"$GITHUB_OUTPUT"
+      # Exactly what npm publishes: the manifest, the README, the licence and the two built files.
+      - name: Stage the npm package
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm/dist"
+          cp mcp/package.json mcp/README.md LICENSE "$RUNNER_TEMP/npm/"
+          cp mcp/dist/prune-mcp.js mcp/dist/THIRD_PARTY_LICENSES.txt "$RUNNER_TEMP/npm/dist/"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mcpb
+          path: ${{ runner.temp }}/mcpb
+          if-no-files-found: error
+          retention-days: 7
+
+  attach:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    outputs:
+      sha256: ${{ steps.attach.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcpb
+          path: mcpb
+      # A published release's files never change. On a re-run the release already holds the
+      # bundle: that file stays and is the one every later step names, not this run's rebuild.
+      - name: Attach the bundle to the release, once
+        id: attach
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          file="prune-mcp_$VERSION.mcpb"
+          assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qxF "$file" <<<"$assets"; then
+            echo "the release already holds $file: keeping it"
+            rm -rf mcpb
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir mcpb \
+              --pattern "$file" --pattern "$file.sha256"
+          else
+            gh release upload "$TAG" "mcpb/$file" "mcpb/$file.sha256" --repo "$GITHUB_REPOSITORY"
+          fi
+          (cd mcpb && sha256sum -c "$file.sha256")
+          echo "sha256=$(cut -d' ' -f1 "mcpb/$file.sha256")" >>"$GITHUB_OUTPUT"
+      # `gh attestation verify <file> --repo meysam81/prune` proves the bundle came from here.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: mcpb/*.mcpb
+
+  publish-npm:
+    needs: [build, attach]
+    if: ${{ !cancelled() && needs.attach.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job in this environment: the package's trusted publisher names it.
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Publishing without a token needs npm 11.5.1 or newer; Node 24 ships one.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: package
+      - name: npm is new enough to publish without a token
+        run: |
+          have=$(npm --version)
+          [ "$(printf '%s\n' 11.5.1 "$have" | sort -V | head -n 1)" = 11.5.1 ] \
+            || { echo "::error::npm $have is older than 11.5.1"; exit 1; }
+      # The one npm command in this repository: bun cannot publish with provenance. No token:
+      # npm trades this job's OIDC identity for a short-lived one, and attaches provenance.
+      # A version npm already has is left alone, so a re-run goes on to the registry entry.
+      - name: Publish
+        working-directory: package
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ "$(npm view "@prune-day/mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "npm already has $VERSION: nothing to publish"
+            exit 0
+          fi
+          npm publish --access public
+      - name: The registry has it
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            if [ "$(npm view "@prune-day/mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::@prune-day/mcp@$VERSION is not on the registry"
+          exit 1
+
+  publish-registry:
+    needs: [build, attach, publish-npm]
+    if: ${{ !cancelled() && needs.publish-npm.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.23
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+      - name: Download mcp-publisher and verify its signature
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail -sSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl --fail -sSL -o "$RUNNER_TEMP/$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$RUNNER_TEMP/$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$RUNNER_TEMP/$archive"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" mcp-publisher
+      # The registry reads server.json from the working directory, and checks that the npm
+      # package's mcpName is this entry's name: publish-npm has to have succeeded.
+      - name: Publish the registry entry
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SHA256: ${{ needs.attach.outputs.sha256 }}
+        run: |
+          mkdir "$RUNNER_TEMP/entry"
+          scripts/mcp-server-json.sh "$VERSION" "$SHA256" >"$RUNNER_TEMP/entry/server.json"
+          cd "$RUNNER_TEMP/entry"
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish

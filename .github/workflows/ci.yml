@@ -351,6 +351,20 @@ jobs:
     with:
       tag: ${{ needs.release-please.outputs.tag_name }}
 
+  # The local MCP server: the Claude Desktop bundle, the npm package, the registry entry
+  # (.github/workflows/mcp-release.yml). npm's trusted publisher for @prune-day/mcp names THIS
+  # file, the caller. Off unless the repository variable MCP_PUBLISH is "true".
+  mcp-release:
+    needs: release-please
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && vars.MCP_PUBLISH == 'true' && github.repository == 'meysam81/prune' }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/mcp-release.yml # zizmor: ignore[self-repository] as the release job above
+    with:
+      tag: ${{ needs.release-please.outputs.tag_name }}
+
   # The default (fullstack) image from the release tag, signed keyless, with its SBOM and
   # provenance in the pushed index. Tagged vX.Y.Z (the release), the
   # commit sha (traceability) and latest. Platforms: the action's default, linux/amd64
@@ -456,7 +470,7 @@ jobs:
   # also uses to redeploy an earlier release. A skipped wait-api (no
   # PUBLIC_API_URL) must not skip the deploy; a failed one does.
   deploy-web:
-    needs: [release-please, wait-api, build-image-prod, build-image-prod-api]
+    needs: [release-please, wait-api, build-image-prod, build-image-prod-api, mcp-release]
     if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' && needs.build-image-prod.result == 'success' && needs.build-image-prod-api.result == 'success' && (needs.wait-api.result == 'success' || needs.wait-api.result == 'skipped') }}
     permissions:
       contents: read
