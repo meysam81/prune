@@ -8,6 +8,7 @@ declare module "node:process" {
   const process: {
     env: Record<string, string | undefined>;
     versions: { node: string };
+    stdout: { write(text: string, cb: () => void): boolean };
     stderr: { write(text: string): boolean };
     stdin: { once(event: "end" | "close", cb: () => void): void };
     once(event: "SIGINT" | "SIGTERM", cb: () => void): void;

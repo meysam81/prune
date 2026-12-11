@@ -60,12 +60,15 @@ async function shutdown(): Promise<void> {
   closing = true;
   const deadline = new Promise<void>((done) => setTimeout(done, SHUTDOWN_MS));
   // The device first (it waits for the call in flight), then that call's answer, then one
-  // turn of the event loop so the SDK writes it, and only then the transport.
+  // turn of the event loop so the SDK writes it, then the transport. Last, an empty write: its
+  // callback runs once everything queued on stdout before it has left the process (a pipe the
+  // client is slow to read holds the rest back, and exit would drop it).
   const closed = device
     .close()
     .then(() => Promise.allSettled(answering))
     .then(() => new Promise<void>((done) => setTimeout(done, 0)))
     .then(() => handle.close())
+    .then(() => new Promise<void>((done) => process.stdout.write("", () => done())))
     .catch(() => log("shutdown threw"));
   await Promise.race([closed, deadline]);
   process.exit(0);

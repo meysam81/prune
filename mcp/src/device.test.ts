@@ -59,6 +59,15 @@ test("a PUT that fails is held, not an error, and the next call completes it onc
   expect(opened.ok && opened.doc.tasks.map((t) => t.title)).toEqual(["held"]);
 });
 
+// "saved" is the state's (nothing left to push), not the status's: the change changes nothing,
+// then the sync's GET fails (status offline) with nothing left to push.
+test("a write with nothing left to push is saved even when the sync after it fails", async () => {
+  const r = await rig();
+  await r.device.read(titles);
+  const w = await r.device.write(() => void r.server.failNext(1, "network", null, "GET"));
+  expect(w.sync).toEqual({ sync: "saved", raced: false });
+});
+
 test("a held write gives the status's reason: a PUT refused as rate-limited is busy", async () => {
   const r = await rig();
   await r.device.read(titles);
@@ -161,6 +170,30 @@ test("a write cancelled while it waits behind another call is dropped, and the f
   expect(await codeOf(second)).toBe("fault");
   expect(puts(r) - before).toBe(1);
   expect(await r.device.read(titles)).toEqual(["first"]);
+});
+
+test("a write cancelled during its own pull is dropped", async () => {
+  const server = createFakeServer();
+  const secret = await testSecret(4);
+  await seedDevice(newDevice(), server, secret, { create: true });
+  const cancel = new AbortController();
+  let abortOnGet = false;
+  const device = createDevice({
+    secret: new Uint8Array(secret),
+    request: async (method, path, init) => {
+      if (method === "GET" && abortOnGet) cancel.abort();
+      return (await server.request(method, path, init)) as never;
+    },
+    log: () => undefined,
+    timers: fakeTimers(),
+  });
+  await device.read(titles); // joined
+  const before = server.log.filter((l) => l.method === "PUT").length;
+  abortOnGet = true;
+  expect(await codeOf(device.write(add("never"), cancel.signal))).toBe("fault");
+  expect(server.log.filter((l) => l.method === "PUT").length).toBe(before);
+  abortOnGet = false;
+  expect(await device.read(titles)).toEqual([]);
 });
 
 test("two calls at once are both saved", async () => {

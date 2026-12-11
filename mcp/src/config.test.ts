@@ -71,6 +71,7 @@ test("read-only is any value but empty, 0 or false, and is known even when the c
     ["0", false],
     ["false", false],
     ["False", false],
+    [" 0 ", false],
   ] as const) {
     expect(await loadConfig({ PRUNE_KIT: k, PRUNE_READ_ONLY: value }, deps())).toMatchObject({
       readOnly: want,
