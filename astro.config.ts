@@ -6,6 +6,7 @@ import type { AstroIntegration } from "astro";
 import {
   connectSrc,
   readAnalyticsEnv,
+  readMcpEnv,
   readOperatorEnv,
   readPublicEnv,
   readSiteUrl,
@@ -17,6 +18,7 @@ import { sitemapXml } from "./src/sitemap";
 const publicEnv = readPublicEnv(process.env);
 const operatorEnv = readOperatorEnv(process.env);
 const analyticsEnv = readAnalyticsEnv(process.env);
+const mcpEnv = readMcpEnv(process.env, publicEnv.api);
 
 /**
  * When any of `files` last changed, from git: a sitemap date that moves only when the page
@@ -51,9 +53,15 @@ function buildEnv(): AstroIntegration {
   return {
     name: "build-env",
     hooks: {
-      "astro:config:setup": ({ command, updateConfig }) => {
+      "astro:config:setup": ({ command, updateConfig, injectRoute }) => {
         const { siteUrl, errors } = readSiteUrl(process.env.SITE_URL, command);
-        const all = [...errors, ...publicEnv.errors, ...operatorEnv.errors, ...analyticsEnv.errors];
+        const all = [
+          ...errors,
+          ...publicEnv.errors,
+          ...operatorEnv.errors,
+          ...analyticsEnv.errors,
+          ...mcpEnv.errors,
+        ];
         if (all.length > 0) throw new Error(all.join("\n"));
         site = siteUrl;
         updateConfig({
@@ -67,9 +75,14 @@ function buildEnv(): AstroIntegration {
               __PRUNE_OPERATOR__: JSON.stringify(operatorEnv.operator),
               // null: no analytics; the layout then renders no script and the bundle has none.
               __PRUNE_ANALYTICS__: JSON.stringify(analyticsEnv.analytics),
+              // The version the agents page pins; null: the build has no agents page.
+              __PRUNE_MCP__: JSON.stringify(mcpEnv.version),
             },
           },
         });
+        if (mcpEnv.version !== null) {
+          injectRoute({ pattern: "/agents", entrypoint: "./src/agents/AgentsPage.astro" });
+        }
       },
       // The sitemap: every page Astro built whose HTML does not ask to stay out of search, so
       // a new page is found without a list. Only a build that names its operator is indexable

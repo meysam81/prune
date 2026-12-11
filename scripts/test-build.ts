@@ -8,8 +8,12 @@ import { expect } from "vitest";
 // and cannot cross devices.
 const dirs: string[] = [];
 
-/** The build's output directory. */
-export function buildSite(extra: Record<string, string>): string {
+/** Runs the build and reports how it ended: for the cases where the build must stop. */
+export function tryBuild(extra: Record<string, string>): {
+  out: string;
+  status: number | null;
+  output: string;
+} {
   const out = mkdtempSync(join(process.cwd(), "node_modules", ".prune-build-"));
   dirs.push(out);
   const r = spawnSync("bunx", ["astro", "build", "--outDir", out], {
@@ -21,7 +25,13 @@ export function buildSite(extra: Record<string, string>): string {
     },
     encoding: "utf8",
   });
-  expect(r.status, r.stderr + r.stdout).toBe(0);
+  return { out, status: r.status, output: r.stderr + r.stdout };
+}
+
+/** The build's output directory; the build must succeed. */
+export function buildSite(extra: Record<string, string>): string {
+  const { out, status, output } = tryBuild(extra);
+  expect(status, output).toBe(0);
   return out;
 }
 

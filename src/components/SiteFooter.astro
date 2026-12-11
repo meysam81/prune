@@ -10,6 +10,11 @@ import { SITE } from "../../shared/site";
   </p>
   <nav aria-label="About prune">
     <ul>
+      {__PRUNE_MCP__ !== null && (
+        <li>
+          <a href="/agents/">Agents</a>
+        </li>
+      )}
       <li>
         <a href="/privacy/">Privacy</a>
       </li>

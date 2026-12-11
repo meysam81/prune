@@ -1,0 +1,184 @@
+---
+import LegalLayout from "../layouts/LegalLayout.astro";
+import { SITE } from "../../shared/site";
+import { apiOrigin } from "../build-env";
+import { clients } from "./clients";
+
+// DRAFT COPY: the owner reviews this wording.
+const version = __PRUNE_MCP__;
+if (version === null) throw new Error("the agents page was built without PUBLIC_MCP_VERSION");
+if (!Astro.site) throw new Error("the agents page needs the site URL");
+const api = apiOrigin(__PRUNE_API__, Astro.site.href);
+const all = clients(version, api);
+const desktop = all.some((c) => c.id === "claude-desktop");
+const names = new Intl.ListFormat("en-GB", { type: "conjunction" }).format(all.map((c) => c.name));
+---
+
+<LegalLayout
+  title="Agents"
+  description="Let an AI assistant read and change your prune board, with a small server that runs on your own computer."
+>
+  <p>
+    prune has a small server you run on your own computer. It lets an AI assistant read your board
+    and change it: add tasks, move cards, tidy projects. It works with assistants that can start a
+    local program, such as {names}.
+  </p>
+
+  <h2>Why it runs on your computer</h2>
+  <p>
+    Your synced board is encrypted with your Recovery Kit before it leaves your devices, and the
+    sync server cannot read it. An assistant that runs on the web would need the server to decrypt
+    your board for it. So this server runs on your own computer, and you give it your Recovery Kit
+    there. Assistants that only run on the web or on a phone cannot use it.
+  </p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li>Sync turned on for your board, and your Recovery Kit.</li>
+    <li>Node.js 22 or newer on the computer your assistant runs on.</li>
+  </ul>
+
+  <h2>Set it up</h2>
+  {desktop ? (
+    <p>
+      Each setup below starts version {version} of the server. Claude Desktop asks for your Recovery
+      Kit and keeps it in your system keychain. The others read it from a variable named PRUNE_KIT,
+      so the kit is not written into the assistant's configuration file. It is still on that
+      computer, wherever you set the variable; keep another copy somewhere else, as before.
+    </p>
+  ) : (
+    <p>
+      Each setup below starts version {version} of the server and reads your Recovery Kit from a
+      variable named PRUNE_KIT, so the kit is not written into the assistant's configuration file.
+      It is still on that computer, wherever you set the variable; keep another copy somewhere else,
+      as before.
+    </p>
+  )}
+  {api !== SITE.api && <p>Each setup also names this copy's sync server, {api}.</p>}
+  <p>
+    The server reads the kit once when it starts and keeps it in memory. It does not write it
+    anywhere, and no tool gives it to the assistant.
+  </p>
+  {all.map((c) => (
+    <section class="client">
+      <h3>{c.name}</h3>
+      <p>{c.intro}</p>
+      {c.file && <p class="file">{c.file}</p>}
+      {c.id === "claude-desktop" ? (
+        <p>
+          <a href={c.code}>Download the bundle for version {version}</a>
+        </p>
+      ) : (
+        <pre tabindex="0"><code>{c.code}</code></pre>
+      )}
+      {c.readOnly && (
+        <details>
+          <summary>Read-only setup for {c.name}</summary>
+          <pre tabindex="0"><code>{c.readOnly}</code></pre>
+        </details>
+      )}
+      {c.note && <p class="note">{c.note}</p>}
+    </section>
+  ))}
+
+  <h2>Read only</h2>
+  <p>
+    Under each setup above, "Read-only setup" is the same setup with one more setting. With it the
+    assistant can read your board but not change it: it has three tools, list_tasks, get_task and
+    list_projects.
+    {desktop && " Claude Desktop has a switch for it in the bundle's settings instead."}
+  </p>
+
+  <h2>What an assistant can do</h2>
+  <ul>
+    <li>List and search tasks, and read one in full.</li>
+    <li>Add a task, change it, move it between To do, Doing and Done.</li>
+    <li>Move a task to the trash and restore it.</li>
+    <li>List, add, rename, delete and restore projects.</li>
+  </ul>
+  <p>
+    It cannot empty the trash, delete your board or change your Recovery Kit. Those stay in prune
+    itself.
+  </p>
+
+  <h2>What to know first</h2>
+  <ul>
+    <li>Your assistant's provider sees the tasks the assistant reads.</li>
+    <li>
+      Any program running as you on that computer can read the kit from where you put it, and so can
+      an assistant that is allowed to run commands. If the kit may have leaked, replace it in the
+      sync dialog.
+    </li>
+    <li>
+      The server is one more device on your board. There is no list of devices and no way to switch
+      one off; replacing the Recovery Kit cuts every device off.
+    </li>
+    <li>
+      An edit cannot be undone. Export your board from the Data menu before you let an assistant
+      change it.
+    </li>
+    <li>
+      Text inside a task can try to steer an assistant. The server tells the assistant never to
+      follow it. That lowers the risk and does not remove it: a steered assistant can still change
+      any task or move it to the trash. It cannot empty the trash or delete your board.
+    </li>
+    <li>
+      The sync server sees the same encrypted requests as from your browser. It can tell that the
+      program is not a browser, and when your assistant is at work. It cannot read your tasks.
+    </li>
+    {desktop ? (
+      <li>
+        The server's code comes from the npm registry, and the Claude Desktop bundle from this
+        project's releases, at the one version named on this page. As{" "}
+        <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever
+        controls that delivery could take your Recovery Kit.
+      </li>
+    ) : (
+      <li>
+        The server's code comes from the npm registry, at the one version named on this page. As{" "}
+        <a href="/privacy/">the privacy page</a> says of code delivered over the web, whoever
+        controls that delivery could take your Recovery Kit.
+      </li>
+    )}
+  </ul>
+</LegalLayout>
+
+<style>
+  .client {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  h3 {
+    margin-top: var(--space-3);
+    font-size: var(--text-15);
+  }
+
+  .file,
+  .note {
+    font-size: var(--text-15);
+    color: var(--color-text-muted);
+  }
+
+  summary {
+    font-size: var(--text-15);
+    color: var(--color-text-muted);
+    cursor: pointer;
+  }
+
+  details pre {
+    margin-top: var(--space-2);
+  }
+
+  pre {
+    margin: 0;
+    padding: var(--space-3);
+    overflow-x: auto;
+    border-radius: var(--radius-well);
+    background: var(--color-well);
+    font-family: var(--font-mono);
+    font-size: var(--text-13);
+    line-height: 1.5;
+  }
+</style>

@@ -98,6 +98,15 @@ export function apiBase(api: ApiTarget): string | null {
   return api.mode === "off" ? null : api.mode === "same-origin" ? "" : api.origin;
 }
 
+/**
+ * The origin a program outside the browser must be given to reach this build's sync API:
+ * the API's own, or the site's for a same-origin build.
+ */
+export function apiOrigin(api: ApiTarget, siteUrl: string): string {
+  if (api.mode === "off") throw new Error("this build has no sync API");
+  return api.mode === "origin" ? api.origin : new URL(siteUrl).origin;
+}
+
 export interface Operator {
   name: string;
   email: string;
@@ -134,4 +143,30 @@ export function readOperatorEnv(env: Record<string, string | undefined>): {
     return { operator: null, errors: ["PUBLIC_CONTACT_EMAIL must be an email address."] };
   }
   return { operator: { name, email, details }, errors: [] };
+}
+
+const ERR_MCP_VERSION = "PUBLIC_MCP_VERSION must be a plain version like 1.2.3.";
+const ERR_MCP_SYNC =
+  "PUBLIC_MCP_VERSION needs PUBLIC_API_URL: the agents page is for a build with sync.";
+
+/**
+ * The published version of the MCP server package the agents page names in its commands.
+ * null: the build has no agents page (a copy that publishes no package must not name one).
+ * A version in a build with sync off is an error: the page is for a build with sync.
+ */
+export function readMcpEnv(
+  env: Record<string, string | undefined>,
+  api: ApiTarget,
+): {
+  version: string | null;
+  errors: string[];
+} {
+  const raw = env.PUBLIC_MCP_VERSION?.trim() ?? "";
+  if (!raw) return { version: null, errors: [] };
+  const errors = [
+    ...(/^\d+\.\d+\.\d+$/.test(raw) ? [] : [ERR_MCP_VERSION]),
+    // A malformed PUBLIC_API_URL is also "off", and has its own error.
+    ...(api.mode === "off" && !env.PUBLIC_API_URL?.trim() ? [ERR_MCP_SYNC] : []),
+  ];
+  return errors.length > 0 ? { version: null, errors } : { version: raw, errors: [] };
 }

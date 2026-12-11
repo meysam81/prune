@@ -39,7 +39,13 @@ export function landingMarkdown(copy: LandingCopy, site: URL, links: Links): str
 }
 
 /** llms.txt (llmstxt.org): what prune is, in one quote, and where a program can read more. */
-export function llmsTxt(copy: LandingCopy, site: URL, source: string): string {
+/** `mcp`: the MCP version the build's agents page pins, or null in a build without that page. */
+export function llmsTxt(
+  copy: LandingCopy,
+  site: URL,
+  source: string,
+  mcp: string | null = null,
+): string {
   const to = (path: string): string => new URL(path, site).href;
   return [
     "# prune",
@@ -51,6 +57,11 @@ export function llmsTxt(copy: LandingCopy, site: URL, source: string): string {
       `- [Privacy](${to("/privacy/")}): what prune stores, what its server and its host can see, and how long`,
       `- [Terms](${to("/terms/")}): the terms for using prune`,
       `- [The board](${to("/app/")}): the app itself; it runs in a browser`,
+      ...(mcp === null
+        ? []
+        : [
+            `- [Agents](${to("/agents/")}): connect an AI assistant with a local MCP server, version ${mcp}`,
+          ]),
     ].join("\n"),
     "## Source",
     `- [Code](${source}): AGPL-3.0, with the instructions to run your own copy`,

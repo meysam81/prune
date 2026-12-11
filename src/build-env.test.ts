@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
 import {
+  apiOrigin,
   apiBase,
   connectSrc,
   readAnalyticsEnv,
+  readMcpEnv,
   readOperatorEnv,
   readPublicEnv,
   readSiteUrl,
@@ -194,4 +196,50 @@ test("connectSrc adds the analytics host after the API origin", () => {
     "connect-src 'self' https://api.example.com https://t.example.com",
   );
   expect(connectSrc(OFF, null)).toBe("connect-src 'self'");
+});
+
+const SAME = { mode: "same-origin" } as const;
+
+test("PUBLIC_MCP_VERSION is a plain version, or absent", () => {
+  expect(readMcpEnv({}, SAME)).toEqual({ version: null, errors: [] });
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: "  \n" }, SAME)).toEqual({ version: null, errors: [] });
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: " 1.2.3\n" }, SAME)).toEqual({
+    version: "1.2.3",
+    errors: [],
+  });
+  for (const bad of ["v1.2.3", "1.2", "1.2.3-rc.1", "latest", "1.2.3 4", "^1.2.3"]) {
+    expect(readMcpEnv({ PUBLIC_MCP_VERSION: bad }, SAME)).toEqual({
+      version: null,
+      errors: ["PUBLIC_MCP_VERSION must be a plain version like 1.2.3."],
+    });
+  }
+});
+
+test("a version without sync is an error", () => {
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: "1.2.3" }, { mode: "off" })).toEqual({
+    version: null,
+    errors: ["PUBLIC_MCP_VERSION needs PUBLIC_API_URL: the agents page is for a build with sync."],
+  });
+});
+
+test("the version's errors come in one pass, and a malformed API URL keeps its own error", () => {
+  expect(readMcpEnv({ PUBLIC_MCP_VERSION: "v1" }, { mode: "off" }).errors).toEqual([
+    "PUBLIC_MCP_VERSION must be a plain version like 1.2.3.",
+    "PUBLIC_MCP_VERSION needs PUBLIC_API_URL: the agents page is for a build with sync.",
+  ]);
+  const env = { PUBLIC_MCP_VERSION: "1.2.3", PUBLIC_API_URL: "ftp://x" };
+  expect(readPublicEnv(env).errors).toHaveLength(1);
+  expect(readMcpEnv(env, readPublicEnv(env).api).errors).toEqual([]);
+});
+
+test("the API's origin for a program outside the browser", () => {
+  expect(apiOrigin({ mode: "origin", origin: "https://sync.example.org" }, "https://x.org")).toBe(
+    "https://sync.example.org",
+  );
+  expect(apiOrigin(SAME, "https://board.example.org/")).toBe("https://board.example.org");
+  expect(() => apiOrigin({ mode: "off" }, "https://x.org")).toThrow();
+});
+
+test("no version without sync is fine", () => {
+  expect(readMcpEnv({}, { mode: "off" })).toEqual({ version: null, errors: [] });
 });
