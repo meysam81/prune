@@ -26,9 +26,12 @@ export interface Device {
    * Joins if needed, pulls, applies `change` to a copy, lets it through the gate, commits and
    * pushes. `change` returns what the caller reports, built from the copy. Rejects with
    * `ToolError` only while nothing has changed; after the commit it always resolves, saved or
-   * held.
+   * held. A call whose `signal` is aborted before its change is applied is dropped (`fault`).
    */
-  write<T>(change: (draft: Board, now: number) => T): Promise<{ value: T; sync: Sync }>;
+  write<T>(
+    change: (draft: Board, now: number) => T,
+    signal?: AbortSignal,
+  ): Promise<{ value: T; sync: Sync }>;
   /** One last push when something is held (at most `graceMs`), then stops the engine. */
   close(graceMs?: number): Promise<void>;
 }
@@ -175,12 +178,17 @@ export function createDevice(deps: DeviceDeps): Device {
         return fn(board, clock.now());
       }),
 
-    write: (change) =>
+    write: (change, signal) =>
       queued(async () => {
         await join();
         await pull();
         if (clock.disagrees()) throw new ToolError("clock");
-        // From here to the commit there is no await: no merge can interleave.
+        // From here to the commit there is no await: no merge can interleave, and a call
+        // cancelled from here on still gets its change.
+        if (signal?.aborted) {
+          deps.log("a cancelled call was dropped before its change");
+          throw new ToolError("fault");
+        }
         const draft = structuredClone(board);
         const value = change(draft, clock.now());
         const doc = toDoc(draft);

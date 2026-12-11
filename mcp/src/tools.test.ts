@@ -8,7 +8,7 @@ import { openRemote } from "../../src/sync/engine/open";
 import { brokenDevice } from "./device";
 import { RACED_NOTE, SAY } from "./messages";
 import { call, rig } from "./test-rig";
-import { answer, INSTRUCTIONS, registerTools, tools } from "./tools";
+import { answer, INSTRUCTIONS, registerTools, tools, type Answer } from "./tools";
 
 const READ_TOOLS = ["list_tasks", "get_task", "list_projects"];
 const ALL_TOOLS = [
@@ -62,11 +62,39 @@ test("read-only mode registers the three read tools", async () => {
   const seen = (readOnly: boolean) => {
     const names: string[] = [];
     const server = { registerTool: (name: string) => void names.push(name) };
-    registerTools(server as never, device, { readOnly, log: () => undefined });
+    registerTools(server as never, device, {
+      readOnly,
+      log: () => undefined,
+      answering: new Set(),
+    });
     return names;
   };
   expect(seen(true)).toEqual(READ_TOOLS);
   expect(seen(false)).toEqual(ALL_TOOLS);
+});
+
+test("a registered tool obeys the request's cancellation and is held until it has answered", async () => {
+  const { device } = await rig();
+  const handlers = new Map<string, (args: unknown, ctx: unknown) => Promise<Answer>>();
+  const server = {
+    registerTool: (name: string, _config: unknown, cb: (args: unknown, ctx: unknown) => never) =>
+      void handlers.set(name, cb),
+  };
+  const answering = new Set<Promise<unknown>>();
+  registerTools(server as never, device, { readOnly: false, log: () => undefined, answering });
+  const add = (title: string, signal: AbortSignal) =>
+    handlers.get("add_task")!({ title }, { mcpReq: { signal } });
+
+  const cancelled = await add("cancelled", AbortSignal.abort());
+  expect("isError" in cancelled && cancelled.content[0]!.text).toBe(SAY.fault);
+
+  const pending = add("kept", new AbortController().signal);
+  expect(answering.size).toBe(1);
+  expect("structuredContent" in (await pending)).toBe(true);
+  expect(answering.size).toBe(0);
+  expect((await ok(device, "list_tasks")).tasks.map((t: { title: string }) => t.title)).toEqual([
+    "kept",
+  ]);
 });
 
 test("add_task trims the title, fills what it was given and reports saved", async () => {

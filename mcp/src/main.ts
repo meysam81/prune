@@ -32,6 +32,9 @@ const device = cfg.ok
   ? createDevice({ secret: cfg.secret, request: createRequest(cfg.base), log })
   : brokenDevice(cfg.code);
 
+// The answers being worked out, across every server instance `serveStdio` makes.
+const answering = new Set<Promise<unknown>>();
+
 const handle = serveStdio(
   () => {
     const server = new McpServer(
@@ -42,7 +45,7 @@ const handle = serveStdio(
         logger: quiet,
       },
     );
-    registerTools(server, device, { readOnly: cfg.readOnly, log });
+    registerTools(server, device, { readOnly: cfg.readOnly, log, answering });
     return server;
   },
   { onerror: (err) => log(`protocol error: ${err.name}`) },
@@ -56,9 +59,18 @@ async function shutdown(): Promise<void> {
   if (closing) return;
   closing = true;
   const deadline = new Promise<void>((done) => setTimeout(done, SHUTDOWN_MS));
-  await Promise.race([device.close().then(() => handle.close()), deadline]);
+  // The device first (it waits for the call in flight), then that call's answer, then one
+  // turn of the event loop so the SDK writes it, and only then the transport.
+  const closed = device
+    .close()
+    .then(() => Promise.allSettled(answering))
+    .then(() => new Promise<void>((done) => setTimeout(done, 0)))
+    .then(() => handle.close())
+    .catch(() => log("shutdown threw"));
+  await Promise.race([closed, deadline]);
   process.exit(0);
 }
 process.stdin.once("end", () => void shutdown());
+process.stdin.once("close", () => void shutdown());
 process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());

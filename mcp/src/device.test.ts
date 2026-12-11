@@ -130,6 +130,30 @@ test("a write another device overtakes on the same task is saved, says it raced,
   expect(await r.device.read((b) => b.tasks.get(id)!.title)).toBe("the other device's");
 });
 
+test("a write whose call was already cancelled changes nothing", async () => {
+  const r = await rig();
+  await r.device.read(titles);
+  const before = puts(r);
+  expect(await codeOf(r.device.write(add("cancelled"), AbortSignal.abort()))).toBe("fault");
+  expect(puts(r)).toBe(before);
+  expect(await r.device.read(titles)).toEqual([]);
+  expect(r.lines).toContain("a cancelled call was dropped before its change");
+});
+
+test("a write cancelled while it waits behind another call is dropped, and the first is saved", async () => {
+  const r = await rig();
+  await r.device.read(titles);
+  const before = puts(r);
+  const cancel = new AbortController();
+  const first = r.device.write(add("first"));
+  const second = r.device.write(add("second"), cancel.signal);
+  cancel.abort();
+  expect((await first).sync).toEqual({ sync: "saved", raced: false });
+  expect(await codeOf(second)).toBe("fault");
+  expect(puts(r) - before).toBe(1);
+  expect(await r.device.read(titles)).toEqual(["first"]);
+});
+
 test("two calls at once are both saved", async () => {
   const r = await rig();
   const [a, b] = await Promise.all([r.device.write(add("a")), r.device.write(add("b"))]);

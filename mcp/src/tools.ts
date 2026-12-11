@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { MSG } from "../../src/board/lib/messages";
 import { INBOX_ID, STATUSES, type Board, type Project, type Task } from "../../src/board/lib/model";
@@ -172,8 +172,11 @@ export interface Tool {
     outputSchema: z.ZodType;
     annotations: typeof READ;
   };
-  /** `args` has passed `config.inputSchema`. Rejects with `ToolError`. */
-  run(args: unknown): Promise<object>;
+  /**
+   * `args` has passed `config.inputSchema`; `signal` is the request's cancellation, which a
+   * write obeys until its change is applied. Rejects with `ToolError`.
+   */
+  run(args: unknown, signal?: AbortSignal): Promise<object>;
 }
 
 function tool<I extends z.ZodType, O extends z.ZodType>(def: {
@@ -183,7 +186,7 @@ function tool<I extends z.ZodType, O extends z.ZodType>(def: {
   input: I;
   output: O;
   annotations: typeof READ;
-  run(args: z.output<I>): Promise<z.input<O> & object>;
+  run(args: z.output<I>, signal?: AbortSignal): Promise<z.input<O> & object>;
 }): Tool {
   return {
     name: def.name,
@@ -195,7 +198,7 @@ function tool<I extends z.ZodType, O extends z.ZodType>(def: {
       outputSchema: def.output,
       annotations: def.annotations,
     },
-    run: (args) => def.run(args as z.output<I>),
+    run: (args, signal) => def.run(args as z.output<I>, signal),
   };
 }
 
@@ -283,7 +286,7 @@ export function tools(device: Device): Tool[] {
       }),
       output: z.object({ task: taskOut, ...syncOut }),
       annotations: ADD,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             const projectId = liveProjectId(d, a.project ?? INBOX_ID);
@@ -297,7 +300,7 @@ export function tools(device: Device): Tool[] {
             }
             if (a.status !== undefined && a.status !== "todo") moveTask(d, tid, a.status, now);
             return { task: taskOf(d, d.tasks.get(tid)!) };
-          }),
+          }, signal),
         ),
     }),
     tool({
@@ -316,7 +319,7 @@ export function tools(device: Device): Tool[] {
       }),
       output: z.object({ task: taskOut, ...syncOut }),
       annotations: CHANGE,
-      run: async (a) => {
+      run: async (a, signal) => {
         const { id: tid, status: to, project, ...fields } = a;
         const edits = Object.values(fields).some((v) => v !== undefined) || project !== undefined;
         if (!edits && to === undefined) throw new ToolError("nothingToChange");
@@ -334,7 +337,7 @@ export function tools(device: Device): Tool[] {
             }
             if (to !== undefined) moveTask(d, tid, to, now);
             return { task: taskOf(d, d.tasks.get(tid)!) };
-          }),
+          }, signal),
         );
       },
     }),
@@ -345,13 +348,13 @@ export function tools(device: Device): Tool[] {
       input: z.strictObject({ id }),
       output: z.object({ task: taskOut, ...syncOut }),
       annotations: DELETE,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             taskById(d, a.id);
             deleteTask(d, a.id, now);
             return { task: taskOf(d, d.tasks.get(a.id)!) };
-          }),
+          }, signal),
         ),
     }),
     tool({
@@ -361,13 +364,13 @@ export function tools(device: Device): Tool[] {
       input: z.strictObject({ id }),
       output: z.object({ task: taskOut, ...syncOut }),
       annotations: CHANGE,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             taskById(d, a.id);
             restoreTask(d, a.id, now);
             return { task: taskOf(d, d.tasks.get(a.id)!) };
-          }),
+          }, signal),
         ),
     }),
     tool({
@@ -402,7 +405,7 @@ export function tools(device: Device): Tool[] {
       input: z.strictObject({ name }),
       output: z.object({ project: projectOut, ...syncOut }),
       annotations: ADD,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             const fault = projectNameError(d, a.name);
@@ -410,7 +413,7 @@ export function tools(device: Device): Tool[] {
             const pid = crypto.randomUUID();
             addProject(d, { id: pid, name: a.name }, now);
             return { project: projectOf(d, d.projects.get(pid)!) };
-          }),
+          }, signal),
         ),
     }),
     tool({
@@ -420,7 +423,7 @@ export function tools(device: Device): Tool[] {
       input: z.strictObject({ id, name }),
       output: z.object({ project: projectOut, ...syncOut }),
       annotations: CHANGE,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             if (projectById(d, a.id).deletedAt !== null) throw new ToolError("noProject");
@@ -428,7 +431,7 @@ export function tools(device: Device): Tool[] {
             if (fault !== null) throw new ToolError("fault", fault);
             renameProject(d, a.id, a.name, now);
             return { project: projectOf(d, d.projects.get(a.id)!) };
-          }),
+          }, signal),
         ),
     }),
     tool({
@@ -439,13 +442,13 @@ export function tools(device: Device): Tool[] {
       input: z.strictObject({ id }),
       output: z.object({ project: projectOut, moved_task_ids: z.array(z.string()), ...syncOut }),
       annotations: DELETE,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             projectById(d, a.id);
             const moved = deleteProject(d, a.id, now);
             return { project: projectOf(d, d.projects.get(a.id)!), moved_task_ids: moved };
-          }),
+          }, signal),
         ),
     }),
     tool({
@@ -456,13 +459,13 @@ export function tools(device: Device): Tool[] {
       input: z.strictObject({ id, task_ids: z.array(id).max(500).optional() }),
       output: z.object({ project: projectOut, ...syncOut }),
       annotations: CHANGE,
-      run: async (a) =>
+      run: async (a, signal) =>
         withSync(
           await device.write((d, now) => {
             projectById(d, a.id);
             restoreProject(d, a.id, a.task_ids ?? [], now);
             return { project: projectOf(d, d.projects.get(a.id)!) };
-          }),
+          }, signal),
         ),
     }),
   ];
@@ -476,9 +479,14 @@ export type Answer =
 const refusal = (text: string): Answer => ({ isError: true, content: [{ type: "text", text }] });
 
 /** What a tool answers: its result (also as JSON text), or one fixed sentence. Never raw error text. */
-export async function answer(t: Tool, args: unknown, log: (line: string) => void): Promise<Answer> {
+export async function answer(
+  t: Tool,
+  args: unknown,
+  log: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<Answer> {
   try {
-    const out = (await t.run(args)) as Record<string, unknown>;
+    const out = (await t.run(args, signal)) as Record<string, unknown>;
     return { structuredContent: out, content: [{ type: "text", text: JSON.stringify(out) }] };
   } catch (err) {
     if (err instanceof ToolError) return refusal(err.sentence);
@@ -490,10 +498,21 @@ export async function answer(t: Tool, args: unknown, log: (line: string) => void
 export function registerTools(
   server: McpServer,
   device: Device,
-  opts: { readOnly: boolean; log(line: string): void },
+  opts: {
+    readOnly: boolean;
+    log(line: string): void;
+    /** Holds each answer while it is worked out, so shutdown can wait for them. */
+    answering: Set<Promise<unknown>>;
+  },
 ): void {
   for (const t of tools(device)) {
     if (opts.readOnly && t.write) continue;
-    server.registerTool(t.name, t.config, (args: unknown) => answer(t, args, opts.log));
+    server.registerTool(t.name, t.config, (args: unknown, ctx: ServerContext) => {
+      const p = answer(t, args, opts.log, ctx.mcpReq.signal);
+      const done = () => void opts.answering.delete(p);
+      opts.answering.add(p);
+      void p.then(done, done);
+      return p;
+    });
   }
 }

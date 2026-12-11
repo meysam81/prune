@@ -120,6 +120,12 @@ function startMcp(extra: Record<string, string>) {
       child.stdin!.end();
       return exit;
     },
+    /** The exit code, once the process has ended and its last output has been read. */
+    async signal(name: "SIGTERM"): Promise<number | null> {
+      const closed = new Promise<number | null>((r) => child.once("close", r));
+      child.kill(name);
+      return closed;
+    },
     kill: () => child.kill("SIGKILL"),
   };
 }
@@ -285,7 +291,6 @@ try {
     ),
     "stderr carries no kit, no board id and no board content",
   );
-  one.engine.stop();
 
   const ro = startMcp({ PRUNE_KIT: kit, PRUNE_READ_ONLY: "yes" });
   live.push(ro);
@@ -309,8 +314,36 @@ try {
     "without a kit every tool says what to set",
   );
   await none.close();
+
+  // Stopped with a call in flight: the API is frozen so add_task is still waiting on it when
+  // the server gets SIGTERM, then the API resumes. The answer must come before the exit.
+  const sd = startMcp({ PRUNE_KIT: kit });
+  live.push(sd);
+  await sd.open();
+  await sd.call("list_tasks"); // joined
+  api.kill("SIGSTOP");
+  let answered: any = null;
+  void sd.call("add_task", { title: "during shutdown" }).then(
+    (a) => (answered = a),
+    () => undefined,
+  );
+  await sleep(300); // the server has the call
+  const stopAt = Date.now();
+  const exited = sd.signal("SIGTERM");
+  await sleep(300);
+  api.kill("SIGCONT");
+  const code = await exited;
+  check(answered?.sync === "saved", "a call in flight at SIGTERM gets its answer");
+  check(code === 0 && Date.now() - stopAt < 10_000, "and the server exits with 0 within 10 s");
+  await one.engine.syncNow();
+  check(
+    one.dev.port.doc().tasks.some((t) => t.title === "during shutdown"),
+    "and its task reached the first device",
+  );
+  one.engine.stop();
 } finally {
   for (const p of live) p.kill();
+  api.kill("SIGCONT"); // a stopped API would never handle the SIGTERM below
   await stop(api);
 }
 if (failures > 0) {

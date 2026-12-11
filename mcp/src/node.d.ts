@@ -9,7 +9,7 @@ declare module "node:process" {
     env: Record<string, string | undefined>;
     versions: { node: string };
     stderr: { write(text: string): boolean };
-    stdin: { once(event: "end", cb: () => void): void };
+    stdin: { once(event: "end" | "close", cb: () => void): void };
     once(event: "SIGINT" | "SIGTERM", cb: () => void): void;
     exit(code: number): never;
   };
