@@ -3,7 +3,7 @@
 # Keep the golang tag equal to the go line in go.mod. The builder runs on the
 # build host's platform and cross-compiles for the target: no emulation for
 # arm64.
-FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4 AS builder
 
 ARG VERSION=dev
 ARG TARGETOS TARGETARCH
