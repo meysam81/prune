@@ -24,7 +24,8 @@ unless anonymity is requested.
 ## Scope
 
 In scope: the API under `cmd/` and `internal/`, the release pipeline and its
-signatures, and the web app's handling of the board.
+signatures, the web app's handling of the board, and the local MCP server
+under `mcp/`.
 
 Out of scope:
 
