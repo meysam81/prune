@@ -1,17 +1,11 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
+import { buildSite, OPERATOR, removeBuilds, tryBuild } from "./test-build";
 
 // The privacy page describes the official hosting only in a build that names an operator.
 // Each case builds the site into its own directory, with a clean environment. The directory is
 // inside the repository: the build moves files and cannot cross devices.
-const OPERATOR = {
-  PUBLIC_OPERATOR_NAME: "Developer Friendly OÜ",
-  PUBLIC_CONTACT_EMAIL: "privacy@dmarcguard.io",
-  PUBLIC_OPERATOR_DETAILS:
-    "registry code 16511866, Jõe tn 3-304, Kesklinna linnaosa, 10151 Tallinn, Harju maakond, Estonia",
-};
 const NO_OPERATOR_SENTENCE =
   "Whoever runs this copy decides where it is hosted, what its server logs and how long backups are kept. Ask them.";
 const HOSTING_NAMES = ["Cloudflare", "GitHub", "Hetzner", "Wasabi"];
@@ -44,7 +38,6 @@ const ANALYTICS_SENTENCES = [
   "No cookie is set and nothing is stored in your browser for this. To tell one visitor from another, PostHog's server combines your IP address and browser name with a secret that changes every day, and keeps only the result. The IP address itself is not stored, and visits on different days cannot be linked. We only look at totals.",
 ];
 
-const dirs: string[] = [];
 interface Built {
   text: string;
   /** The page's Content-Security-Policy, as its directives. */
@@ -54,25 +47,6 @@ interface Built {
 }
 function privacyText(extra: Record<string, string>): string {
   return build(extra).text;
-}
-/** Builds the site into its own directory, with a clean environment plus `extra`. */
-function buildSite(extra: Record<string, string>): {
-  out: string;
-  status: number | null;
-  output: string;
-} {
-  const out = mkdtempSync(join(process.cwd(), "node_modules", ".prune-privacy-"));
-  dirs.push(out);
-  const r = spawnSync("bunx", ["astro", "build", "--outDir", out], {
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: process.env.HOME ?? "",
-      SITE_URL: "http://localhost:4321",
-      ...extra,
-    },
-    encoding: "utf8",
-  });
-  return { out, status: r.status, output: r.stderr + r.stdout };
 }
 /** A page's text: tags gone, apostrophes decoded, whitespace collapsed. */
 const textOf = (html: string): string =>
@@ -88,8 +62,7 @@ const cspOf = (html: string): string[] =>
     .map((d) => d.trim());
 
 function build(extra: Record<string, string>): Built {
-  const { out, status, output } = buildSite(extra);
-  expect(status, output).toBe(0);
+  const out = buildSite(extra);
   const html = readFileSync(join(out, "privacy", "index.html"), "utf8");
   const astro = join(out, "_astro");
   return {
@@ -101,7 +74,7 @@ function build(extra: Record<string, string>): Built {
       .join("\n"),
   };
 }
-afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+afterAll(removeBuilds);
 
 describe("the privacy page by build", () => {
   test("the official build (an operator) has every hosting sentence", () => {
@@ -163,7 +136,7 @@ describe("the agents page by build", () => {
     cspOf(html).find((d) => d.startsWith(`${name} `)) ?? "";
 
   test("a build that names a version has the page, the link and the llms.txt line", () => {
-    const b = buildSite({
+    const b = tryBuild({
       PUBLIC_MCP_VERSION: "1.2.3",
       PUBLIC_API_URL: "https://api.prune.day",
     });
@@ -202,7 +175,7 @@ describe("the agents page by build", () => {
   }, 120_000);
 
   test("a build without it has none of them", () => {
-    const b = buildSite({});
+    const b = tryBuild({});
     expect(b.status, b.output).toBe(0);
     expect(existsSync(join(b.out, "agents"))).toBe(false);
     expect(read(b.out, "index.html")).not.toContain("/agents/");
@@ -212,7 +185,7 @@ describe("the agents page by build", () => {
   }, 120_000);
 
   test("a malformed version stops the build", () => {
-    const b = buildSite({ PUBLIC_MCP_VERSION: "v1.2.3" });
+    const b = tryBuild({ PUBLIC_MCP_VERSION: "v1.2.3" });
     expect(b.status).not.toBe(0);
     expect(b.output).toContain("PUBLIC_MCP_VERSION must be a plain version like 1.2.3.");
   }, 120_000);

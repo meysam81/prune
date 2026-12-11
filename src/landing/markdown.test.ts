@@ -54,4 +54,12 @@ test("llms.txt names prune, says what it is in one quote, and links the pages", 
     "(https://example.test/src)",
   ])
     expect(txt, link).toContain(link);
+  expect(txt).not.toContain("/agents/");
+});
+
+test("llms.txt lists the agents page only in a build that has one", () => {
+  const txt = llmsTxt(landing(true), SITE, LINKS.source, "1.2.3");
+  expect(txt).toContain(
+    "- [Agents](https://prune.example/agents/): connect an AI assistant with a local MCP server, version 1.2.3\n",
+  );
 });
