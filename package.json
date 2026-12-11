@@ -27,6 +27,7 @@
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@astrojs/vue": "^7.1.6",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@playwright/test": "1.64.1",
     "astro": "^7.4.14",
     "eslint": "^10.16",
