@@ -189,7 +189,8 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           VERSION="${TAG#v}"
-          for _ in 1 2 3 4 5 6; do
+          # Five minutes: npm can take a few minutes to serve a version it has just accepted.
+          for _ in $(seq 30); do
             if [ "$(npm view "@prune-day/mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then exit 0; fi
             sleep 10
           done
