@@ -106,6 +106,50 @@ Visit statistics are optional and off by default. Set the repository variables `
 
 Once `PUBLIC_API_URL` is set, every release's site deploy first waits up to 30 minutes for the API to report that release's version at `/api/v1/version`. If it never does, that release's site is not deployed.
 
+### The MCP server
+
+A release publishes `mcp/` three ways (a Claude Desktop bundle on the GitHub release, the npm
+package `@prune-day/mcp`, an entry in the MCP Registry), and only once the owner has done these
+steps in order:
+
+1. Create the GitHub environment the publishing job runs in, usable from `main` only. In the
+   repository's Settings, Environments: New environment `npm-publish`; under "Deployment branches
+   and tags" choose "Selected branches and tags" and add the branch `main`. Or:
+
+   ```sh
+   gh api -X PUT repos/meysam81/prune/environments/npm-publish \
+     -F 'deployment_branch_policy[protected_branches]=false' \
+     -F 'deployment_branch_policy[custom_branch_policies]=true'
+   gh api -X POST repos/meysam81/prune/environments/npm-publish/deployment-branch-policies \
+     -f name=main -f type=branch
+   ```
+
+   No secret goes in it; it exists so that npm can tell that one job from every other.
+
+2. npm sets up tokenless publishing only for a package that exists. Publish a placeholder once,
+   from any empty directory, signed in to npm as a member of the `prune-day` organisation:
+
+   ```sh
+   printf '%s\n' '{"name":"@prune-day/mcp","version":"0.0.0","description":"Placeholder. The first release follows.","license":"AGPL-3.0-only"}' >package.json
+   npm publish --access public
+   npm deprecate @prune-day/mcp@0.0.0 "Placeholder. Use the latest release."
+   ```
+
+3. On npmjs.com, in the package's Settings, add a Trusted Publisher: GitHub Actions, repository
+   `meysam81/prune`, workflow filename `ci.yml`, environment `npm-publish`, publishing allowed.
+   npm checks the calling workflow's name, which is why it is `ci.yml` and not
+   `mcp-release.yml`; the environment is what narrows it to the one publishing job. Do this
+   shortly before the release: npm's documentation says a publisher that has not published
+   within two days expires.
+4. `gh variable set MCP_PUBLISH --body true`. It is the kill switch: unset or anything but
+   `true` and a release publishes none of the three.
+
+The site shows its `/agents/` page only when the npm registry has the release's version and sync
+is on, and the bundle is attached before the package is published, so the page never links to a
+missing file. A release whose publish failed, or one made with the switch off, deploys a site
+without that page. After the first release, install the bundle in Claude Desktop once: nothing in
+CI can.
+
 ## Self-host
 
 ```sh
