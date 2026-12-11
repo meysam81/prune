@@ -1,0 +1,240 @@
+import { expect, test } from "vitest";
+import { ApiError } from "../../src/lib/api";
+import { INBOX_ID, toBoard, type Board } from "../../src/board/lib/model";
+import { addTask, editTask } from "../../src/board/lib/ops";
+import { parseBoardDoc } from "../../src/board/lib/schema";
+import { sealBoard } from "../../src/sync/crypto/envelope";
+import { createFakeServer } from "../../src/sync/engine/fake-api";
+import { openRemote } from "../../src/sync/engine/open";
+import { fakeTimers, newDevice, seedDevice, testSecret } from "../../src/sync/engine/test-support";
+import { createDevice } from "./device";
+import { ToolError } from "./messages";
+import { rig } from "./test-rig";
+
+const add = (title: string) => (d: Board, now: number) => {
+  const id = crypto.randomUUID();
+  addTask(d, { id, projectId: INBOX_ID, title, priority: null }, now);
+  return id;
+};
+const titles = (b: Board) => [...b.tasks.values()].map((t) => t.title).sort();
+const puts = (r: Awaited<ReturnType<typeof rig>>) =>
+  r.server.log.filter((l) => l.method === "PUT").length;
+const codeOf = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return "resolved";
+  } catch (err) {
+    return err instanceof ToolError ? err.code : `threw ${String(err)}`;
+  }
+};
+
+test("joining reads the board and pushes nothing", async () => {
+  const r = await rig();
+  r.browser.port.add("from the browser");
+  await r.tab.engine.start();
+  const before = puts(r);
+  expect(await r.device.read(titles)).toEqual(["from the browser"]);
+  expect(puts(r)).toBe(before);
+});
+
+test("a write is saved: the server holds it and a fresh device opens it", async () => {
+  const r = await rig();
+  const w = await r.device.write(add("from the agent"));
+  expect(w.sync).toEqual({ sync: "saved" });
+  const opened = await openRemote(r.server.board(r.keys.boardId), r.keys);
+  expect(opened.ok && parseBoardDoc(opened.doc)?.tasks.map((t) => t.title)).toEqual([
+    "from the agent",
+  ]);
+});
+
+test("a PUT that fails is held, not an error, and the next call completes it once", async () => {
+  const r = await rig();
+  r.server.failNext(1, "network", null, "PUT");
+  const w = await r.device.write(add("held"));
+  expect(w.sync).toEqual({ sync: "held", reason: "offline" });
+  expect(await r.device.read(titles)).toEqual(["held"]);
+  const opened = await openRemote(r.server.board(r.keys.boardId), r.keys);
+  expect(opened.ok && opened.doc.tasks.map((t) => t.title)).toEqual(["held"]);
+});
+
+test("a PUT whose answer is lost is seen as saved on the next call, with no duplicate", async () => {
+  const r = await rig();
+  r.lose.nextPut = true;
+  const w = await r.device.write(add("lost answer"));
+  expect(w.sync.sync).toBe("held");
+  const before = puts(r);
+  expect(await r.device.read(titles)).toEqual(["lost answer"]);
+  expect(puts(r)).toBe(before);
+});
+
+test("a pull that fails is an error and nothing changes", async () => {
+  const r = await rig();
+  await r.device.read(titles); // joined: while joining, every API failure reads as offline
+  r.server.failNext(1, "network", null, "GET");
+  expect(await codeOf(r.device.write(add("never")))).toBe("offline");
+  r.server.failNext(1, "rate", 1, "GET");
+  expect(await codeOf(r.device.write(add("never")))).toBe("busy");
+  expect(await r.device.read(titles)).toEqual([]);
+});
+
+test("a refusal inside the change, an invalid draft and an oversize draft change nothing", async () => {
+  const r = await rig();
+  const refuse = () => {
+    throw new ToolError("noTask");
+  };
+  expect(await codeOf(r.device.write(refuse))).toBe("noTask");
+  const invalid = (d: Board, now: number) => {
+    const id = add("x")(d, now);
+    d.tasks.get(id)!.title = "";
+  };
+  expect(await codeOf(r.device.write(invalid))).toBe("fault");
+  const huge = (d: Board, now: number) => {
+    for (let i = 0; i < 60; i++)
+      editTask(d, add(`t${i}`)(d, now), { body: "x".repeat(10_000) }, now);
+  };
+  expect(await codeOf(r.device.write(huge))).toBe("tooLarge");
+  expect(await r.device.read(titles)).toEqual([]);
+  expect(puts(r)).toBe(1); // the seed only
+});
+
+test("a write that loses the race gets a 409, merges and is saved beside the other edit", async () => {
+  const r = await rig();
+  await r.tab.engine.start();
+  await r.device.read(titles);
+  // The other device pushes after this one pulled and before its PUT arrives.
+  r.before.nextPut = async () => {
+    r.browser.port.add("browser");
+    await r.tab.engine.syncNow();
+  };
+  const before = puts(r);
+  const w = await r.device.write(add("agent"));
+  expect(w.sync).toEqual({ sync: "saved" });
+  expect(puts(r) - before).toBe(3); // the browser's, this device's refused one, its retry
+  await r.tab.engine.syncNow();
+  expect(titles(toBoard(r.browser.port.doc()))).toEqual(["agent", "browser"]);
+  expect(await r.device.read(titles)).toEqual(["agent", "browser"]);
+});
+
+test("two calls at once are both saved", async () => {
+  const r = await rig();
+  const [a, b] = await Promise.all([r.device.write(add("a")), r.device.write(add("b"))]);
+  expect([a.sync.sync, b.sync.sync]).toEqual(["saved", "saved"]);
+  expect(await r.device.read(titles)).toEqual(["a", "b"]);
+});
+
+test("a newer schema, a broken envelope, a board that is not one and a deleted board each have their error", async () => {
+  const newer = await rig();
+  const doc = { schemaVersion: 4, projects: [], tasks: [], purged: [] } as never;
+  newer.server.rollback(
+    newer.keys.boardId,
+    await sealBoard({ doc, dek: newer.keys.dek, boardId: newer.keys.boardId, ver: 9 }),
+  );
+  expect(await codeOf(newer.device.read(titles))).toBe("update");
+
+  const broken = await rig();
+  const env = broken.server.board(broken.keys.boardId)!;
+  broken.server.rollback(broken.keys.boardId, { ...env, ver: env.ver + 1 });
+  expect(await codeOf(broken.device.read(titles))).toBe("integrity");
+
+  const unreadable = await rig();
+  const notABoard = { schemaVersion: 3, projects: "none" } as never;
+  unreadable.server.rollback(
+    unreadable.keys.boardId,
+    await sealBoard({
+      doc: notABoard,
+      dek: unreadable.keys.dek,
+      boardId: unreadable.keys.boardId,
+      ver: 9,
+    }),
+  );
+  expect(await codeOf(unreadable.device.read(titles))).toBe("unreadable");
+
+  const gone = await rig();
+  await gone.device.read(titles);
+  gone.server.drop(gone.keys.boardId);
+  expect(await codeOf(gone.device.read(titles))).toBe("gone");
+});
+
+test("a join that cannot reach the server is offline, and the next call joins", async () => {
+  const r = await rig();
+  r.browser.port.add("there");
+  await r.tab.engine.start();
+  r.server.failNext(1, "network", null, "GET");
+  expect(await codeOf(r.device.read(titles))).toBe("offline");
+  expect(await r.device.read(titles)).toEqual(["there"]);
+});
+
+test("a kit with no board is noBoard, and a later call finds the board once it exists", async () => {
+  const server = createFakeServer();
+  const secret = await testSecret(1);
+  const lonely = createDevice({
+    secret: new Uint8Array(secret),
+    request: server.request,
+    log: () => undefined,
+  });
+  expect(await codeOf(lonely.read(titles))).toBe("noBoard");
+  expect(await codeOf(lonely.read(titles))).toBe("noBoard");
+  // The owner turns sync on in the web app: the same kit now has a board.
+  await seedDevice(newDevice(), server, secret, { create: true });
+  expect(await lonely.read(titles)).toEqual([]);
+});
+
+test("a clock a day off is refused", async () => {
+  const r = await rig();
+  await r.device.read(titles);
+  r.server.setSkew(2 * 24 * 60 * 60 * 1000);
+  expect(await codeOf(r.device.write(add("never")))).toBe("clock");
+});
+
+test("closing pushes a held write", async () => {
+  const r = await rig();
+  r.server.failNext(1, "network", null, "PUT");
+  expect((await r.device.write(add("held"))).sync.sync).toBe("held");
+  await r.device.close(1_000);
+  const opened = await openRemote(r.server.board(r.keys.boardId), r.keys);
+  expect(opened.ok && opened.doc.tasks.map((t) => t.title)).toEqual(["held"]);
+});
+
+test("log lines carry no content and no board id", async () => {
+  const r = await rig();
+  await r.device.write(add("secret title"));
+  r.server.failNext(1, "network", null, "PUT");
+  await r.device.write(add("another secret"));
+  expect(r.lines.length).toBeGreaterThan(0);
+  expect(r.lines.join("\n")).not.toMatch(/secret|[0-9A-HJKMNP-TV-Z]{26}/);
+});
+
+// Additions beyond the brief (the executor's rulings).
+
+test("the kit is zeroed once the device has joined", async () => {
+  const kit = new Uint8Array(await testSecret(0));
+  const r = await rig({ kit });
+  expect(kit.some((b) => b !== 0)).toBe(true);
+  await r.device.read(titles);
+  expect(kit.every((b) => b === 0)).toBe(true);
+});
+
+// The status-to-code mapping is not exported: stage each pull outcome through a request that
+// fails once the device has joined. `replaced` needs the engine's own `markReplaced`, which the
+// device never calls, so no pull can end there.
+test.each([
+  ["a 413 on the pull (paused: too-large)", new ApiError(413, "too_large"), "tooLarge"],
+  ["a failure the engine does not know (paused: error)", new Error("boom"), "fault"],
+])("%s is an error", async (_name, failure, code) => {
+  const server = createFakeServer();
+  const secret = await testSecret(2);
+  await seedDevice(newDevice(), server, secret, { create: true });
+  let next: unknown = null;
+  const device = createDevice({
+    secret: new Uint8Array(secret),
+    request: async (method, path, init) => {
+      if (next) throw next;
+      return (await server.request(method, path, init)) as never;
+    },
+    log: () => undefined,
+    timers: fakeTimers(),
+  });
+  await device.read(titles); // joined
+  next = failure;
+  expect(await codeOf(device.read(titles))).toBe(code);
+});
