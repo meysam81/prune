@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -76,4 +77,18 @@ test("a malformed version exits 2 before any request", async () => {
   const r = await registry([200]);
   for (const bad of ["v1.2.3", "latest", "1.2"]) expect((await run(bad, r.url)).code).toBe(2);
   expect(r.paths).toEqual([]);
+});
+
+test("a registry that cannot be reached counts as not published, with a warning", async () => {
+  const res = await run("1.2.3", "http://127.0.0.1:1");
+  expect(res.code).toBe(0);
+  expect(res.out).toBe("");
+  expect(res.err).toContain("answered 000");
+  expect(res.err).toContain("treating it as not published");
+});
+
+// web-deploy.yml runs the script only when it is executable (-x): a lost bit would hide the
+// agents page silently.
+test("the script is executable", () => {
+  expect(statSync(script).mode & 0o111).not.toBe(0);
 });

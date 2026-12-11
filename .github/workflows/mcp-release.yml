@@ -97,6 +97,7 @@ jobs:
           path: mcpb
       # A published release's files never change. On a re-run the release already holds the
       # bundle: that file stays and is the one every later step names, not this run's rebuild.
+      # Each of the two assets is uploaded on its own, so a re-run finishes a half-done upload.
       - name: Attach the bundle to the release, once
         id: attach
         env:
@@ -106,15 +107,23 @@ jobs:
         run: |
           file="prune-mcp_$VERSION.mcpb"
           assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          if grep -qxF "$file" <<<"$assets"; then
+          held() { grep -qxF "$1" <<<"$assets"; }
+          if held "$file"; then
             echo "the release already holds $file: keeping it"
-            rm -rf mcpb
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir mcpb \
-              --pattern "$file" --pattern "$file.sha256"
-          else
-            gh release upload "$TAG" "mcpb/$file" "mcpb/$file.sha256" --repo "$GITHUB_REPOSITORY"
+            rm -f "mcpb/$file"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir mcpb --pattern "$file"
           fi
-          (cd mcpb && sha256sum -c "$file.sha256")
+          # From here mcpb/$file is the bundle the release holds, or is about to hold. Its checksum is
+          # compared with a published one before anything is uploaded: nothing published is replaced.
+          (cd mcpb && sha256sum "$file" >"$file.sha256")
+          if held "$file.sha256"; then
+            mkdir -p "$RUNNER_TEMP/held"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/held" --pattern "$file.sha256"
+            cmp "mcpb/$file.sha256" "$RUNNER_TEMP/held/$file.sha256" \
+              || { echo "::error::the release's $file.sha256 is not the checksum of $file"; exit 1; }
+          fi
+          held "$file" || gh release upload "$TAG" "mcpb/$file" --repo "$GITHUB_REPOSITORY"
+          held "$file.sha256" || gh release upload "$TAG" "mcpb/$file.sha256" --repo "$GITHUB_REPOSITORY"
           echo "sha256=$(cut -d' ' -f1 "mcpb/$file.sha256")" >>"$GITHUB_OUTPUT"
       # `gh attestation verify <file> --repo meysam81/prune` proves the bundle came from here.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -149,6 +158,7 @@ jobs:
       # The one npm command in this repository: bun cannot publish with provenance. No token:
       # npm trades this job's OIDC identity for a short-lived one, and attaches provenance.
       # A version npm already has is left alone, so a re-run goes on to the registry entry.
+      # --ignore-scripts: this job holds an id-token and no package script may run in it.
       - name: Publish
         working-directory: package
         env:
@@ -158,7 +168,7 @@ jobs:
             echo "npm already has $VERSION: nothing to publish"
             exit 0
           fi
-          npm publish --access public
+          npm publish --access public --ignore-scripts
       - name: The registry has it
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -206,6 +216,12 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           SHA256: ${{ needs.attach.outputs.sha256 }}
         run: |
+          # A version the registry has is left alone, as on npm: a re-run finishes.
+          name=$(jq -er .name mcp/server.json)
+          if curl -fsS -o /dev/null --max-time 10 "https://registry.modelcontextprotocol.io/v0/servers/${name//\//%2F}/versions/$VERSION"; then
+            echo "the registry already has $VERSION: nothing to publish"
+            exit 0
+          fi
           mkdir "$RUNNER_TEMP/entry"
           scripts/mcp-server-json.sh "$VERSION" "$SHA256" >"$RUNNER_TEMP/entry/server.json"
           cd "$RUNNER_TEMP/entry"
