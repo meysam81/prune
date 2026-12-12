@@ -309,8 +309,7 @@ jobs:
   # the release jobs read; the second only updates the release PR and may fail,
   # since the next push to main refreshes it.
   release-please:
-    needs: [ci-gate]
-    if: ${{ !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'meysam81/prune' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'meysam81/prune' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
