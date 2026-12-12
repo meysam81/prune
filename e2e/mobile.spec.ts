@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, fieldsUnder16px, test } from "./fixtures";
 
 const btn = (page, name) => page.getByRole("button", { name, exact: true });
 const openList = (page) => page.locator(".list:has([data-menu-item])");
@@ -66,4 +66,35 @@ test("with large text a card's menu in the first column stays inside a tablet wi
   const box = (await openList(page).boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(768);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 800 } });
+
+  test("a double tap does not zoom the page", async ({ page }) => {
+    await page.goto("/app/");
+    const action = await page.evaluate(
+      () => getComputedStyle(document.documentElement).touchAction,
+    );
+    expect(action).toBe("manipulation");
+  });
+
+  test("no field is small enough for iOS to zoom in on focus", async ({ page }) => {
+    await page.goto("/app/");
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    await page.getByLabel("New task").fill("call the bank");
+    await page.getByLabel("New task").press("Enter");
+    expect(await fieldsUnder16px(page)).toEqual([]);
+    await btn(page, "call the bank").click();
+    await expect(page.getByRole("dialog", { name: "Task" })).toBeVisible();
+    expect(await fieldsUnder16px(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await btn(page, "Projects").click();
+    await page.getByLabel("New project").fill("home");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    // Adding a project closes the dialog: open it again, now with a rename field in it.
+    await btn(page, "Projects").click();
+    await expect(page.getByLabel("Rename home")).toBeVisible();
+    expect(await fieldsUnder16px(page)).toEqual([]);
+  });
 });

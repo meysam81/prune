@@ -135,7 +135,7 @@ input {
   border-radius: var(--radius-control);
   background: var(--color-field);
   font-family: var(--font-mono);
-  font-size: var(--text-15);
+  font-size: max(var(--text-15), var(--text-field-min));
 }
 
 .action {

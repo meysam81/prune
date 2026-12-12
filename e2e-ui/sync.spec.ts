@@ -1,6 +1,7 @@
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
 import { SCHEMA_VERSION } from "../src/board/lib/model";
 import notices from "../src/notices.json" with { type: "json" };
+import { fieldsUnder16px } from "../e2e/fixtures";
 import { MockApi } from "./mock";
 
 const test = base.extend<{ api: MockApi }>({
@@ -1289,5 +1290,24 @@ test.describe("a capability probe that stalls", () => {
     await page.waitForTimeout(PAST_TIMEOUT);
     await expect(page.getByText(NEWER)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Replace Recovery Kit" })).toBeEnabled();
+  });
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 800 } });
+
+  test("no field of the sync dialog is small enough for iOS to zoom in on focus", async ({
+    page,
+  }) => {
+    await open(page);
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    await showKit(page);
+    await expect(dialog(page).getByRole("textbox").first()).toBeVisible();
+    expect(await fieldsUnder16px(page)).toEqual([]);
+    await page.reload();
+    await openDialog(page);
+    await page.getByRole("button", { name: JOIN_BUTTON }).click();
+    await expect(dialog(page).getByRole("textbox").first()).toBeVisible();
+    expect(await fieldsUnder16px(page)).toEqual([]);
   });
 });

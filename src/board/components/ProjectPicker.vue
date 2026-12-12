@@ -41,7 +41,7 @@ select {
   border: 0;
   border-radius: var(--radius-control);
   background: var(--input-bg);
-  font-size: var(--text-15);
+  font-size: max(var(--text-15), var(--text-field-min));
   font-weight: 600;
 }
 
