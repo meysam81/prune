@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/meysam81/prune/compare/v0.5.1...v0.5.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **ci:** remove release-please dependency to run standalone ([269f88f](https://github.com/meysam81/prune/commit/269f88fbeff42972915b02cf618c89c936e371bf))
+* **ui:** stop iOS zooming on a double tap and on a focused field ([#35](https://github.com/meysam81/prune/issues/35)) ([8a17b65](https://github.com/meysam81/prune/commit/8a17b65f4be1e2ac9eb1b5ff6a2b4ef23f4ea47e))
+
 ## [0.5.1](https://github.com/meysam81/prune/compare/v0.5.0...v0.5.1) (2026-12-11)
 
 
