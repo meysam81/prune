@@ -45,7 +45,7 @@ test("a p1 prefix sets the priority and the input stays focused", async ({ page 
   await input.press("Enter");
   const card = column(page, "Todo").getByRole("article");
   await expect(card.getByRole("button", { name: "call the bank" })).toBeVisible();
-  await expect(card.getByText("P1", { exact: true })).toBeVisible();
+  await expect(card.locator(".chip")).toHaveText("P1");
   await expect(input).toHaveValue("");
   await expect(input).toBeFocused();
 });
@@ -161,4 +161,61 @@ test("a delete by mouse keeps the scroll, and quick-add stays unfocused when the
   await expect(undo).toHaveCount(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
   await expect(page.getByLabel("New task")).not.toBeFocused();
+});
+
+const storedTask = (page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem("prune:board") ?? "{}").tasks[0]);
+
+test("the priority badge on a card sets the priority without opening the task", async ({
+  page,
+}) => {
+  await seedBoard(page, doc([task({ title: "call the bank" })]));
+  const card = column(page, "Todo").getByRole("article");
+  const badge = card.getByLabel("Priority");
+  await expect(badge).toHaveValue("");
+
+  await badge.selectOption({ label: "P1" });
+  await expect(card.locator(".chip")).toHaveText("P1");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(await storedTask(page)).toMatchObject({ title: "call the bank", priority: 1 });
+
+  await badge.selectOption({ label: "No priority" });
+  await expect(card.locator(".chip")).toHaveText("—No priority");
+  expect(await storedTask(page)).toMatchObject({ priority: null });
+});
+
+test("the priority badge is a touch-sized target that takes the click itself", async ({ page }) => {
+  await seedBoard(page, doc([task({ title: "call the bank", priority: 2 })]));
+  const card = column(page, "Todo").getByRole("article");
+  const box = await card.getByLabel("Priority").boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  // The click on the chip lands on the select, and the title's own click still opens the task.
+  const hit = await card.locator(".chip").evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.tagName;
+  });
+  expect(hit).toBe("SELECT");
+  await card.getByRole("button", { name: "call the bank" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("a priority the browser won't save goes back on the badge, and the badge locks", async ({
+  page,
+}) => {
+  await seedBoard(page, doc([task({ title: "call the bank", priority: 2 })]));
+  const badge = column(page, "Todo").getByRole("article").getByLabel("Priority");
+  await expect(badge).toBeEnabled();
+  await page.evaluate(() => {
+    Storage.prototype.getItem = () => {
+      throw new DOMException("Blocked.", "SecurityError");
+    };
+  });
+
+  await badge.selectOption({ label: "P0 · highest" });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "isn't letting prune save" }),
+  ).toBeVisible();
+  await expect(badge).toHaveValue("2");
+  await expect(badge).toBeDisabled();
 });

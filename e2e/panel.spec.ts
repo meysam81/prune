@@ -328,7 +328,7 @@ test("the selects save on change and Delete closes the panel with a toast", asyn
   const card = column(page, "Doing").getByRole("article");
   // The menu's Open item is gone, so focus returns to the card's title.
   await expect(card.getByRole("button", { name: "renew passport" })).toBeFocused();
-  await expect(card.getByText("P1", { exact: true })).toBeVisible();
+  await expect(card.locator(".chip")).toHaveText("P1");
   await expect(card.getByText("Errands")).toBeVisible();
 
   panel = await openPanel(page);
@@ -380,7 +380,7 @@ test("a draft survives another tab's change to the same task and both persist", 
   });
   for (const p of [a, b]) {
     await p.reload();
-    await expect(column(p, "Todo").getByText("P2", { exact: true })).toBeVisible();
+    await expect(column(p, "Todo").locator(".chip")).toHaveText("P2");
     await expect((await openPanel(p)).getByLabel("Notes")).toHaveValue(
       "Photos from the shop on Elm Street.",
     );
