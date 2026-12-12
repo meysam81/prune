@@ -7,6 +7,7 @@ import { INBOX_ID, LIMITS, type Priority, type Status, type Task } from "../lib/
 import { titleValid } from "../lib/quickadd";
 import { effectiveProjectId } from "../lib/view";
 import { useBoardStore } from "../stores/board";
+import PriorityOptions from "./PriorityOptions.vue";
 
 type TextField = "title" | "body";
 
@@ -309,13 +310,7 @@ function onProject(e: Event): void {
             :disabled="locked"
             @change="onPriority"
           >
-            <option value="">No priority</option>
-            <option value="0">P0 · highest</option>
-            <option value="1">P1</option>
-            <option value="2">P2</option>
-            <option value="3">P3</option>
-            <option value="4">P4</option>
-            <option value="5">P5 · lowest</option>
+            <PriorityOptions />
           </select>
         </div>
         <div class="field">

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick } from "vue";
 import { relativeDay } from "../lib/time";
-import type { Status, Task } from "../lib/model";
+import type { Priority, Status, Task } from "../lib/model";
 import { useBoardStore } from "../stores/board";
 import ActionMenu from "./ActionMenu.vue";
 import DueChip from "./DueChip.vue";
 import PriorityChip from "./PriorityChip.vue";
+import PriorityOptions from "./PriorityOptions.vue";
 
 const props = defineProps<{ task: Task; projectName?: string }>();
 const emit = defineEmits<{ open: [id: string] }>();
@@ -37,6 +38,15 @@ const items = computed(() => [
   },
 ]);
 
+function onPriority(e: Event): void {
+  const el = e.target as HTMLSelectElement;
+  store.editTask(props.task.id, {
+    priority: el.value === "" ? null : (Number(el.value) as Priority),
+  });
+  // After a change that wasn't saved, the select shows the saved value again.
+  el.value = String(props.task.priority ?? "");
+}
+
 function onDragStart(e: DragEvent): void {
   if (!e.dataTransfer) return;
   e.dataTransfer.setData("text/plain", props.task.id);
@@ -64,7 +74,17 @@ const when = computed(() => {
       <ActionMenu label="Task actions" :items="items" />
     </div>
     <div class="meta">
-      <PriorityChip :priority="task.priority" />
+      <span class="priority">
+        <span aria-hidden="true"><PriorityChip :priority="task.priority" /></span>
+        <select
+          aria-label="Priority"
+          :value="String(task.priority ?? '')"
+          :disabled="!store.canEdit"
+          @change="onPriority"
+        >
+          <PriorityOptions />
+        </select>
+      </span>
       <DueChip :task="task" />
       <span>{{ when }}</span>
       <span v-if="projectName" class="project">{{ projectName }}</span>
@@ -130,6 +150,33 @@ const when = computed(() => {
   gap: 4px 10px;
   font-size: var(--text-12);
   color: var(--color-text-muted);
+}
+
+.priority {
+  position: relative;
+  border-radius: var(--radius-chip);
+}
+
+.priority:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* The chip is what shows; an unseen select over it takes the click, on a touch-sized area that
+   reaches into the card's own padding and the gaps around the chip. */
+.priority select {
+  position: absolute;
+  inset: -4px -5px -18px -8px;
+  width: calc(100% + 13px);
+  height: calc(100% + 22px);
+  /* 16px: iOS zooms the page in on a field with smaller text. */
+  font-size: 16px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.priority select:disabled {
+  cursor: not-allowed;
 }
 
 .project {

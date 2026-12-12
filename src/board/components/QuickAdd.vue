@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import type { Priority } from "../lib/model";
 import { parseQuickAdd } from "../lib/quickadd";
+import PriorityOptions from "./PriorityOptions.vue";
 import { useBoardStore } from "../stores/board";
 
 const store = useBoardStore();
@@ -41,13 +42,7 @@ defineExpose({ focus: (options?: FocusOptions) => input.value?.focus(options) })
       />
       <label for="quick-priority" class="sr-only">Priority</label>
       <select id="quick-priority" v-model="picked" :disabled="!store.canEdit">
-        <option value="">No priority</option>
-        <option value="0">P0 · highest</option>
-        <option value="1">P1</option>
-        <option value="2">P2</option>
-        <option value="3">P3</option>
-        <option value="4">P4</option>
-        <option value="5">P5 · lowest</option>
+        <PriorityOptions />
       </select>
       <button type="submit" :disabled="!store.canEdit || !valid">Add task</button>
     </div>
