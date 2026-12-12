@@ -37,3 +37,19 @@ export const freeStorage = (page) =>
   page.evaluate(() => {
     Storage.prototype.setItem = window.realSetItem;
   });
+
+/**
+ * The visible fields whose text is under 16px. iOS zooms the page in when one of them takes
+ * focus, and leaves it zoomed.
+ */
+export const fieldsUnder16px = (page) =>
+  page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        "input:not([type=checkbox], [type=file]), select, textarea",
+      ),
+    )
+      .filter((el) => el.checkVisibility())
+      .map((el) => `${el.id || el.tagName} ${getComputedStyle(el).fontSize}`)
+      .filter((line) => parseFloat(line.split(" ")[1]) < 16),
+  );

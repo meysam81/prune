@@ -13,6 +13,15 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* Scrolling and pinch zoom stay; a double tap no longer zooms the page on iOS. */
+  touch-action: manipulation;
+}
+
+/* iOS zooms in on a focused field whose text is under 16px, and stays zoomed. */
+@media (pointer: coarse) {
+  :root {
+    --text-field-min: 16px;
+  }
 }
 
 body {

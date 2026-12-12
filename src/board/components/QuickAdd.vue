@@ -90,7 +90,7 @@ select {
   border-radius: var(--radius-control);
   background: var(--button-on-card-bg);
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: max(14px, var(--text-field-min));
   font-weight: 500;
 }
 
