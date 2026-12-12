@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.3](https://github.com/meysam81/prune/compare/v0.5.2...v0.5.3) (2026-12-12)
+
+
+### Features
+
+* **ui:** set a task's priority from the badge on its card ([#37](https://github.com/meysam81/prune/issues/37)) ([84edf4c](https://github.com/meysam81/prune/commit/84edf4c648dac3215aed2c54432bcf00452eaa22))
+
+
+### Chores
+
+* prepare release 0.5.3 ([73a7484](https://github.com/meysam81/prune/commit/73a74840f47aa382571120848f21c52ba72cbc70))
+
 ## [0.5.2](https://github.com/meysam81/prune/compare/v0.5.1...v0.5.2) (2026-12-12)
 
 

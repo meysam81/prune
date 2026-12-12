@@ -1,6 +1,6 @@
 {
   "name": "@prune-day/mcp",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "A local MCP server for prune, the personal kanban board: your AI agent reads and changes your end-to-end encrypted board, on your own machine.",
   "license": "AGPL-3.0-only",
   "type": "module",
