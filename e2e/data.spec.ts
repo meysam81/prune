@@ -161,13 +161,17 @@ test("the newer-version banner offers Reload, which loads the page again", async
 });
 
 test("a banner that a reload cannot help has no Reload button", async ({ page }) => {
+  // A browser that refuses to store: the board is read-only from the start, like the
+  // newer-version one, but loading the page again changes nothing.
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Denied.", "SecurityError");
+    };
+  });
   await page.goto("/app/");
-  await fillStorage(page);
-  await page.getByLabel("New task").fill("one more");
-  await page.getByLabel("New task").press("Enter");
-  await expect(page.getByRole("alert").filter({ hasText: MSG.storageFull })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: MSG.blocked })).toBeVisible();
+  await expect(page.getByLabel("New task")).toBeDisabled();
   await expect(page.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0);
-  await freeStorage(page);
 });
 
 test("emptying the trash asks first, in prune's own dialog, and drops the tasks from the export", async ({
