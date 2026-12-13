@@ -40,7 +40,9 @@ async function provokeGone(b: Page): Promise<void> {
   const syncNowButton = b.getByRole("button", { name: "Sync now" });
   const choices = b.getByRole("button", { name: "Turn off sync here" });
   await expect(syncNowButton.or(choices)).toBeVisible();
-  if (await syncNowButton.isVisible()) await syncNowButton.click();
+  // The poll can win between the look and the click: the button is then gone, which is fine.
+  if (await syncNowButton.isVisible())
+    await syncNowButton.click({ timeout: 2_000 }).catch(() => {});
   await expect(choices).toBeVisible();
 }
 
@@ -204,6 +206,39 @@ test("both devices edit, both press Sync now: each shows both tasks exactly once
   for (const p of [page, b]) {
     await expect(taskCard(p, "from A")).toHaveCount(1);
     await expect(taskCard(p, "from B")).toHaveCount(1);
+  }
+});
+
+// Nothing but the poll brings the task over: the 2 s push debounce, one 5 s poll, the round trips.
+test("a task added on one device shows on the other within seconds, with no reload and no Sync now", async ({
+  page,
+  newDevice,
+}) => {
+  await openApp(page);
+  const code = await turnOn(page);
+  await closeSync(page);
+  const b = await (await newDevice()).context.newPage();
+  await openApp(b);
+  await joinWith(b, code);
+  await waitSynced(b);
+  await closeSync(b);
+  const mark = (p: typeof page) =>
+    p.evaluate(() => void ((window as unknown as { __tab?: number }).__tab = 1));
+  const marked = (p: typeof page) =>
+    p.evaluate(() => (window as unknown as { __tab?: number }).__tab);
+  await mark(page);
+  await mark(b);
+
+  await addTask(page, "live from A");
+  await expect(taskCard(b, "live from A")).toBeVisible();
+  await addTask(b, "live from B");
+  await expect(taskCard(page, "live from B")).toBeVisible();
+
+  expect(await marked(page), "A was never reloaded").toBe(1);
+  expect(await marked(b), "B was never reloaded").toBe(1);
+  for (const p of [page, b]) {
+    await expect(taskCard(p, "live from A")).toHaveCount(1);
+    await expect(taskCard(p, "live from B")).toHaveCount(1);
   }
 });
 

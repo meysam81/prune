@@ -13,7 +13,17 @@ import type { EngineDeps, PauseReason, SyncEngine, SyncStatus } from "./types";
 export type * from "./types";
 
 const DEBOUNCE_MS = 2_000;
-const POLL_MS = 60_000;
+/**
+ * How often a visible tab asks for news: a change made on another device shows within seconds,
+ * without a reload. Each poll is one conditional GET, answered 304 when nothing changed.
+ */
+export const POLL_MS = 5_000;
+/**
+ * A tab that is not in sync keeps the old pace: a pause that still polls (a board too large to
+ * seal, a full disk, an error) and a turn-on that could not finish (which solves a proof of work
+ * on every try) are not tried twelve times as often.
+ */
+export const SLOW_POLL_MS = 60_000;
 const RETRY_AGAIN_MS = 2_000;
 /** A tab that could not take the flow lock tries again this often (one attempt per second). */
 const LOCK_RETRY_MS = 1_000;
@@ -83,7 +93,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     return null;
   }
 
-  // Every delay is bounded (poll 60 s, debounce 2 s, race retry 2 s, lock retry 1 s, backoff 60 s, Retry-After
+  // Every delay is bounded (poll 5 s or 60 s, debounce 2 s, race retry 2 s, lock retry 1 s, backoff 60 s, Retry-After
   // and not-before 300 s, hold 12 s), so none can reach a browser's 2^31 - 1 ms timer limit.
   function schedule(ms: number): void {
     next = clearTimer(next);
@@ -97,7 +107,7 @@ export function createEngine(deps: EngineDeps): SyncEngine {
     if (!started || !deps.isVisible() || next !== null) return;
     if (status.kind === "off" || status.kind === "stopped") return;
     if (status.kind === "paused" && STICKY.includes(status.reason)) return;
-    schedule(POLL_MS);
+    schedule(status.kind === "synced" ? POLL_MS : SLOW_POLL_MS);
   }
 
   function backoff(): number {

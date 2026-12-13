@@ -11,7 +11,7 @@ import type { BoardState, SyncStore } from "../store/types";
 import { openRemote } from "./open";
 import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
-import { createEngine } from "./engine";
+import { createEngine, SLOW_POLL_MS, POLL_MS } from "./engine";
 import { attach, attachBare, bareRig, okJob, rig, type Rig } from "./rig";
 import { writeMarker } from "../marker";
 import { fakeTimers, newDevice, seedDevice, testSecret } from "./test-support";
@@ -404,7 +404,7 @@ describe("failures", () => {
     r.server.failNext(1, "html");
     await r.engine.syncNow();
     expect(kind(r)).toBe("offline");
-    expect(r.timers.scheduled()).toContain(5_000);
+    expect(r.timers.scheduled()).toEqual([5_000]); // the backoff alone: no poll beside it
     expect(await state(r)).not.toBeNull();
     await r.engine.syncNow();
     expect(kind(r)).toBe("synced");
@@ -1042,7 +1042,7 @@ describe("a clock pause", () => {
     r.dev.clock.learn(new Date(Date.now()).toUTCString());
     expect(r.dev.clock.disagrees()).toBe(false);
     r.timers.fireAll();
-    expect(r.timers.scheduled()).not.toContain(60_000);
+    expect(r.timers.scheduled()).toEqual([]); // a sticky pause arms no poll, fast or slow
     r.seen.length = 0;
     r.engine.onOnline();
     r.dev.port.add("edited while paused");
@@ -1059,7 +1059,7 @@ describe("a device that turns sync on without a page reload", () => {
   test("edits after turn on are pushed: the change listener and the poll are armed by the flow", async () => {
     const r = bareRig({ altcha: okJob });
     expect(await r.engine.turnOn(await testSecret(0), okJob())).toEqual({ kind: "on" });
-    expect(r.timers.scheduled()).toContain(60_000);
+    expect(r.timers.scheduled()).toContain(POLL_MS);
     r.dev.port.add("after turn on");
     expect(r.timers.scheduled()).toContain(2_000);
     r.timers.fireAll();
@@ -1153,10 +1153,10 @@ describe("storage events and timers", () => {
     expect(r.timers.scheduled()).toContain(2_000);
   });
 
-  test("start() arms the 60 s poll while visible", async () => {
+  test("start() arms the 5 s poll while visible", async () => {
     const r = await rig();
     await r.engine.start();
-    expect(r.timers.scheduled()).toContain(60_000);
+    expect(r.timers.scheduled()).toContain(POLL_MS);
   });
 
   test("the poll is not armed while the page is hidden", async () => {
@@ -1164,10 +1164,43 @@ describe("storage events and timers", () => {
     const r = await rig({ visible: () => visible });
     await r.engine.start();
     await new Promise((res) => setTimeout(res, 50));
-    expect(r.timers.scheduled()).not.toContain(60_000);
+    expect(r.timers.scheduled()).toEqual([]);
     visible = true;
     await r.engine.start();
-    expect(r.timers.scheduled()).toContain(60_000);
+    expect(r.timers.scheduled()).toContain(POLL_MS);
+  });
+
+  test("a paused tab keeps the slow poll: an oversized board is not retried every 5 s", async () => {
+    const huge = (): BoardDoc =>
+      toDoc(
+        boardOf(
+          [1, 2, 3].map((i) =>
+            makeTask({ id: `00000000-0000-4000-8000-00000000000${i}`, body: "x".repeat(250_000) }),
+          ),
+        ),
+      );
+    const r = await rig({ port: (dev) => ({ ...dev.port, doc: huge }) });
+    await r.engine.start();
+    expect(pausedReason(r)).toBe("too-large");
+    expect(r.timers.scheduled()).toEqual([SLOW_POLL_MS]);
+  });
+
+  test("a wait the server asked for is not replaced by the poll", async () => {
+    const r = await rig();
+    r.dev.port.add("a");
+    r.server.failNext(1, "unavailable", 30);
+    await r.engine.start();
+    expect(kind(r)).toBe("syncing");
+    expect(r.timers.scheduled()).toEqual([30_000]);
+  });
+
+  test("a failed cycle backs off: the poll does not shorten the wait", async () => {
+    const r = await rig();
+    r.server.failNext(2, "network");
+    await r.engine.start();
+    await r.engine.syncNow();
+    expect(kind(r)).toBe("offline");
+    expect(r.timers.scheduled()).toEqual([10_000]);
   });
 
   test("removing the marker in another tab turns this engine off", async () => {
@@ -1190,6 +1223,9 @@ describe("storage events and timers", () => {
   });
 });
 
+/** Timers shorter than the poll: the lock retry (1 s) and the race retry (2 s). */
+const RETRY_ONLY = POLL_MS - 1;
+
 describe("a tab that waits on another tab's flow", () => {
   /** Tab A turns sync on and its create PUT stays open until `release()`. */
   async function aTurnsOn() {
@@ -1203,10 +1239,10 @@ describe("a tab that waits on another tab's flow", () => {
     return { server, a, b, turn, release };
   }
   const bKind = (b: { engine: { status(): { kind: string } } }) => b.engine.status().kind;
-  /** Only a retry within 5 s counts as prompt: the 60 s poll is not fired. */
+  /** Only a retry sooner than the poll counts as prompt: the poll itself is never fired. */
   const fireUntil = (b: { timers: { fireAll(m?: number): number } }, check: () => void) =>
     vi.waitFor(() => {
-      b.timers.fireAll(5_000);
+      b.timers.fireAll(RETRY_ONLY);
       check();
     });
   const creates = (s: ReturnType<typeof createFakeServer>) =>
@@ -1243,13 +1279,13 @@ describe("a tab that waits on another tab's flow", () => {
     await b.engine.start();
     for (let i = 0; i < 5; i++) {
       // Exactly one timer is waiting, it is at least a second away, and an attempt is one call.
-      const waiting = b.timers.scheduled(5_000);
+      const waiting = b.timers.scheduled(RETRY_ONLY);
       expect(waiting).toHaveLength(1);
       expect(waiting[0]).toBeGreaterThanOrEqual(1_000);
       const before = tryRun.mock.calls.length;
-      b.timers.fireAll(5_000);
+      b.timers.fireAll(RETRY_ONLY);
       await vi.waitFor(() => expect(tryRun.mock.calls.length).toBe(before + 1));
-      await vi.waitFor(() => expect(b.timers.scheduled(5_000)).toHaveLength(1));
+      await vi.waitFor(() => expect(b.timers.scheduled(RETRY_ONLY)).toHaveLength(1));
     }
     release();
     await turn;
@@ -1258,12 +1294,12 @@ describe("a tab that waits on another tab's flow", () => {
   test("stopping the engine ends the retries", async () => {
     const { b, turn, release } = await aTurnsOn();
     await b.engine.start();
-    expect(b.timers.scheduled(5_000)).toHaveLength(1);
+    expect(b.timers.scheduled(RETRY_ONLY)).toHaveLength(1);
     b.engine.stop();
-    expect(b.timers.scheduled(5_000)).toEqual([]);
+    expect(b.timers.scheduled(RETRY_ONLY)).toEqual([]);
     release();
     await turn;
-    expect(b.timers.fireAll(5_000)).toBe(0);
+    expect(b.timers.fireAll(RETRY_ONLY)).toBe(0);
     expect(bKind(b)).toBe("off");
   });
 
@@ -1273,7 +1309,7 @@ describe("a tab that waits on another tab's flow", () => {
     const again = b.engine.syncNow();
     b.engine.stop();
     await again;
-    expect(b.timers.scheduled(5_000)).toEqual([]);
+    expect(b.timers.scheduled(RETRY_ONLY)).toEqual([]);
     release();
     await turn;
   });
@@ -1281,10 +1317,10 @@ describe("a tab that waits on another tab's flow", () => {
   test("turning sync off in the other tab ends the retries", async () => {
     const { b, turn, release } = await aTurnsOn();
     await b.engine.start();
-    expect(b.timers.scheduled(5_000)).toHaveLength(1);
+    expect(b.timers.scheduled(RETRY_ONLY)).toHaveLength(1);
     clearMarker(b.dev.kv);
     b.engine.onStorage(KEYS.sync);
-    expect(b.timers.scheduled(5_000)).toEqual([]);
+    expect(b.timers.scheduled(RETRY_ONLY)).toEqual([]);
     expect(bKind(b)).toBe("off");
     release();
     await turn;
@@ -1296,8 +1332,8 @@ describe("a tab that waits on another tab's flow", () => {
     clearMarker(b.dev.kv); // no storage event reached this tab
     release();
     await turn;
-    b.timers.fireAll(5_000);
+    b.timers.fireAll(RETRY_ONLY);
     await vi.waitFor(() => expect(bKind(b)).toBe("off"));
-    expect(b.timers.scheduled(5_000)).toEqual([]);
+    expect(b.timers.scheduled(RETRY_ONLY)).toEqual([]);
   });
 });
