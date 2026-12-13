@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.4](https://github.com/meysam81/prune/compare/v0.5.3...v0.5.4) (2026-12-13)
+
+
+### Features
+
+* **board:** offer a new version in a toast, with Reload on the stale-version notices ([#39](https://github.com/meysam81/prune/issues/39)) ([f3e746b](https://github.com/meysam81/prune/commit/f3e746b4f124144aea38f211b1158bbdde319016))
+* **sync:** poll every 5 s while visible, so a change on another device shows within seconds ([#40](https://github.com/meysam81/prune/issues/40)) ([a21d364](https://github.com/meysam81/prune/commit/a21d364ead9224731cb6f3d8853af0fc0c6c89cc))
+
 ## [0.5.3](https://github.com/meysam81/prune/compare/v0.5.2...v0.5.3) (2026-12-12)
 
 
