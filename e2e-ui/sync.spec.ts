@@ -1,6 +1,9 @@
 import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
 import { SCHEMA_VERSION } from "../src/board/lib/model";
 import notices from "../src/notices.json" with { type: "json" };
+import { sealBoard } from "../src/sync/crypto/envelope";
+import { deriveBoardKeys } from "../src/sync/crypto/keys";
+import { parseKit } from "../src/sync/crypto/kit";
 import { fieldsUnder16px } from "../e2e/fixtures";
 import { MockApi } from "./mock";
 
@@ -1309,5 +1312,45 @@ test.describe("on a touch screen", () => {
     await page.getByRole("button", { name: JOIN_BUTTON }).click();
     await expect(dialog(page).getByRole("textbox").first()).toBeVisible();
     expect(await fieldsUnder16px(page)).toEqual([]);
+  });
+});
+
+test.describe("a board saved by a newer version of prune", () => {
+  test("sync pauses for an update, and the dialog offers Reload", async ({ page, api }) => {
+    await open(page);
+    const code = await turnOn(page);
+    const reload = dialog(page).getByRole("button", { name: "Reload", exact: true });
+    await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
+    await expect(reload).toHaveCount(0);
+
+    // Another device on a newer build pushes: sealed here with the kit's own keys.
+    const kit = await parseKit(code);
+    if (!kit.ok) throw new Error("the shown kit does not parse");
+    const keys = await deriveBoardKeys(kit.secret);
+    const doc = await page.evaluate(() => JSON.parse(localStorage.getItem("prune:board")!));
+    const ver = api.boards.get(keys.boardId)!.ver + 1;
+    api.boards.set(
+      keys.boardId,
+      await sealBoard({
+        doc: { ...doc, schemaVersion: SCHEMA_VERSION + 1 },
+        dek: keys.dek,
+        boardId: keys.boardId,
+        ver,
+      }),
+    );
+
+    await page.getByRole("button", { name: "Sync now" }).click();
+    const paused = "Paused: Update prune to keep syncing";
+    await expect(page.getByTestId("sync-status")).toContainText(paused);
+    await expect(reload).toBeVisible();
+
+    await page.evaluate(() => void ((window as unknown as { __tab?: number }).__tab = 1));
+    await Promise.all([page.waitForEvent("load"), reload.click()]);
+    expect(
+      await page.evaluate(() => (window as unknown as { __tab?: number }).__tab),
+      "a full page load",
+    ).toBeUndefined();
+    // This build is still the older one: the pause is back after the load.
+    await expect(page.getByTestId("sync-status")).toContainText(paused);
   });
 });

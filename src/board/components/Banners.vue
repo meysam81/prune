@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { saveFile } from "../lib/download";
 import { MSG } from "../lib/messages";
+import { reloadPage } from "../lib/update";
 import TermsNoticeImpl from "../../sync/components/TermsNotice.vue";
 import { useSyncStore } from "../../sync/stores/sync";
 import { useBoardStore } from "../stores/board";
@@ -18,6 +19,8 @@ interface Banner {
   text: string;
   damagedKey?: string;
   download?: boolean;
+  /** A newer build wrote this board: loading it is the way out. */
+  reload?: boolean;
 }
 
 const READONLY_TEXT = { blocked: MSG.blocked, newer: MSG.newer, "copy-failed": MSG.copyFailed };
@@ -28,7 +31,8 @@ const banners = computed<Banner[]>(() => {
   for (const key of store.damaged) list.push({ key, text: MSG.damaged, damagedKey: key });
   if (store.readonly) {
     const download = store.readonlyDownload() !== null;
-    list.push({ key: "readonly", text: READONLY_TEXT[store.readonly.reason], download });
+    const reload = store.readonly.reason === "newer";
+    list.push({ key: "readonly", text: READONLY_TEXT[store.readonly.reason], download, reload });
   }
   return list;
 });
@@ -73,8 +77,11 @@ function downloadReadonly(): void {
           Delete damaged copy
         </button>
       </div>
-      <div v-else-if="b.download" class="actions">
-        <button type="button" class="btn primary" @click="downloadReadonly">
+      <div v-else-if="b.download || b.reload" class="actions">
+        <button v-if="b.reload" type="button" class="btn primary" @click="reloadPage">
+          {{ MSG.reload }}
+        </button>
+        <button v-if="b.download" type="button" class="btn primary" @click="downloadReadonly">
           Download your data
         </button>
       </div>
