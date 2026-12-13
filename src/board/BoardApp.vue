@@ -12,6 +12,7 @@ import Toasts from "./components/Toasts.vue";
 import SyncButtonImpl from "../sync/components/SyncButton.vue";
 import { bootSync } from "../sync/boot";
 import { STATUSES } from "./lib/model";
+import { boardUrlOf, createUpdateCheck, servedBoardUrl } from "./lib/update";
 import { useBoardStore } from "./stores/board";
 
 const store = useBoardStore();
@@ -24,6 +25,12 @@ let stopSync: (() => void) | null = null;
 let stopDayClock: (() => void) | null = null;
 const quickAdd = ref<InstanceType<typeof QuickAdd> | null>(null);
 const openTaskId = ref<string | null>(null);
+// A tab left open across a deploy: asked on wake, answered once (lib/update.ts).
+const newBuild = createUpdateCheck({
+  running: boardUrlOf(document),
+  served: servedBoardUrl,
+  now: Date.now,
+});
 
 const TEXT_FIELD = "input, textarea, select, [contenteditable]";
 
@@ -36,7 +43,11 @@ function onKeydown(e: KeyboardEvent): void {
 
 // `visibilitychange` alone is not sent on every resume (some Linux desktops), so three events.
 function onWake(): void {
-  if (document.visibilityState === "visible") store.onVisible();
+  if (document.visibilityState !== "visible") return;
+  store.onVisible();
+  void newBuild().then((ready) => {
+    if (ready) store.offerUpdate();
+  });
 }
 
 function onChecked(e: Event): void {
