@@ -12,6 +12,7 @@ import { readMarker, writeMarker } from "../marker";
 import { memoryStore } from "../store/memory";
 import { createFakeServer, type FakeServer } from "./fake-api";
 import { openRemote } from "./open";
+import { SLOW_POLL_MS } from "./engine";
 import { attachBare, bareRig, okJob, rig, type BareRig, type Rig } from "./rig";
 import { createBoardTransport } from "./transport";
 import { newDevice, seedDevice, testSecret, type Device } from "./test-support";
@@ -496,6 +497,18 @@ describe("refusals leave nothing behind", () => {
     await r.engine.start();
     expect(await dev.store.loadPending()).toBeNull();
     expect(server.log.filter((l) => l.baseVer === 0)).toHaveLength(1);
+  });
+
+  test("a create still pending on a dead network keeps the slow poll: no proof of work every 5 s", async () => {
+    const server = createFakeServer();
+    const dev = newDevice();
+    await strandedCreate(dev, 0);
+    const r = attachBare(dev, server, { altcha: okJob });
+    server.failNext(1, "network");
+    await r.engine.start();
+    expect(await dev.store.loadPending()).not.toBeNull();
+    expect(r.engine.status().kind).toBe("offline");
+    expect(r.timers.scheduled()).toEqual([SLOW_POLL_MS]);
   });
 });
 

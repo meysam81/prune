@@ -545,10 +545,13 @@ test.describe("waking up", () => {
     page,
     api,
   }) => {
+    await page.clock.install();
     await open(page);
     await turnOn(page);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("sync-status")).toContainText("Synced");
+    // The 5 s poll would be counted as a pull: from here the page's timers stand still.
+    await page.clock.pauseAt(new Date(Date.now() + 1000));
     await page.waitForTimeout(500);
     const show = (persisted: boolean) =>
       page.evaluate(

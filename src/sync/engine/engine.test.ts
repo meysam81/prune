@@ -11,7 +11,7 @@ import type { BoardState, SyncStore } from "../store/types";
 import { openRemote } from "./open";
 import { createFakeServer } from "./fake-api";
 import { createBoardTransport } from "./transport";
-import { createEngine, PAUSED_POLL_MS, POLL_MS } from "./engine";
+import { createEngine, SLOW_POLL_MS, POLL_MS } from "./engine";
 import { attach, attachBare, bareRig, okJob, rig, type Rig } from "./rig";
 import { writeMarker } from "../marker";
 import { fakeTimers, newDevice, seedDevice, testSecret } from "./test-support";
@@ -1164,7 +1164,7 @@ describe("storage events and timers", () => {
     const r = await rig({ visible: () => visible });
     await r.engine.start();
     await new Promise((res) => setTimeout(res, 50));
-    expect(r.timers.scheduled()).not.toContain(POLL_MS);
+    expect(r.timers.scheduled()).toEqual([]);
     visible = true;
     await r.engine.start();
     expect(r.timers.scheduled()).toContain(POLL_MS);
@@ -1182,7 +1182,7 @@ describe("storage events and timers", () => {
     const r = await rig({ port: (dev) => ({ ...dev.port, doc: huge }) });
     await r.engine.start();
     expect(pausedReason(r)).toBe("too-large");
-    expect(r.timers.scheduled()).toEqual([PAUSED_POLL_MS]);
+    expect(r.timers.scheduled()).toEqual([SLOW_POLL_MS]);
   });
 
   test("a wait the server asked for is not replaced by the poll", async () => {
