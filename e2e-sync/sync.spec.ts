@@ -207,6 +207,39 @@ test("both devices edit, both press Sync now: each shows both tasks exactly once
   }
 });
 
+// The budget is the 2 s push debounce, one 5 s poll and the round trips.
+test("a task added on one device shows on the other within 10 s, with no reload and no Sync now", async ({
+  page,
+  newDevice,
+}) => {
+  await openApp(page);
+  const code = await turnOn(page);
+  await closeSync(page);
+  const b = await (await newDevice()).context.newPage();
+  await openApp(b);
+  await joinWith(b, code);
+  await waitSynced(b);
+  await closeSync(b);
+  const mark = (p: typeof page) =>
+    p.evaluate(() => void ((window as unknown as { __tab?: number }).__tab = 1));
+  const marked = (p: typeof page) =>
+    p.evaluate(() => (window as unknown as { __tab?: number }).__tab);
+  await mark(page);
+  await mark(b);
+
+  await addTask(page, "live from A");
+  await expect(taskCard(b, "live from A")).toBeVisible({ timeout: 10_000 });
+  await addTask(b, "live from B");
+  await expect(taskCard(page, "live from B")).toBeVisible({ timeout: 10_000 });
+
+  expect(await marked(page), "A was never reloaded").toBe(1);
+  expect(await marked(b), "B was never reloaded").toBe(1);
+  for (const p of [page, b]) {
+    await expect(taskCard(p, "live from A")).toHaveCount(1);
+    await expect(taskCard(p, "live from B")).toHaveCount(1);
+  }
+});
+
 test("a push that loses the race is answered 409 with the board, merged and pushed again", async ({
   page,
   newDevice,
