@@ -38,12 +38,14 @@ import {
 } from "../lib/storage";
 import { doneThisWeek, localDate, nextLocalMidnight } from "../lib/time";
 import { exportDoc, parseImport } from "../lib/transfer";
+import { reloadPage } from "../lib/update";
 import { columnTasks, completedInView, liveProjects as listLiveProjects } from "../lib/view";
 
 export interface Toast {
   id: number;
   text: string;
-  undo?: () => void;
+  /** The toast's one button: Undo, or Reload on the toast that offers a new version. */
+  action?: { label: string; run: () => void };
   /** Set on a task delete: the toast region moves keyboard focus to this toast's Undo. */
   focus?: boolean;
 }
@@ -356,7 +358,8 @@ export const useBoardStore = defineStore("board", () => {
         dismiss();
         if (change && apply(change)) afterUndo?.();
       };
-      toasts.value.push(focus ? { id, text, undo, focus } : { id, text, undo });
+      const action = { label: MSG.undo, run: undo };
+      toasts.value.push(focus ? { id, text, action, focus } : { id, text, action });
     } else {
       toasts.value.push({ id, text });
     }
@@ -545,6 +548,15 @@ export const useBoardStore = defineStore("board", () => {
     toast(text, NOTICE_MS);
   }
 
+  /** The site serves a newer board: a toast with no timer, there until the page is left. */
+  function offerUpdate(): void {
+    toasts.value.push({
+      id: ++toastSeq,
+      text: MSG.updateReady,
+      action: { label: MSG.reload, run: reloadPage },
+    });
+  }
+
   function purgeDeleted(): void {
     apply((d) => void ops.purgeDeleted(d));
   }
@@ -610,6 +622,7 @@ export const useBoardStore = defineStore("board", () => {
     importData,
     purgeDeleted,
     notify,
+    offerUpdate,
     onStorage,
     downloadDamaged,
     deleteDamaged,

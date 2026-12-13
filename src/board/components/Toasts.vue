@@ -20,7 +20,7 @@ watch(
     await nextTick();
     const fresh = store.toasts.find((t) => t.focus && !before.includes(t.id));
     if (fresh) {
-      region.value?.querySelector<HTMLElement>(`[data-toast-id="${fresh.id}"] .undo`)?.focus();
+      region.value?.querySelector<HTMLElement>(`[data-toast-id="${fresh.id}"] .action`)?.focus();
     } else if (held && !region.value?.contains(document.activeElement)) {
       emit("release");
     }
@@ -32,7 +32,9 @@ watch(
   <div ref="region" class="toasts" aria-live="polite">
     <div v-for="t in store.toasts" :key="t.id" class="toast" :data-toast-id="t.id">
       <span>{{ t.text }}</span>
-      <button v-if="t.undo" type="button" class="undo" @click="t.undo()">Undo</button>
+      <button v-if="t.action" type="button" class="action" @click="t.action.run()">
+        {{ t.action.label }}
+      </button>
     </div>
   </div>
 </template>
@@ -64,7 +66,7 @@ watch(
   animation: fade-in var(--motion) ease-out;
 }
 
-.undo {
+.action {
   min-height: var(--touch);
   padding: 10px 14px;
   border: 0;
@@ -76,7 +78,7 @@ watch(
   cursor: pointer;
 }
 
-.undo:focus-visible {
+.action:focus-visible {
   outline: 2px solid var(--focus-on-inverse);
   outline-offset: -4px;
 }
