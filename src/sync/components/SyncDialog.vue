@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import BaseDialog from "../../components/BaseDialog.vue";
+import { MSG } from "../../board/lib/messages";
+import { reloadPage } from "../../board/lib/update";
 import { newKitSecret, formatKit } from "../crypto/kit";
 import type { AltchaJob } from "../altcha/client";
 import type { Bytes } from "../crypto/bytes";
@@ -393,6 +395,14 @@ defineExpose({ open });
     <section v-else class="view" aria-labelledby="sync-view-title">
       <h3 id="sync-view-title" ref="heading" tabindex="-1">{{ statusLabel(status) || M.title }}</h3>
       <div class="actions">
+        <button
+          v-if="pausedReason === 'update'"
+          type="button"
+          class="action action--primary"
+          @click="reloadPage"
+        >
+          {{ MSG.reload }}
+        </button>
         <button type="button" class="action" :disabled="sync.busy" @click="sync.syncNow()">
           {{ M.buttons.syncNow }}
         </button>

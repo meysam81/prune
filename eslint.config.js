@@ -70,5 +70,18 @@ export default [
       "no-restricted-globals": "off",
     },
   },
+  {
+    // The update check reads its own page from the site host, which is not the API: only the
+    // bare `fetch` is lifted here.
+    files: ["src/board/lib/update.ts"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "XMLHttpRequest", message: NET_MESSAGE },
+        { name: "WebSocket", message: NET_MESSAGE },
+        { name: "EventSource", message: NET_MESSAGE },
+      ],
+    },
+  },
   ...oxlint.configs["flat/recommended"],
 ];

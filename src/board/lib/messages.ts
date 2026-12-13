@@ -23,6 +23,11 @@ export const MSG = {
     "prune couldn't keep a safety copy of your board, so editing is off. Download your data before you clear anything.",
   damaged:
     "Part of your saved board couldn't be read. prune kept everything it could and set the unreadable part aside. Download it before you delete it.",
+  // DRAFT COPY: the owner reviews this wording.
+  updateReady: "A new version of prune is ready.",
+  // DRAFT COPY: the owner reviews this wording.
+  reload: "Reload",
+  undo: "Undo",
   importInvalid: "This file isn't a valid prune export.",
   importTooBig: "This file is over 32 MB, so it isn't a prune export.",
   imported: (added: number, updated: number) => `Imported: ${added} added, ${updated} updated.`,

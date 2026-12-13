@@ -144,6 +144,36 @@ test("the newer-version banner offers a download of the stored data", async ({ p
   expect(await board(page)).toBe(seeded);
 });
 
+test("the newer-version banner offers Reload, which loads the page again", async ({ page }) => {
+  await page.goto("/app/");
+  await page.evaluate((s) => localStorage.setItem("prune:board", s), newerDocText());
+  await page.reload();
+  const banner = page.getByRole("alert").filter({ hasText: MSG.newer });
+  await expect(banner.getByRole("button", { name: "Download your data" })).toBeVisible();
+  await page.evaluate(() => void (window.__tab = 1));
+  await Promise.all([
+    page.waitForEvent("load"),
+    banner.getByRole("button", { name: "Reload", exact: true }).click(),
+  ]);
+  expect(await page.evaluate(() => window.__tab), "a full page load").toBeUndefined();
+  // This build is still the older one: the notice is back, with its button.
+  await expect(banner.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
+});
+
+test("a banner that a reload cannot help has no Reload button", async ({ page }) => {
+  // A browser that refuses to store: the board is read-only from the start, like the
+  // newer-version one, but loading the page again changes nothing.
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Denied.", "SecurityError");
+    };
+  });
+  await page.goto("/app/");
+  await expect(page.getByRole("alert").filter({ hasText: MSG.blocked })).toBeVisible();
+  await expect(page.getByLabel("New task")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toHaveCount(0);
+});
+
 test("emptying the trash asks first, in prune's own dialog, and drops the tasks from the export", async ({
   page,
 }) => {

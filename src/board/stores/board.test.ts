@@ -173,8 +173,12 @@ describe("undo", () => {
     const s = tab(kv);
     s.deleteTask(X);
     expect(stored(kv).tasks[0]!.deletedAt).not.toBeNull();
-    const undo = s.toasts[0]!.undo!;
-    expect(s.toasts[0]).toMatchObject({ text: MSG.taskDeleted, focus: true });
+    const undo = s.toasts[0]!.action!.run;
+    expect(s.toasts[0]).toMatchObject({
+      text: MSG.taskDeleted,
+      focus: true,
+      action: { label: "Undo" },
+    });
     const set = vi.spyOn(kv, "set");
     undo();
     expect(stored(kv).tasks[0]!.deletedAt).toBeNull();
@@ -188,7 +192,7 @@ describe("undo", () => {
     const { kv } = seeded();
     const s = tab(kv);
     s.deleteTask(X);
-    const undo = s.toasts[0]!.undo!;
+    const undo = s.toasts[0]!.action!.run;
     vi.advanceTimersByTime(4999);
     expect(s.toasts).toHaveLength(1);
     vi.advanceTimersByTime(1);
@@ -205,7 +209,7 @@ describe("undo", () => {
     const b = tab(kv);
     a.deleteTask(X);
     b.addTask("b", null);
-    a.toasts[0]!.undo!();
+    a.toasts[0]!.action!.run();
     const tasks = stored(kv).tasks;
     expect(titles(tasks)).toEqual(["b", "x"]);
     expect(tasks.every((t) => t.deletedAt === null)).toBe(true);
@@ -222,10 +226,40 @@ describe("undo", () => {
     expect(storedPrefs(kv).view).toBe("all");
     expect(stored(kv).tasks.map((t) => t.projectId)).toEqual([INBOX_ID, INBOX_ID]);
     expect(s.toasts[0]!.text).toBe(MSG.projectDeleted);
-    s.toasts[0]!.undo!();
+    s.toasts[0]!.action!.run();
     const doc = stored(kv);
     expect(doc.projects.find((p) => p.id === P)!.deletedAt).toBeNull();
     expect(doc.tasks.map((t) => t.projectId)).toEqual([P, P]);
+  });
+
+  test("the update toast stays, with a Reload action", () => {
+    const s = tab(seeded().kv);
+    s.offerUpdate();
+    expect(s.toasts).toEqual([
+      {
+        id: expect.any(Number),
+        text: "A new version of prune is ready.",
+        action: { label: "Reload", run: expect.any(Function) },
+      },
+    ]);
+    vi.advanceTimersByTime(24 * 3_600_000);
+    expect(s.toasts).toHaveLength(1);
+    s.offerUpdate(); // offered already: no second toast
+    expect(s.toasts).toHaveLength(1);
+  });
+
+  test("the update toast outlives an Undo toast, pressed or run out", () => {
+    const { kv } = seeded();
+    const s = tab(kv);
+    s.offerUpdate();
+    s.deleteTask(X);
+    expect(s.toasts.map((t) => t.text)).toEqual([MSG.updateReady, MSG.taskDeleted]);
+    s.toasts[1]!.action!.run();
+    expect(stored(kv).tasks[0]!.deletedAt).toBeNull();
+    expect(s.toasts.map((t) => t.text)).toEqual([MSG.updateReady]);
+    s.deleteTask(X);
+    vi.advanceTimersByTime(5000);
+    expect(s.toasts.map((t) => t.text)).toEqual([MSG.updateReady]);
   });
 
   test("toasts stack, each on its own timer", () => {
@@ -641,7 +675,7 @@ describe("import", () => {
     expect(boardWrites(set)).toBe(1);
     expect(s.toasts[0]!.text).toBe("Imported: 1 added, 0 updated.");
     expect(s.columns.todo.map((t) => t.id)).toEqual([X]);
-    s.toasts[0]!.undo!();
+    s.toasts[0]!.action!.run();
     expect(s.board.tasks.has(X)).toBe(false);
     // This device only: no tombstone, no purge entry.
     expect(stored(kv).tasks).toEqual([]);
@@ -661,7 +695,7 @@ describe("import", () => {
     expect(stored(kv).purged).toEqual([]);
 
     clock = T0 + 2 * HOUR;
-    s.toasts[0]!.undo!();
+    s.toasts[0]!.action!.run();
     expect(stored(kv)).toEqual(before);
 
     expect(s.importData(file, file.length)).toBeNull();
@@ -756,7 +790,7 @@ describe("import hold", () => {
     expect(s.importData(file, file.length)).toBeNull();
     expect(Number(kv.get(KEYS.pushHold))).toBeGreaterThanOrEqual(Date.now() + 12_000 - 50);
     expect(Number(kv.get(KEYS.pushHold))).toBeLessThanOrEqual(Date.now() + 12_000 + 50);
-    const undo = s.toasts[0]!.undo!;
+    const undo = s.toasts[0]!.action!.run;
     undo();
     expect(kv.get(KEYS.pushHold)).toBeNull();
     kv.set(KEYS.pushHold, "123");
@@ -769,7 +803,7 @@ describe("import hold", () => {
     syncOn(base.kv);
     const s = tab(base.kv);
     expect(s.importData(file, file.length)).toBeNull();
-    const undo = s.toasts[0]!.undo!;
+    const undo = s.toasts[0]!.action!.run;
     let racing = true;
     let n = 0;
     const get = base.kv.get.bind(base.kv);

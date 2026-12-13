@@ -38,6 +38,29 @@ test(
 );
 
 test(
+  "the update check may fetch its own page, and nothing else is lifted for it",
+  async () => {
+    const file = "src/board/lib/update.ts";
+    expect(await messages('fetch("/x")', file)).toEqual([]);
+    for (const code of [
+      'window.fetch("/x")',
+      'globalThis.fetch("/x")',
+      'self.fetch("/x")',
+      'new Request("/x")',
+      'navigator.sendBeacon("/x")',
+      'import("./x")',
+      "new XMLHttpRequest()",
+      'new WebSocket("wss://x")',
+      'new EventSource("/x")',
+      'import ky from "ky"',
+    ]) {
+      expect((await messages(code, file)).length, code).toBeGreaterThan(0);
+    }
+  },
+  SLOW,
+);
+
+test(
   "Headers, Response types and URL are allowed",
   async () => {
     const code =
