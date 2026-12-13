@@ -244,6 +244,8 @@ describe("undo", () => {
     ]);
     vi.advanceTimersByTime(24 * 3_600_000);
     expect(s.toasts).toHaveLength(1);
+    s.offerUpdate(); // offered already: no second toast
+    expect(s.toasts).toHaveLength(1);
   });
 
   test("the update toast outlives an Undo toast, pressed or run out", () => {

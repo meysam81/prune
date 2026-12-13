@@ -44,6 +44,10 @@ test(
     expect(await messages('fetch("/x")', file)).toEqual([]);
     for (const code of [
       'window.fetch("/x")',
+      'globalThis.fetch("/x")',
+      'self.fetch("/x")',
+      'new Request("/x")',
+      'navigator.sendBeacon("/x")',
       'import("./x")',
       "new XMLHttpRequest()",
       'new WebSocket("wss://x")',

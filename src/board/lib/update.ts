@@ -24,8 +24,10 @@ export interface UpdateCheckDeps {
 
 /**
  * Returns the check to run when the tab wakes. It resolves true once, the first time the host
- * serves another board than `running`, and never asks again after that. A host out of reach or
- * a page without the board (a captive portal) is false, and is asked again after the interval.
+ * serves another board than `running`, and never asks again after that. A page without the
+ * board (a captive portal) is false and is asked again after the interval. A host out of reach
+ * is false and does not use up the interval: a laptop wakes before its network does, and the
+ * next wake (or the browser coming back online) asks again.
  */
 export function createUpdateCheck(deps: UpdateCheckDeps): () => Promise<boolean> {
   let found = false;
@@ -36,11 +38,13 @@ export function createUpdateCheck(deps: UpdateCheckDeps): () => Promise<boolean>
     // The distance, not the difference: a device clock set back must not silence the check.
     if (Math.abs(now - lastCheckAt) < CHECK_INTERVAL_MS) return false;
     // Before the wait: the wake events arrive together, and only the first one asks.
+    const before = lastCheckAt;
     lastCheckAt = now;
     let served: string | null;
     try {
       served = await deps.served();
     } catch {
+      lastCheckAt = before;
       return false;
     }
     if (found || served === null || served === deps.running) return false;

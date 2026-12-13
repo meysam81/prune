@@ -550,6 +550,7 @@ export const useBoardStore = defineStore("board", () => {
 
   /** The site serves a newer board: a toast with no timer, there until the page is left. */
   function offerUpdate(): void {
+    if (toasts.value.some((t) => t.text === MSG.updateReady)) return;
     toasts.value.push({
       id: ++toastSeq,
       text: MSG.updateReady,

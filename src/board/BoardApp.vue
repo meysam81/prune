@@ -65,6 +65,8 @@ onMounted(() => {
   document.addEventListener("visibilitychange", onWake);
   window.addEventListener("pageshow", onWake);
   window.addEventListener("focus", onWake);
+  // A laptop wakes before its network does: the update check that failed then runs again.
+  window.addEventListener("online", onWake);
   window.addEventListener("keydown", onKeydown);
 });
 
@@ -74,6 +76,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onWake);
   window.removeEventListener("pageshow", onWake);
   window.removeEventListener("focus", onWake);
+  window.removeEventListener("online", onWake);
   window.removeEventListener("storage", store.onStorage);
   window.removeEventListener("keydown", onKeydown);
 });

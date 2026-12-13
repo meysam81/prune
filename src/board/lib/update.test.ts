@@ -51,16 +51,23 @@ test("a page without the board (a captive portal) is not a newer build", async (
   expect(r.spy).toHaveBeenCalledTimes(1);
 });
 
-test("a failed fetch reports nothing and the next interval tries again", async () => {
+test("a failed fetch reports nothing and does not use up the interval", async () => {
   let online = false;
   const r = rig(() => (online ? Promise.resolve(NEW) : Promise.reject(new TypeError("offline"))));
   r.advance(CHECK_INTERVAL_MS);
   expect(await r.check()).toBe(false);
+  // The network is back a moment later: the next wake asks again at once.
   online = true;
-  expect(await r.check()).toBe(false); // inside the interval: not asked
-  r.advance(CHECK_INTERVAL_MS);
+  r.advance(3_000);
   expect(await r.check()).toBe(true);
   expect(r.spy).toHaveBeenCalledTimes(2);
+});
+
+test("a burst of calls against a host out of reach is still one fetch", async () => {
+  const r = rig(() => Promise.reject(new TypeError("offline")));
+  r.advance(CHECK_INTERVAL_MS);
+  expect(await Promise.all([r.check(), r.check(), r.check()])).toEqual([false, false, false]);
+  expect(r.spy).toHaveBeenCalledTimes(1);
 });
 
 test("a burst of calls (visibilitychange, pageshow and focus together) is one fetch", async () => {
