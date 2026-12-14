@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.5](https://github.com/meysam81/prune/compare/v0.5.4...v0.5.5) (2026-12-14)
+
+
+### Build & Dependencies
+
+* **e2e:** render directory-listing images with bun run store ([#42](https://github.com/meysam81/prune/issues/42)) ([506797f](https://github.com/meysam81/prune/commit/506797f55e93824ebdf58c17a20cf2b6cd4a981f))
+
 ## [0.5.4](https://github.com/meysam81/prune/compare/v0.5.3...v0.5.4) (2026-12-13)
 
 
