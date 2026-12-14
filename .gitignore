@@ -17,3 +17,6 @@ docs/.claude/
 *.db-*
 .env
 docs/superpowers/
+
+# rendered by `bun run store`, for directory listings
+/store/
