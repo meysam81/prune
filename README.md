@@ -130,7 +130,7 @@ fetch it.
 <!-- x-release-please-start-version -->
 
 ```sh
-PRUNE_KIT="your Recovery Kit" npx -y @prune-day/mcp@0.5.4
+PRUNE_KIT="your Recovery Kit" npx -y @prune-day/mcp@0.5.5
 ```
 
 <!-- x-release-please-end -->
